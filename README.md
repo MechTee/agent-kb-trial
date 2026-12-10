@@ -1,0 +1,59 @@
+# agent-kb-trial
+
+A controlled trial of knowledge-base structures that coding agents (Claude Code, Codex, Pi) build and query
+themselves. Agents ingest six months of a synthetic consultancy's documents week by week under different
+layouts, then answer questions whose answers are known from a hidden fact ledger.
+
+Design: [Agent knowledge-structure trial](https://claude.ai/artifact/RoEfk7GpAm5FhNi1WAHpQV) (doc) and
+[PREREGISTRATION.md](PREREGISTRATION.md) (the frozen version lives here).
+
+## Status
+
+Phase 0 (harness). Everything runs end to end offline with a fake agent. Nothing has run with a real agent yet.
+
+## Layout
+
+```
+kbtrial/world.py      synthetic world + hidden fact ledger (deterministic per seed)
+kbtrial/render.py     ledger -> source documents (template renderer, or an LLM via KBT_RENDER_CMD)
+kbtrial/questions.py  ledger -> questions with gold answers, 7 types, per checkpoint
+kbtrial/runner.py     build a store by weekly ingest; query checkpoint snapshots
+kbtrial/judge.py      rule judge + optional LLM judge (KBT_JUDGE_CMD), citation support
+kbtrial/health.py     store health: schema, misfiling, links, duplicates, fact recall
+kbtrial/report.py     markdown report: accuracy, bootstrap CIs, McNemar, health
+kbtrial/fake_agent.py stand-in agent for offline tests
+arms/<ID>/            arm.json + template/ copied into each store
+prompts/              ingest, query, render and judge prompts
+harnesses.json        CLI command templates per harness
+```
+
+Arms: `R0` raw dump, `R1` raw + qmd, `W1` obsidian-wiki defaults, `W2` agent-first layout, `O1` OKF bundle,
+`I1` ICM staged ingest on the W2 store. Optional arms (PARA, Zettelkasten, Johnny.Decimal) are not written yet.
+
+## Quick start
+
+Python 3.9+, standard library only, plus `git` and `tar`.
+
+```sh
+python3 -m kbtrial gen --out corpus/s1 --seed 1                 # 26 weeks, 300 questions
+python3 -m kbtrial build --corpus corpus/s1 --arm W2 --harness claude --run-dir runs/W2-claude-r1
+python3 -m kbtrial ask   --run-dir runs/W2-claude-r1 --questions corpus/s1/questions.jsonl --harness claude --jobs 4
+python3 -m kbtrial judge --run-dir runs/W2-claude-r1 --questions corpus/s1/questions.jsonl --harness claude
+python3 -m kbtrial health --run-dir runs/W2-claude-r1 --ledger corpus/s1/ledger.jsonl
+python3 -m kbtrial report runs/* --out report.md
+python3 -m unittest discover -s tests                         # offline, uses the fake agent
+```
+
+Run real-agent builds inside an isolated box (for example `o-mac-y box`): ingest runs agents with file-write
+permission inside the store directory.
+
+## Before phase 1 (open items)
+
+- Verify the CLI flags in `harnesses.json` against `claude --help`, `codex exec --help`, `pi --help`; pin versions.
+- Verify the obsidian-wiki install in `arms/W1/template/setup.sh` and the qmd commands in `arms/R1/arm.json`.
+- Check `arms/O1` against the OKF v0.3 spec repo.
+- Render the corpus with an LLM from a third model family (`--render llm`, `KBT_RENDER_CMD`); the template
+  renderer is too regular for the real trial.
+- Set `KBT_JUDGE_CMD` to a judge from another model family.
+- Scale the generator towards the design's ~600 sources (`--projects`, more emails per week).
+- Freeze PREREGISTRATION.md (tag `prereg-v1`) before phase 2.
