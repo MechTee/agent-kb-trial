@@ -42,8 +42,8 @@ def bootstrap_ci(rows: List[Dict], n: int = 2000, seed: int = 0):
     rnd = random.Random(seed)
     stats = []
     for _ in range(n):
-        s = [mean(by_q[rnd.choice(qids)]) for _ in qids]
-        stats.append(mean(s))
+        sample = [by_q[rnd.choice(qids)] for _ in qids]
+        stats.append(sum(sum(x) for x in sample) / sum(len(x) for x in sample))
     stats.sort()
     return stats[int(0.025 * n)], stats[int(0.975 * n) - 1]
 

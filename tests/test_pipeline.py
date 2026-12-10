@@ -85,6 +85,27 @@ class ReviewFixesTest(unittest.TestCase):
                 earlier = [f for f in hist[(src.subject, src.attribute)] if f.value == src.value and (f.date, f.id) < (src.date, src.id)]
                 self.assertFalse(earlier, q.text)
 
+    def test_token_boundaries(self):
+        q = questions.Question(id="Q", type="aggregation", checkpoint=4, text="t", gold="1", aliases=["one"])
+        self.assertFalse(judge.rule_correct(q, {"answer": "none"}))
+        self.assertTrue(judge.rule_correct(q, {"answer": "one item"}))
+        q2 = questions.Question(id="Q", type="single", checkpoint=4, text="t", gold="Java")
+        self.assertFalse(judge.rule_correct(q2, {"answer": "JavaScript"}))
+
+    def test_bootstrap_matches_point_estimate(self):
+        from kbtrial.report import bootstrap_ci
+        rows = [{"qid": f"A{i}", "correct": True} for i in range(100) for _ in range(3)]
+        rows += [{"qid": f"B{i}", "correct": False} for i in range(100)]
+        lo, hi = bootstrap_ci(rows, n=500)
+        self.assertTrue(lo < 0.75 < hi)
+
+    def test_gen_refuses_existing_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = [sys.executable, "-m", "kbtrial", "gen", "--out", tmp, "--weeks", "2", "--questions", "10", "--checkpoints", "2"]
+            subprocess.run(args, cwd=ROOT, check=True, capture_output=True)
+            self.assertNotEqual(subprocess.run(args, cwd=ROOT, capture_output=True).returncode, 0)
+            subprocess.run(args + ["--force", "--seed", "2"], cwd=ROOT, check=True, capture_output=True)
+
     def test_report_keys_by_corpus(self):
         from kbtrial.report import _key
         self.assertNotEqual(_key({"corpus": "a", "qid": "Q1"}), _key({"corpus": "b", "qid": "Q1"}))

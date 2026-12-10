@@ -40,10 +40,7 @@ def rule_correct(q: qmod.Question, a: Dict) -> bool:
         ng = norm(g)
         if not ng:
             continue
-        if q.type == "aggregation":
-            if re.search(rf"(?<![0-9]){re.escape(ng)}(?![0-9])", na):
-                return True
-        elif f" {ng} " in na or (len(ng) > 3 and ng in na):
+        if f" {ng} " in na:  # whole tokens only: "one" must not match "none", "java" not "javascript"
             return True
     return False
 
@@ -73,7 +70,8 @@ def llm_correct(q: qmod.Question, a: Dict, cmd: str) -> Optional[bool]:
     ans = a.get("answer", "")
     if a.get("abstain"):
         ans = f"(abstained) {ans}"
-    prompt = tmpl.format(question=q.text, gold=q.gold, aliases=", ".join(q.aliases) or "none", answer=ans)
+    cites = ", ".join(str(c) for c in a.get("citations", []) or []) or "none"
+    prompt = tmpl.format(question=q.text, gold=q.gold, aliases=", ".join(q.aliases) or "none", answer=ans, citations=cites)
     try:
         out = subprocess.run(shlex.split(cmd), input=prompt, capture_output=True, text=True, timeout=300).stdout
         m = re.findall(r"\{[^{}]*\"correct\"[^{}]*\}", out)

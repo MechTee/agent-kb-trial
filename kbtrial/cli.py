@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 from pathlib import Path
 
 from . import health, judge, questions, render, report, runner, world
@@ -27,6 +28,7 @@ def main(argv=None) -> None:
     g.add_argument("--questions", type=int, default=300)
     g.add_argument("--checkpoints", default="4,12,26")
     g.add_argument("--render", choices=["template", "llm"], default="template")
+    g.add_argument("--force", action="store_true", help="delete an existing corpus in --out first")
 
     b = sub.add_parser("build", help="build one arm's store by weekly ingest")
     b.add_argument("--corpus", type=Path, required=True)
@@ -60,6 +62,10 @@ def main(argv=None) -> None:
 
     args = ap.parse_args(argv)
     if args.cmd == "gen":
+        if args.out.exists() and any(args.out.iterdir()):
+            if not args.force:
+                raise SystemExit(f"{args.out} is not empty; use a new directory or --force to replace it")
+            shutil.rmtree(args.out)
         w = world.generate(args.seed, args.weeks, args.people, args.clients, args.projects)
         w.save(args.out)
         fb = render.render_all(w, args.out, args.render, Path(__file__).resolve().parent.parent / "prompts" / "render.md")
