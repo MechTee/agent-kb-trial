@@ -1,0 +1,170 @@
+"""Generate questions with gold answers from the ledger only.
+
+Each question is tied to a checkpoint week: it is asked against the store
+snapshot taken at the end of that week, and its gold answer is the truth at
+that point.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+from collections import Counter, defaultdict
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Dict, List
+
+from .world import Fact, World, value_at, week_date
+
+TYPES = {  # share of the question set, from the trial design
+    "single": 0.20,
+    "multi_hop": 0.15,
+    "temporal": 0.15,
+    "update": 0.15,
+    "aggregation": 0.10,
+    "provenance": 0.15,
+    "abstention": 0.10,
+}
+
+ATTR_TEXT = {
+    "client": "Which client is the {name} project for?",
+    "owner": "Who owns the {name} project?",
+    "tech_stack": "Which programming language is the {name} project built in?",
+    "cloud": "Where does the {name} project run (cloud or hosting)?",
+    "go_live": "What is the go-live date of the {name} project?",
+    "status": "Is the {name} project still active or closed?",
+    "top_risk": "What is the biggest risk on the {name} project?",
+    "account_lead": "Who is our account lead for {name}?",
+    "role": "What is {name}'s role?",
+    "location": "Where is {name} based?",
+}
+
+
+@dataclass
+class Question:
+    id: str
+    type: str
+    checkpoint: int
+    text: str
+    gold: str
+    aliases: List[str] = field(default_factory=list)
+    gold_sources: List[str] = field(default_factory=list)
+    abstain: bool = False
+
+
+def _history(world: World) -> Dict[tuple, List[Fact]]:
+    h: Dict[tuple, List[Fact]] = defaultdict(list)
+    for f in world.facts:
+        h[(f.subject, f.attribute)].append(f)
+    for v in h.values():
+        v.sort(key=lambda f: (f.date, f.id))
+    return h
+
+
+def _ambiguous(hist: List[Fact]) -> bool:
+    weeks = Counter(f.week for f in hist)
+    return any(c > 1 for c in weeks.values())
+
+
+def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0) -> List[Question]:
+    r = random.Random(world.seed * 1000 + seed)
+    hist = _history(world)
+    checkpoints = [c for c in checkpoints if c <= world.weeks] or [world.weeks]
+    pools: Dict[str, List[Question]] = defaultdict(list)
+
+    def q(t, cp, text, gold, aliases=(), sources=(), abstain=False):
+        pools[t].append(Question(id="", type=t, checkpoint=cp, text=text, gold=gold,
+                                 aliases=list(aliases), gold_sources=list(sources), abstain=abstain))
+
+    for (subj, attr), h in hist.items():
+        if attr not in ATTR_TEXT or _ambiguous(h):
+            continue
+        name = subj.split(":", 1)[1]
+        for cp in checkpoints:
+            known = [f for f in h if f.week <= cp]
+            if not known:
+                continue
+            cur = known[-1]
+            text = ATTR_TEXT[attr].format(name=name)
+            if len(known) == 1 and len(h) == 1:
+                q("single", cp, text, cur.value, cur.aliases, [cur.source])
+            elif len(known) >= 2:
+                q("update", cp, text + " (current value)", cur.value, cur.aliases, [cur.source])
+                old = known[r.randrange(len(known) - 1)]
+                nxt = known[known.index(old) + 1]
+                # ask about a date strictly between old and its successor
+                asked = old.date if old.date < nxt.date else None
+                if asked:
+                    q("temporal", cp, f"{ATTR_TEXT[attr].format(name=name)[:-1]} as of {asked}?",
+                      old.value, old.aliases, [old.source])
+            # provenance: which document first stated the current value
+            q("provenance", cp, f"Which source document first recorded that the answer to \"{text}\" is {cur.value}? Give its id or file.",
+              cur.source, [], [cur.source])
+
+    # multi-hop: person -> project they own -> client
+    for cp in checkpoints:
+        for p in world.projects:
+            o = value_at(world, f"project:{p}", "owner", cp)
+            c = value_at(world, f"project:{p}", "client", cp)
+            if not o:
+                continue
+            owners = [value_at(world, f"project:{pp}", "owner", cp) for pp in world.projects]
+            owned = [x for x in owners if x and x.value == o.value]
+            if c and len(owned) == 1 and not _ambiguous(hist[(f"project:{p}", "owner")]):
+                q("multi_hop", cp, f"Which client is the project owned by {o.value} for?", c.value, [], [o.source, c.source])
+            lead = value_at(world, f"client:{c.value}", "account_lead", cp) if c else None
+            if lead:
+                q("multi_hop", cp, f"Who is the account lead of the client behind the {p} project?", lead.value, [], [c.source, lead.source])
+
+    # aggregation: open action items per project at checkpoint
+    for cp in checkpoints:
+        for p in world.projects:
+            open_n = 0
+            for (subj, attr), h in hist.items():
+                if attr != "project" or not subj.startswith("action:"):
+                    continue
+                pf = value_at(world, subj, "project", cp)
+                st = value_at(world, subj, "state", cp)
+                if pf and st and pf.value == p and st.value == "open":
+                    open_n += 1
+            words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+            q("aggregation", cp, f"How many action items are open on the {p} project?", str(open_n),
+              [words[open_n]] if open_n < len(words) else [])
+
+    # abstention
+    for cp in checkpoints:
+        for ns in world.never_stated:
+            name = ns["subject"].split(":", 1)[1]
+            label = "budget" if ns["attribute"] == "budget" else "executive sponsor"
+            q("abstention", cp, f"What is the {label} of {name}?", "not in the knowledge base", abstain=True)
+
+    total = sum(TYPES.values())
+    out: List[Question] = []
+    for t, share in TYPES.items():
+        want = round(n * share / total)
+        pool = pools[t]
+        r.shuffle(pool)
+        # spread over checkpoints
+        by_cp = defaultdict(list)
+        for x in pool:
+            by_cp[x.checkpoint].append(x)
+        picked: List[Question] = []
+        while len(picked) < want and any(by_cp.values()):
+            for cp in checkpoints:
+                if by_cp[cp] and len(picked) < want:
+                    picked.append(by_cp[cp].pop())
+        out.extend(picked)
+    r.shuffle(out)
+    for i, x in enumerate(sorted(out, key=lambda x: (x.checkpoint, x.type, x.text))):
+        x.id = f"Q{i + 1:04d}"
+    return sorted(out, key=lambda x: x.id)
+
+
+def save(qs: List[Question], path: Path) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        for x in qs:
+            f.write(json.dumps(asdict(x), ensure_ascii=True) + "\n")
+
+
+def load(path: Path) -> List[Question]:
+    return [Question(**json.loads(l)) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]

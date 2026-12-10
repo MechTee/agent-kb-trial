@@ -1,0 +1,116 @@
+"""Aggregate judged answers and health rows into a markdown report.
+
+The pre-registered model (mixed-effects logistic regression) is fitted in the
+analysis notebook; this report gives the descriptive numbers, bootstrap
+intervals and paired exact McNemar tests that the notebook must reproduce.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import random
+from collections import defaultdict
+from pathlib import Path
+from statistics import mean
+from typing import Dict, List
+
+from .questions import TYPES
+
+
+def _load(paths: List[Path], pattern: str) -> List[Dict]:
+    rows = []
+    for d in paths:
+        for f in sorted(d.glob(pattern)):
+            rows += [json.loads(l) for l in f.read_text().splitlines() if l.strip()]
+    return rows
+
+
+def bootstrap_ci(rows: List[Dict], n: int = 2000, seed: int = 0):
+    """95% interval, resampling questions (clusters) so repeated runs are not treated as independent."""
+    by_q = defaultdict(list)
+    for r in rows:
+        by_q[r["qid"]].append(1.0 if r["correct"] else 0.0)
+    qids = list(by_q)
+    if not qids:
+        return (float("nan"), float("nan"))
+    rnd = random.Random(seed)
+    stats = []
+    for _ in range(n):
+        s = [mean(by_q[rnd.choice(qids)]) for _ in qids]
+        stats.append(mean(s))
+    stats.sort()
+    return stats[int(0.025 * n)], stats[int(0.975 * n) - 1]
+
+
+def mcnemar_exact(b: int, c: int) -> float:
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    p = sum(math.comb(n, i) for i in range(0, k + 1)) / 2 ** n
+    return min(1.0, 2 * p)
+
+
+def report(run_dirs: List[Path], out: Path) -> Path:
+    rows = _load(run_dirs, "judged-*.jsonl")
+    health = _load(run_dirs, "health.jsonl")
+    arms = sorted({r["arm"] for r in rows})
+    lines = ["# Trial report", "", f"Runs: {len(run_dirs)}; judged answers: {len(rows)}", ""]
+
+    lines += ["## Accuracy by arm", "", "| Arm | n | Accuracy | 95% CI | False abstain | Citation support | $/question | s/question |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for a in arms:
+        rs = [r for r in rows if r["arm"] == a]
+        acc = mean(1.0 if r["correct"] else 0.0 for r in rs)
+        lo, hi = bootstrap_ci(rs)
+        fa = mean(1.0 if r["false_abstain"] else 0.0 for r in rs)
+        cs = [r["citation_support"] for r in rs if r.get("citation_support") is not None]
+        costs = [r["usage"]["cost_usd"] for r in rs if r.get("usage") and r["usage"].get("cost_usd") is not None]
+        secs = [r["seconds"] for r in rs if r.get("seconds") is not None]
+        cells = [a, str(len(rs)), f"{acc:.3f}", f"{lo:.3f} to {hi:.3f}", f"{fa:.3f}",
+                 f"{mean(cs):.3f}" if cs else "n/a", f"{mean(costs):.4f}" if costs else "n/a",
+                 f"{mean(secs):.1f}" if secs else "n/a"]
+        lines.append("| " + " | ".join(cells) + " |")
+
+    lines += ["", "## Accuracy by arm and question type", "", "| Arm | " + " | ".join(TYPES) + " |",
+              "| --- |" + " --- |" * len(TYPES)]
+    for a in arms:
+        cells = []
+        for t in TYPES:
+            rs = [r for r in rows if r["arm"] == a and r["type"] == t]
+            cells.append(f"{mean(1.0 if r['correct'] else 0.0 for r in rs):.2f} ({len(rs)})" if rs else "-")
+        lines.append(f"| {a} | " + " | ".join(cells) + " |")
+
+    # paired comparison on majority-correct per question
+    maj: Dict[str, Dict[str, bool]] = defaultdict(dict)
+    tmp = defaultdict(list)
+    for r in rows:
+        tmp[(r["arm"], r["qid"])].append(r["correct"])
+    for (a, q), v in tmp.items():
+        maj[a][q] = sum(v) * 2 > len(v)
+    lines += ["", "## Paired comparisons (exact McNemar, majority over runs, uncorrected)", "",
+              "| Arm A | Arm B | shared questions | A only correct | B only correct | p |", "| --- | --- | --- | --- | --- | --- |"]
+    for i, a in enumerate(arms):
+        for b in arms[i + 1:]:
+            shared = set(maj[a]) & set(maj[b])
+            ba = sum(1 for q in shared if maj[a][q] and not maj[b][q])
+            bb = sum(1 for q in shared if maj[b][q] and not maj[a][q])
+            lines.append(f"| {a} | {b} | {len(shared)} | {ba} | {bb} | {mcnemar_exact(ba, bb):.4f} |")
+
+    if health:
+        keys = ["pages", "schema_violations_per_100", "misfiled_per_100", "broken_links", "one_way_links",
+                "near_duplicates", "fact_recall_curated", "fact_recall_all"]
+        lines += ["", "## Store health (mean over runs)", "", "| Arm | Week | " + " | ".join(keys) + " |",
+                  "| --- | --- |" + " --- |" * len(keys)]
+        groups = defaultdict(list)
+        for h in health:
+            groups[(h["arm"], h["week"])].append(h)
+        for (a, w), hs in sorted(groups.items()):
+            vals = []
+            for k in keys:
+                xs = [h[k] for h in hs if h.get(k) is not None]
+                vals.append(f"{mean(xs):.2f}" if xs else "-")
+            lines.append(f"| {a} | {w} | " + " | ".join(vals) + " |")
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return out

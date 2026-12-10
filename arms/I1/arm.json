@@ -1,0 +1,11 @@
+{
+  "name": "I1 ICM staged ingest (W2 store)",
+  "inbox": "_raw",
+  "ingest": "stages",
+  "stages": ["_icm/01-extract/CONTEXT.md", "_icm/02-file/CONTEXT.md", "_icm/03-link/CONTEXT.md", "_icm/04-lint/CONTEXT.md"],
+  "curated_exclude": ["_raw", "_meta", "_icm"],
+  "required_frontmatter": ["type", "summary", "created", "updated", "status", "sources"],
+  "type_folders": {"project": "projects", "meeting": "meetings", "journal": "journal", "entity": "entities",
+                   "concept": "concepts", "skill": "skills", "reference": "references", "synthesis": "synthesis"},
+  "type_key": "type"
+}

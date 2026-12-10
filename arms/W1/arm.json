@@ -1,0 +1,13 @@
+{
+  "name": "W1 obsidian-wiki defaults",
+  "inbox": "_raw",
+  "ingest": "agent",
+  "setup": ["sh", "setup.sh"],
+  "ingest_instruction": "Run the obsidian-wiki ingest skill (/wiki-ingest) on the new files in _raw/, then /wiki-lint.",
+  "curated_exclude": ["_raw", "_archives", "_staging", "_readouts", "_meta"],
+  "required_frontmatter": ["title", "category", "tags", "sources", "created", "updated"],
+  "type_folders": {"concepts": "concepts", "entities": "entities", "skills": "skills",
+                   "references": "references", "synthesis": "synthesis", "journal": "journal",
+                   "projects": "projects"},
+  "type_key": "category"
+}

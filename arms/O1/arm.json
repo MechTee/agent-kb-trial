@@ -1,0 +1,10 @@
+{
+  "name": "O1 OKF bundle (subject hierarchy)",
+  "inbox": "sources/incoming",
+  "ingest": "agent",
+  "curated_exclude": ["sources"],
+  "required_frontmatter": ["type", "description", "sources", "status"],
+  "type_folders": {},
+  "type_key": "type",
+  "spec_note": "Written from the OKF v0.3 announcement; verify field names against the spec repo before phase 1"
+}
