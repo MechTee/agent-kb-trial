@@ -66,6 +66,54 @@ def _resolve(link: str, frm: str, pages: Dict[str, str]) -> str:
     return hits[0] if len(hits) == 1 else ""
 
 
+DATE_PREFIX = re.compile(r"^(\d{4}-\d{2}-\d{2})-?")
+
+
+def near_duplicates(pages) -> int:
+    """Pairs of pages in the same folder whose names are near-identical.
+
+    A leading ISO date is part of a page's identity: `2026-01-05-x-sync` and `2026-01-12-x-sync` are two
+    meetings, not duplicates. Only when one name is dated and the other is not are they compared without the
+    date (`x-sync` vs `2026-01-05-x-sync` may be the same thing filed twice).
+    """
+    by_dir = defaultdict(list)
+    for d, n in sorted({(Path(p).parent.as_posix(), Path(p).stem.lower()) for p in pages}):
+        m = DATE_PREFIX.match(n)
+        by_dir[d].append((m.group(1) if m else None, DATE_PREFIX.sub("", n)))
+    dup = 0
+    for ns in by_dir.values():
+        for i in range(len(ns)):
+            for j in range(i + 1, len(ns)):
+                (da, a), (db, b) = ns[i], ns[j]
+                if da and db and da != db:
+                    continue  # different dates are different things
+                if not a or not b or re.findall(r"\d+", a) != re.findall(r"\d+", b):
+                    continue  # different ids are different things
+                if difflib.SequenceMatcher(None, a, b).ratio() > 0.9:
+                    dup += 1
+    return dup
+
+
+def fact_found(f: Fact, text: str) -> bool:
+    """Is fact `f` stated in `text` (lower-cased page body)?
+
+    Normally: the subject's name and the value (or an alias) both appear. Action-item texts are
+    "<First> to <task>"; agents rightly store them as id, owner and task in separate places (a table row with a
+    link to the owner's page), so for those it is enough that the id, the owner's first name and the task all
+    appear in the page.
+    """
+    subj = f.subject.split(":", 1)[1].lower()
+    if subj not in text:
+        return False
+    vals = [f.value.lower()] + [a.lower() for a in f.aliases]
+    if any(v in text for v in vals):
+        return True
+    if f.subject.startswith("action:") and f.attribute == "item":
+        owner, sep, task = f.value.lower().partition(" to ")
+        return bool(sep) and owner in text and task in text
+    return False
+
+
 def health(root: Path, arm_id: str, facts: List[Fact], week: int) -> Dict:
     arm = load_arm(arm_id)
     exclude = arm.get("curated_exclude", [])
@@ -101,19 +149,7 @@ def health(root: Path, arm_id: str, facts: List[Fact], week: int) -> Dict:
             if b not in ("index.md", "log.md") and a not in ("index.md", "log.md") and a not in out_links.get(b, set()):
                 one_way += 1
 
-    # near-duplicate pages by name within the curated layer
-    names = sorted({(Path(p).parent.as_posix(), Path(p).stem.lower()) for p in curated})
-    dup = 0
-    by_dir = defaultdict(list)
-    for d, n in names:
-        by_dir[d].append(re.sub(r"^\d{4}-\d{2}-\d{2}-?", "", n))
-    for d, ns in by_dir.items():
-        for i in range(len(ns)):
-            for j in range(i + 1, len(ns)):
-                if not ns[i] or not ns[j] or re.findall(r"\d+", ns[i]) != re.findall(r"\d+", ns[j]):
-                    continue  # different ids or dates are different things
-                if difflib.SequenceMatcher(None, ns[i], ns[j]).ratio() > 0.9:
-                    dup += 1
+    dup = near_duplicates(curated)
 
     # fact recall: a current fact counts as recalled if its value appears in a page that also names its subject
     cur: Dict[Tuple[str, str], Fact] = {}
@@ -127,12 +163,7 @@ def health(root: Path, arm_id: str, facts: List[Fact], week: int) -> Dict:
         if not cur:
             return 0.0
         low = [t.lower() for t in layer.values()]
-        hit = 0
-        for f in cur.values():
-            subj = f.subject.split(":", 1)[1].lower()
-            vals = [f.value.lower()] + [a.lower() for a in f.aliases]
-            if any(subj in t and any(v in t for v in vals) for t in low):
-                hit += 1
+        hit = sum(1 for f in cur.values() if any(fact_found(f, t) for t in low))
         return round(hit / len(cur), 4)
 
     n = max(1, len(curated))
