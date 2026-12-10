@@ -1,0 +1,21 @@
+{
+  "_note": "Command templates. {prompt} is replaced by the full prompt, {python} by the current interpreter. All flags except 'fake' are UNVERIFIED in the Linux sandbox: check each CLI's --help before phase 1 and pin versions in the run config.",
+  "claude": {
+    "cmd": ["claude", "-p", "{prompt}", "--output-format", "json", "--permission-mode", "acceptEdits",
+            "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep", "--max-turns", "80"],
+    "query_cmd": ["claude", "-p", "{prompt}", "--output-format", "json", "--permission-mode", "default",
+                  "--allowedTools", "Bash(rg:*),Bash(ls:*),Bash(cat:*),Bash(qmd:*),Read,Glob,Grep", "--max-turns", "40"]
+  },
+  "codex": {
+    "cmd": ["codex", "exec", "--json", "--full-auto", "--skip-git-repo-check", "{prompt}"],
+    "query_cmd": ["codex", "exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "{prompt}"]
+  },
+  "pi": {
+    "cmd": ["pi", "--mode", "json", "-p", "{prompt}"],
+    "query_cmd": ["pi", "--mode", "json", "-p", "{prompt}"]
+  },
+  "fake": {
+    "cmd": ["{python}", "-m", "kbtrial.fake_agent", "ingest", "{prompt}"],
+    "query_cmd": ["{python}", "-m", "kbtrial.fake_agent", "query", "{prompt}"]
+  }
+}

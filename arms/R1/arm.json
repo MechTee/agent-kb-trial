@@ -1,0 +1,10 @@
+{
+  "name": "R1 Raw + qmd search",
+  "inbox": "sources",
+  "ingest": "copy",
+  "post_ingest": [["qmd", "collection", "add", ".", "--name", "kb"], ["qmd", "embed"]],
+  "post_ingest_note": "qmd command names are unverified; check `qmd --help` in phase 0 and fix here",
+  "curated_exclude": [],
+  "required_frontmatter": [],
+  "type_folders": {}
+}

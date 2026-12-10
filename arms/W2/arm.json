@@ -1,0 +1,10 @@
+{
+  "name": "W2 Agent-first layout",
+  "inbox": "_raw",
+  "ingest": "agent",
+  "curated_exclude": ["_raw", "_meta"],
+  "required_frontmatter": ["type", "summary", "created", "updated", "status", "sources"],
+  "type_folders": {"project": "projects", "meeting": "meetings", "journal": "journal", "entity": "entities",
+                   "concept": "concepts", "skill": "skills", "reference": "references", "synthesis": "synthesis"},
+  "type_key": "type"
+}

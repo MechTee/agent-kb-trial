@@ -1,0 +1,8 @@
+{
+  "name": "R0 Raw dump",
+  "inbox": "sources",
+  "ingest": "copy",
+  "curated_exclude": [],
+  "required_frontmatter": [],
+  "type_folders": {}
+}
