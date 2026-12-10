@@ -87,6 +87,13 @@ def judge(run_dir: Path, qfile: Path, harness: str) -> Path:
     cmd = os.environ.get("KBT_JUDGE_CMD")
     src = run_dir / f"answers-{harness}.jsonl"
     out = run_dir / f"judged-{harness}.jsonl"
+    meta = json.loads((run_dir / "run.json").read_text())
+    corpus_dir = Path(meta["corpus"])
+    try:
+        seed = json.loads((corpus_dir / "world.json").read_text())["seed"]
+    except (OSError, ValueError, KeyError):
+        seed = None
+    corpus_id = f"{corpus_dir.name}:seed{seed}:{qfile.name}"
     rows: List[Dict] = []
     for line in src.read_text(encoding="utf-8").splitlines():
         if not line.strip():
@@ -95,7 +102,7 @@ def judge(run_dir: Path, qfile: Path, harness: str) -> Path:
         q = qs[a["qid"]]
         r = rule_correct(q, a)
         l = llm_correct(q, a, cmd) if cmd else None
-        rows.append({**{k: a[k] for k in ("qid", "arm", "harness", "run", "checkpoint", "type")},
+        rows.append({**{k: a[k] for k in ("qid", "arm", "harness", "run", "checkpoint", "type")}, "corpus": corpus_id,
                      "correct_rule": r, "correct_llm": l, "correct": l if l is not None else r,
                      "disagree": (l is not None and l != r),
                      "false_abstain": (not q.abstain) and (bool(a.get("abstain")) or ABSTAIN_TEXT in (a.get("answer") or "").lower()),

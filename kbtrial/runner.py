@@ -65,13 +65,18 @@ def find_usage(text: str) -> Dict[str, Any]:
             for v in o:
                 walk(v)
 
-    for chunk in [text] + text.splitlines():
-        chunk = chunk.strip()
-        if chunk.startswith("{") or chunk.startswith("["):
+    whole = text.strip()
+    if whole.startswith("{") or whole.startswith("["):
+        try:
+            walk(json.loads(whole))
+            return usage  # one complete JSON payload; do not count it again line by line
+        except ValueError:
+            pass
+    for line in text.splitlines():  # JSONL event stream
+        line = line.strip()
+        if line.startswith("{") or line.startswith("["):
             try:
-                walk(json.loads(chunk))
-                if chunk is text:
-                    break
+                walk(json.loads(line))
             except ValueError:
                 continue
     return usage

@@ -61,6 +61,35 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(parse_answer(jsonl)["answer"], "Kotlin")
 
 
+class ReviewFixesTest(unittest.TestCase):
+    def test_usage_not_double_counted(self):
+        from kbtrial.runner import find_usage
+        u = find_usage(json.dumps({"usage": {"input_tokens": 100, "output_tokens": 5}, "total_cost_usd": 0.01}) + "\n")
+        self.assertEqual((u["input_tokens"], u["cost_usd"]), (100, 0.01))
+
+    def test_parent_relative_links(self):
+        from kbtrial.health import _resolve
+        pages = {"clients/h/index.md": "", "clients/h/p/index.md": "", "index.md": ""}
+        self.assertEqual(_resolve("../index.md", "clients/h/p/index.md", pages), "clients/h/index.md")
+
+    def test_closed_alias_and_first_provenance(self):
+        w = world.generate(seed=1, weeks=26)
+        done = [f for f in w.facts if f.attribute == "status" and f.value == "done"]
+        self.assertTrue(all("closed" in f.aliases for f in done))
+        hist = {}
+        for f in w.facts:
+            hist.setdefault((f.subject, f.attribute), []).append(f)
+        for q in questions.generate(w, 2000):
+            if q.type == "provenance":
+                src = next(f for f in w.facts if f.source == q.gold)
+                earlier = [f for f in hist[(src.subject, src.attribute)] if f.value == src.value and (f.date, f.id) < (src.date, src.id)]
+                self.assertFalse(earlier, q.text)
+
+    def test_report_keys_by_corpus(self):
+        from kbtrial.report import _key
+        self.assertNotEqual(_key({"corpus": "a", "qid": "Q1"}), _key({"corpus": "b", "qid": "Q1"}))
+
+
 class EndToEndTest(unittest.TestCase):
     def test_fake_agent_pipeline(self):
         with tempfile.TemporaryDirectory() as tmp:

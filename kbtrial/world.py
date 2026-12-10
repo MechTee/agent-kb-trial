@@ -214,7 +214,7 @@ class _Builder:
                 p = r.choice(projects)
                 if self.current[(f"project:{p}", "status")].value == "active":
                     src = self.source(week, "decision", f"Decision record: close {p}", p, self.team(2), weekday=4)
-                    self.fact(src, f"project:{p}", "status", "done")
+                    self.fact(src, f"project:{p}", "status", "done", aliases=["closed"])
 
         never = [{"subject": f"client:{c}", "attribute": "budget"} for c in self.clients]
         never += [{"subject": f"project:{p}", "attribute": "sponsor"} for p in projects[:4]]

@@ -98,8 +98,9 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                     q("temporal", cp, f"{ATTR_TEXT[attr].format(name=name)[:-1]} as of {asked}?",
                       old.value, old.aliases, [old.source])
             # provenance: which document first stated the current value
+            first = next(f for f in known if f.value == cur.value)
             q("provenance", cp, f"Which source document first recorded that the answer to \"{text}\" is {cur.value}? Give its id or file.",
-              cur.source, [], [cur.source])
+              first.source, [], [first.source])
 
     # multi-hop: person -> project they own -> client
     for cp in checkpoints:

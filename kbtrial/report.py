@@ -26,11 +26,16 @@ def _load(paths: List[Path], pattern: str) -> List[Dict]:
     return rows
 
 
+def _key(r: Dict) -> str:
+    """Question identity across runs: ids restart per corpus, so namespace them by corpus."""
+    return f"{r.get('corpus', '')}/{r['qid']}"
+
+
 def bootstrap_ci(rows: List[Dict], n: int = 2000, seed: int = 0):
     """95% interval, resampling questions (clusters) so repeated runs are not treated as independent."""
     by_q = defaultdict(list)
     for r in rows:
-        by_q[r["qid"]].append(1.0 if r["correct"] else 0.0)
+        by_q[_key(r)].append(1.0 if r["correct"] else 0.0)
     qids = list(by_q)
     if not qids:
         return (float("nan"), float("nan"))
@@ -86,7 +91,7 @@ def report(run_dirs: List[Path], out: Path) -> Path:
     maj: Dict[str, Dict[str, bool]] = defaultdict(dict)
     tmp = defaultdict(list)
     for r in rows:
-        tmp[(r["arm"], r["qid"])].append(r["correct"])
+        tmp[(r["arm"], _key(r))].append(r["correct"])
     for (a, q), v in tmp.items():
         maj[a][q] = sum(v) * 2 > len(v)
     lines += ["", "## Paired comparisons (exact McNemar, majority over runs, uncorrected)", "",

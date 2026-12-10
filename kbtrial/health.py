@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import posixpath
 import re
 import subprocess
 import tempfile
@@ -49,9 +50,9 @@ def _resolve(link: str, frm: str, pages: Dict[str, str]) -> str:
     if link.startswith("/"):
         cands.append(link.lstrip("/"))
     else:
-        base = str(Path(frm).parent)
-        cands.append(str((Path(base) / link)) if base != "." else link)
-        cands.append(link)
+        base = posixpath.dirname(frm)
+        cands.append(posixpath.normpath(posixpath.join(base, link)) if base else posixpath.normpath(link))
+        cands.append(posixpath.normpath(link))
     out = []
     for c in cands:
         c = c if c.endswith(".md") else c + ".md"
