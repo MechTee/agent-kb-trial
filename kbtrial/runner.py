@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -32,8 +33,29 @@ def load_harness(name: str) -> Dict[str, Any]:
     return json.loads((ROOT / "harnesses.json").read_text(encoding="utf-8"))[name]
 
 
-def _cmd(template: List[str], prompt: str) -> List[str]:
-    return [a.replace("{prompt}", prompt).replace("{python}", sys.executable) for a in template]
+def _cmd(template: List[str], prompt: str, extra_tools: Optional[List[str]] = None,
+         model: Optional[str] = None, model_flag: Optional[str] = None) -> List[str]:
+    """Fill a harness command template. `extra_tools` (an arm's own tools, such as W1's skills) are appended
+    to the value after `--allowedTools`; templates without that flag are left as they are. `model` is passed
+    with the harness's `model_flag`."""
+    cmd = [a.replace("{prompt}", prompt).replace("{python}", sys.executable) for a in template]
+    if model and model_flag:
+        cmd += [model_flag, model]
+    if extra_tools and "--allowedTools" in cmd:
+        i = cmd.index("--allowedTools") + 1
+        cmd[i] = ",".join([cmd[i], *extra_tools])
+    return cmd
+
+
+def _extra_tools(arm: Dict[str, Any], harness: str, phase: str) -> List[str]:
+    return list(arm.get("extra_allowed_tools", {}).get(harness, {}).get(phase, []))
+
+
+def _tools_bin(run_dir: Path) -> Optional[Path]:
+    """An arm's setup may install command-line tools into <run>/tools/bin (outside the store and its
+    snapshots); agents of that run get it on PATH."""
+    b = run_dir / "tools" / "bin"
+    return b.resolve() if b.is_dir() else None
 
 
 def _git(store: Path, *args: str) -> str:
@@ -82,9 +104,11 @@ def find_usage(text: str) -> Dict[str, Any]:
     return usage
 
 
-def run_agent(cmd: List[str], cwd: Path, timeout: int) -> Dict[str, Any]:
+def run_agent(cmd: List[str], cwd: Path, timeout: int, path_prepend: Optional[Path] = None) -> Dict[str, Any]:
     env = dict(os.environ)
     env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+    if path_prepend:
+        env["PATH"] = str(path_prepend) + os.pathsep + env.get("PATH", "")
     t0 = time.time()
     try:
         p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
@@ -97,50 +121,137 @@ def run_agent(cmd: List[str], cwd: Path, timeout: int) -> Dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- build
+LIMIT_RE = re.compile(r"usage limit|hit your [^\n]*limit|rate limit|out of usage credits|overloaded", re.I)
+
+
+def agent_failed(r: Dict[str, Any]) -> bool:
+    """A harness run failed: non-zero exit, or a JSON result flagged as an error (claude -p reports usage
+    limits with is_error true)."""
+    if r["rc"] != 0:
+        return True
+    try:
+        o = json.loads(r["stdout"])
+    except ValueError:
+        return False
+    return isinstance(o, dict) and o.get("is_error") is True
+
+
+def _limited(r: Dict[str, Any]) -> bool:
+    return bool(LIMIT_RE.search((r.get("stdout") or "")[-2000:] + (r.get("stderr") or "")))
+
+
+def corpus_id(corpus: Path) -> str:
+    """Content identity of a corpus: changes if it is regenerated with other settings in place."""
+    h = hashlib.sha256()
+    for name in ("world.json", "ledger.jsonl"):
+        f = corpus / name
+        h.update(name.encode() + b"\0" + (f.read_bytes() if f.exists() else b"") + b"\0")
+    return h.hexdigest()[:16]
+
+
+def _add_usage(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
+    """Sum two usage records (tokens, cost, turns); None stays None only if both are None."""
+    out = {}
+    for k in ("input_tokens", "output_tokens", "cost_usd", "turns"):
+        x, y = a.get(k), b.get(k)
+        out[k] = None if x is None and y is None else (x or 0) + (y or 0)
+    return out
+
+
+def _last_week(store: Path) -> int:
+    for line in _git(store, "log", "--format=%s").splitlines():
+        m = re.fullmatch(r"week (\d+)", line.strip())
+        if m:
+            return int(m.group(1))
+    return 0
+
+
 def build(corpus: Path, arm_id: str, harness: str, run_dir: Path, weeks: Optional[int] = None,
-          checkpoints=(4, 12, 26), timeout: int = 3600) -> Path:
+          checkpoints=(4, 12, 26), timeout: int = 3600, resume: bool = False, retries: int = 0,
+          retry_wait: int = 900, model: Optional[str] = None) -> Path:
+    """Weekly ingest. A week is committed only if every agent call of that week succeeded; otherwise the
+    store is reset to the last good week and, after `retries` attempts (waiting `retry_wait` seconds when
+    the harness reports a usage limit), the build stops. `resume` continues a stopped build."""
     arm = load_arm(arm_id)
     h = load_harness(harness)
     world = json.loads((corpus / "world.json").read_text(encoding="utf-8"))
     weeks = weeks or world["weeks"]
     store = run_dir / "store"
     logs = run_dir / "logs"
-    if store.exists():
-        raise SystemExit(f"{store} exists; use a new run directory")
-    shutil.copytree(arm["dir"] / "template", store)
+    if store.exists() and not resume:
+        raise SystemExit(f"{store} exists; use a new run directory or --resume")
+    if resume and store.exists():
+        meta = json.loads((run_dir / "run.json").read_text())
+        if (meta["arm"], meta["harness"], meta.get("ingest_model")) != (arm_id, harness, model):
+            raise SystemExit(f"{run_dir} was built with {meta['arm']}/{meta['harness']}/{meta.get('ingest_model')}")
+        same = (meta["corpus_id"] == corpus_id(corpus)) if meta.get("corpus_id") \
+            else Path(meta["corpus"]).resolve() == corpus.resolve()  # runs from before corpus_id was recorded
+        if not same:
+            raise SystemExit(f"{run_dir} was built from a different corpus ({meta['corpus']}); "
+                             f"resume it with the same, unchanged corpus or start a new run directory")
+        _git(store, "reset", "-q", "--hard")
+        _git(store, "clean", "-q", "-fd")
+        first = _last_week(store) + 1
+    else:
+        shutil.copytree(arm["dir"] / "template", store)
+        logs.mkdir(parents=True, exist_ok=True)
+        (run_dir / "run.json").write_text(json.dumps({"arm": arm_id, "harness": harness, "corpus": str(corpus),
+                                                       "corpus_id": corpus_id(corpus), "weeks": weeks, "checkpoints": list(checkpoints),
+                                                       "ingest_model": model}, indent=1))
+        _git(store, "init", "-q", "-b", "main")
+        if arm.get("setup"):
+            r = run_agent(arm["setup"], store, timeout)
+            (logs / "setup.json").write_text(json.dumps(r, indent=1))
+            if r["rc"] != 0:
+                raise SystemExit(f"setup failed: {r['stderr'][-500:]}")
+        _git(store, "add", "-A")
+        _git(store, "commit", "-q", "--allow-empty", "-m", "setup")
+        first = 1
     logs.mkdir(parents=True, exist_ok=True)
-    (run_dir / "run.json").write_text(json.dumps({"arm": arm_id, "harness": harness, "corpus": str(corpus),
-                                                   "weeks": weeks, "checkpoints": list(checkpoints)}, indent=1))
-    _git(store, "init", "-q", "-b", "main")
-    if arm.get("setup"):
-        r = run_agent(arm["setup"], store, timeout)
-        (logs / "setup.json").write_text(json.dumps(r, indent=1))
-        if r["rc"] != 0:
-            raise SystemExit(f"setup failed: {r['stderr'][-500:]}")
-    _git(store, "add", "-A")
-    _git(store, "commit", "-q", "--allow-empty", "-m", "setup")
     prompt_t = (ROOT / "prompts" / "ingest.md").read_text(encoding="utf-8")
+    tools = _extra_tools(arm, harness, "ingest")
+    tbin = _tools_bin(run_dir)
 
-    for week in range(1, weeks + 1):
+    def attempt(week: int, n: int) -> Optional[Dict[str, Any]]:
+        """Run one week's ingest; return the failing harness result, or None on success."""
+        sfx = f"-try{n}" if n else ""
         src = corpus / "sources" / f"week-{week:02d}"
         dst = store / arm["inbox"] / f"week-{week:02d}"
         if src.exists():
             shutil.copytree(src, dst)
         fmt = dict(week=week, inbox=arm["inbox"], date_from=week_date(week, 0).isoformat(),
                    date_to=week_date(week, 6).isoformat())
+        calls = []
         if arm["ingest"] == "agent":
             prompt = prompt_t.format(**fmt) + ("\n" + arm["ingest_instruction"] if arm.get("ingest_instruction") else "")
-            r = run_agent(_cmd(h["cmd"], prompt), store, timeout)
-            (logs / f"ingest-w{week:02d}.json").write_text(json.dumps(r, indent=1))
+            calls.append((f"ingest-w{week:02d}", _cmd(h["cmd"], prompt, tools, model, h.get("model_flag")), tbin))
         elif arm["ingest"] == "stages":
             for i, stage in enumerate(arm["stages"], 1):
                 prompt = (prompt_t.format(**fmt) + f"\nRun only the stage described in `{stage}` for week {week:02d}"
                           f" (write week-{week:02d} outputs). Read AGENTS.md for the store rules.")
-                r = run_agent(_cmd(h["cmd"], prompt), store, timeout)
-                (logs / f"ingest-w{week:02d}-s{i}.json").write_text(json.dumps(r, indent=1))
+                calls.append((f"ingest-w{week:02d}-s{i}", _cmd(h["cmd"], prompt, tools, model, h.get("model_flag")), tbin))
         for c in arm.get("post_ingest", []):
-            r = run_agent(c, store, timeout)
-            (logs / f"post-w{week:02d}.json").write_text(json.dumps(r, indent=1))
+            calls.append((f"post-w{week:02d}", c, None))
+        for name, cmd, pp in calls:
+            r = run_agent(cmd, store, timeout, pp)
+            (logs / f"{name}{sfx}.json").write_text(json.dumps(r, indent=1))
+            if agent_failed(r):
+                return r
+        return None
+
+    for week in range(first, weeks + 1):
+        for n in range(retries + 1):
+            fail = attempt(week, n)
+            if fail is None:
+                break
+            _git(store, "reset", "-q", "--hard")  # drop the failed week's partial edits and inbox copy
+            _git(store, "clean", "-q", "-fd")
+            if n < retries:
+                time.sleep(retry_wait if _limited(fail) else 5)
+        else:
+            tail = (fail.get("stdout") or "")[-300:] or fail.get("stderr", "")[-300:]
+            raise SystemExit(f"week {week:02d} failed after {retries + 1} attempt(s); store is at week "
+                             f"{week - 1:02d}. Fix the cause and rerun with --resume.\n{tail}")
         _git(store, "add", "-A")
         _git(store, "commit", "-q", "--allow-empty", "-m", f"week {week:02d}")
         if week in checkpoints or week == weeks:
@@ -197,17 +308,30 @@ def snapshot(store: Path, tag: str, dest: Path) -> Path:
     return dest
 
 
-def ask(run_dir: Path, qfile: Path, harness: str, jobs: int = 1, timeout: int = 900, limit: Optional[int] = None) -> Path:
+def ask(run_dir: Path, qfile: Path, harness: str, jobs: int = 1, timeout: int = 900, limit: Optional[int] = None,
+        retries: int = 0, retry_wait: int = 900, model: Optional[str] = None) -> Path:
+    """Ask each question once in a fresh snapshot. Failed harness runs are kept in the file (flagged
+    `error`) but do not count as done, so a rerun asks them again; the rerun replaces them."""
     h = load_harness(harness)
     store = run_dir / "store"
     meta = json.loads((run_dir / "run.json").read_text())
+    tools = _extra_tools(load_arm(meta["arm"]), harness, "query")
+    tbin = _tools_bin(run_dir)
     qs = qmod.load(qfile)
     tags = set(_git(store, "tag").split())
     prompt_t = (ROOT / "prompts" / "query.md").read_text(encoding="utf-8")
     out_path = run_dir / f"answers-{harness}.jsonl"
-    done = set()
+    kept: List[Dict[str, Any]] = []
     if out_path.exists():
-        done = {json.loads(l)["qid"] for l in out_path.read_text().splitlines() if l.strip()}
+        rows = [json.loads(l) for l in out_path.read_text().splitlines() if l.strip()]
+        other = sorted({str(r.get("query_model")) for r in rows if r.get("query_model") != model})
+        if other:
+            raise SystemExit(f"{out_path} holds answers from query model {', '.join(other)}, not {model}; "
+                             f"answers from different models must not be mixed: move that file away or use another run directory")
+        kept = [r for r in rows if not r.get("error") and r.get("rc", 0) == 0]
+        if len(kept) != len(rows):  # drop failed rows; they are asked again below
+            out_path.write_text("".join(json.dumps(r, ensure_ascii=True) + "\n" for r in kept), encoding="utf-8")
+    done = {r["qid"] for r in kept}
     todo = [q for q in qs if f"cp-{q.checkpoint:02d}" in tags and q.id not in done]
     if limit:
         todo = todo[:limit]
@@ -220,12 +344,24 @@ def ask(run_dir: Path, qfile: Path, harness: str, jobs: int = 1, timeout: int = 
         work = tmp_root / f"q-{q.id}"
         shutil.copytree(snaps[q.checkpoint], work)
         prompt = prompt_t.format(question=q.text, today=week_date(q.checkpoint, 4).isoformat())
-        r = run_agent(_cmd(h["query_cmd"], prompt), work, timeout)
+        usage: Dict[str, Any] = {}
+        seconds = 0.0
+        attempts = 0
+        for n in range(retries + 1):
+            r = run_agent(_cmd(h["query_cmd"], prompt, tools, model, h.get("model_flag")), work, timeout, tbin)
+            attempts += 1
+            usage = _add_usage(usage, r["usage"] or {})  # failed attempts cost tokens and time too
+            seconds += r["seconds"]
+            if not agent_failed(r):
+                break
+            if n < retries:
+                time.sleep(retry_wait if _limited(r) else 5)  # waiting is not counted in seconds
         shutil.rmtree(work, ignore_errors=True)
         a = parse_answer(r["stdout"])
         return {"qid": q.id, "arm": meta["arm"], "harness": harness, "run": run_dir.name, "checkpoint": q.checkpoint,
-                "type": q.type, **a, "rc": r["rc"], "seconds": r["seconds"], "usage": r["usage"],
-                "stderr_tail": r["stderr"][-300:]}
+                "type": q.type, **a, "query_model": model, "ingest_model": meta.get("ingest_model"),
+                "rc": r["rc"], "error": agent_failed(r), "seconds": round(seconds, 2),
+                "attempts": attempts, "usage": usage, "stderr_tail": r["stderr"][-300:]}
 
     with open(out_path, "a", encoding="utf-8") as f, ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
         for res in ex.map(one, todo):

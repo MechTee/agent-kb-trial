@@ -11,8 +11,10 @@ Two renderers:
 
 from __future__ import annotations
 
+import datetime as dt
 import os
 import random
+from collections import defaultdict
 import shlex
 import subprocess
 from pathlib import Path
@@ -68,9 +70,125 @@ def _say(f: Fact, world: World) -> str:
     return f"{f.subject} {a}: {v}."
 
 
-def template(src: Source, world: World, facts: Dict[str, Fact], rnd: random.Random) -> str:
+PAST = {"send the estimate": "has sent the estimate", "update the test plan": "has updated the test plan",
+        "book the workshop": "has booked the workshop", "review the contract": "has reviewed the contract",
+        "fix the build": "has fixed the build", "draft the cutover plan": "has drafted the cutover plan",
+        "clarify the data model": "has clarified the data model"}
+FILLER_DOC = ["Reminder: the {a} team room is booked on Thursday afternoon.",
+              "Thanks to everyone on {a} and {b} for the cake on Friday.",
+              "The VPN maintenance window may affect {a} test environments overnight.",
+              "Lunch and learn next week: lessons learned from {b}.",
+              "Please update your timesheets, including hours booked on {a}.",
+              "The {b} folks asked for a bigger meeting room; facilities is on it."]
+
+
+class _Hard:
+    """Surface variation for difficulty=hard: codenames, first names, paraphrases, relative dates, closures
+    without ids, rumours. The facts stay the same; only how they are written changes."""
+
+    def __init__(self, world: World, facts: Dict[str, Fact], rnd: random.Random):
+        self.w, self.facts, self.r = world, facts, rnd
+        self.code = {f.subject.split(":", 1)[1]: f.value for f in world.facts if f.attribute == "codename"}
+        self.charter_week = {f.subject.split(":", 1)[1]: f.week for f in world.facts if f.attribute == "codename"}
+        items = defaultdict(list)  # (project, item text) -> action ids; closures without id need it unique
+        proj = {f.subject: f.value for f in world.facts if f.subject.startswith("action:") and f.attribute == "project"}
+        for f in world.facts:
+            if f.subject.startswith("action:") and f.attribute == "item":
+                items[(proj.get(f.subject), f.value)].append(f.subject)
+        self.unique_item = {a[0]: (pr, txt) for (pr, txt), a in items.items() if len(a) == 1}
+        self.item_text = {f.subject: f.value for f in world.facts if f.attribute == "item"}
+
+    def proj(self, name: str, src: Source) -> str:
+        """Codename after the charter (mostly), real name otherwise."""
+        if name in self.code and src.week > self.charter_week[name] and self.r.random() < 0.75:
+            return self.code[name]
+        return name
+
+    def person(self, full: str, src: Source) -> str:
+        return full.split()[0] if src.week > 1 and self.r.random() < 0.6 else full
+
+    def say(self, f: Fact, src: Source) -> str:
+        kind, _, name = f.subject.partition(":")
+        a, v, r = f.attribute, f.value, self.r
+        if kind == "project":
+            n = self.proj(name, src)
+            if a == "codename":
+                return f"Internally we will call {name} \"{v}\" (codename {v})."
+            if a == "owner":
+                pv = self.person(v, src)
+                return r.choice([f"{pv} takes over {n}.", f"From today {pv} owns {n}.", f"{n} is now led by {pv}."]) \
+                    if f.supersedes else f"{v} is the owner of the {name} project."
+            if a == "go_live" and f.supersedes:
+                old = dt.date.fromisoformat(self.facts[f.supersedes].value)
+                new = dt.date.fromisoformat(v)
+                days = (new - old).days
+                if days % 7 == 0 and days != 0 and r.random() < 0.5:
+                    w = abs(days) // 7
+                    return (f"Go-live for {n} moves {w} week{'s' if w > 1 else ''} "
+                            f"{'later' if days > 0 else 'earlier'} than the {old.isoformat()} we had.")
+                return r.choice([f"New go-live for {n}: {v}.", f"We now target {v} for {n} go-live.",
+                                 f"{n} goes live on {v} instead."])
+            if a == "cloud" and f.supersedes:
+                return r.choice([f"{n} is moving to {v}.", f"Decision: {n} will be hosted on {v} going forward."])
+            if a == "top_risk":
+                return r.choice([f"Biggest worry on {n} at the moment: {v}.", f"For {n}, {v} is the top risk now.",
+                                 f"The main risk for {n} is {v}."])
+            if a == "status" and v == "done":
+                return f"{n} is formally closed as of today."
+        if kind == "action":
+            if a == "item":
+                owner, _, task = v.partition(" to ")
+                return r.choice([f"Action item {name}: {v}.", f"New action {name} for {owner}: {task}."])
+            if a == "project":
+                return f"({name} belongs to {self.proj(v, src)}.)"
+            if a == "state" and v == "done" and f.subject in self.unique_item and r.random() < 0.5:
+                owner, _, task = self.item_text[f.subject].partition(" to ")
+                return f"{owner} {PAST.get(task, 'has finished: ' + task)}."
+        if kind == "person":
+            pn = self.person(name, src)
+            if a == "role":
+                return r.choice([f"{pn} is now working as {v}.", f"{pn} switched roles and is our new {v}.",
+                                 f"Congrats to {pn}, who starts as {v}."])
+            if a == "location":
+                return r.choice([f"{pn} is based in {v} from now on.", f"{pn} relocated to {v}.",
+                                 f"{pn} now works from {v}."])
+        return _say(f, self.w)
+
+    def rumour(self, n: Dict[str, str], src: Source) -> str:
+        kind, _, name = n["subject"].partition(":")
+        a, v = n["attribute"], n["value"]
+        if kind == "project":
+            p = self.proj(name, src)
+            if a == "go_live":
+                return f"Rumour: {p} go-live might slip to {v}, but nothing is decided."
+            if a == "owner":
+                return f"I heard {self.person(v, src)} could take over {p} at some point; not confirmed."
+            if a == "cloud":
+                return f"Someone floated moving {p} to {v}. Just an idea for now."
+        if kind == "person":
+            return f"Not official yet, but {name.split()[0]} may become {v}."
+        return ""
+
+
+def template(src: Source, world: World, facts: Dict[str, Fact], rnd: random.Random, hard: "_Hard" = None) -> str:
     lines: List[str] = []
     stated = [facts[i] for i in src.facts]
+    if hard:
+        say = lambda f: hard.say(f, src)  # noqa: E731
+        extra = [hard.rumour(n, src) for n in src.noise if n["subject"] != "filler"]
+        for n in src.noise:
+            if n["subject"] == "filler":
+                ps = [hard.proj(x, src) for x in n["value"].split("|")] + [""]
+                extra += [rnd.choice(FILLER_DOC).format(a=ps[0], b=ps[1] or ps[0]) for _ in range(rnd.randint(2, 4))]
+        title = src.title
+        if src.project and src.kind == "meeting":
+            title = f"{hard.proj(src.project, src)} weekly sync"
+        elif src.project and src.kind == "decision":
+            title = f"Decision record: close {hard.proj(src.project, src)}"
+        src = Source(**{**src.__dict__, "title": title})
+    else:
+        say = lambda f: _say(f, world)  # noqa: E731
+        extra = []
     if src.kind == "meeting":
         lines.append(f"# {src.title}")
         lines.append("")
@@ -80,7 +198,9 @@ def template(src: Source, world: World, facts: Dict[str, Fact], rnd: random.Rand
         lines.append("## Transcript")
         lines.append("")
         speakers = src.people
-        body = [_say(f, world) for f in stated]
+        body = [say(f) for f in stated]
+        for t in extra:  # rumours and filler go anywhere; the facts keep their order
+            body.insert(rnd.randint(0, len(body)), t)
         for _ in range(rnd.randint(2, 5)):
             body.insert(rnd.randint(0, len(body)), rnd.choice(FILLER))
         for i, text in enumerate(body):
@@ -97,8 +217,11 @@ def template(src: Source, world: World, facts: Dict[str, Fact], rnd: random.Rand
         lines.append("")
         lines.append("Hi all,")
         lines.append("")
-        for f in stated:
-            lines.append(_say(f, world))
+        body = [say(f) for f in stated]
+        for t in extra:
+            body.insert(rnd.randint(0, len(body)), t)
+        for t in body:
+            lines.append(t)
         lines.append("")
         lines.append(f"Best, {sender.split()[0]}")
     else:  # doc, decision
@@ -107,8 +230,11 @@ def template(src: Source, world: World, facts: Dict[str, Fact], rnd: random.Rand
         lines.append(f"Date: {src.date}  ")
         lines.append(f"Authors: {', '.join(src.people)}")
         lines.append("")
-        for f in stated:
-            lines.append(f"- {_say(f, world)}")
+        body = [say(f) for f in stated]
+        for t in extra:
+            body.insert(rnd.randint(0, len(body)), t)
+        for t in body:
+            lines.append(f"- {t}")
     return "\n".join(lines) + "\n"
 
 
@@ -120,6 +246,22 @@ def _llm(draft: str, cmd: str, prompt_path: Path) -> str:
     return out.stdout
 
 
+def preserves_facts(draft: str, candidate: str, stated) -> bool:
+    """Accept an LLM rewrite only if every fact the draft states can be checked in it. A fact counts as
+    checkable when its canonical value appears literally in the draft (and must then appear in the
+    rewrite). A fact the draft words differently (a closure written as "closed" or as a paraphrase, a
+    relative date) cannot be checked by string match, so the draft is kept: losing a fact would leave a
+    gold answer the corpus no longer supports."""
+    if not candidate.strip():
+        return False
+    d, c = draft.lower(), candidate.lower()
+    for f in stated:
+        v = str(f.value).lower()
+        if v not in d or v not in c:
+            return False
+    return True
+
+
 def file_name(src: Source) -> str:
     return f"{src.date}-{src.id}-{src.kind}.md"
 
@@ -127,18 +269,19 @@ def file_name(src: Source) -> str:
 def render_all(world: World, out: Path, mode: str = "template", prompt_path: Path = None) -> int:
     facts = {f.id: f for f in world.facts}
     rnd = random.Random(world.seed + 7)
+    hard = _Hard(world, facts, random.Random(world.seed + 11)) if world.difficulty == "hard" else None
     cmd = os.environ.get("KBT_RENDER_CMD")
     fallbacks = 0
     for src in world.sources:
         d = out / "sources" / f"week-{src.week:02d}"
         d.mkdir(parents=True, exist_ok=True)
-        text = template(src, world, facts, rnd)
+        text = template(src, world, facts, rnd, hard)
         if mode == "llm":
             if not cmd:
                 raise SystemExit("KBT_RENDER_CMD is not set; it must read a prompt on stdin and print markdown")
             try:
                 candidate = _llm(text, cmd, prompt_path)
-                if all(facts[i].value.lower() in candidate.lower() for i in src.facts):
+                if preserves_facts(text, candidate, [facts[i] for i in src.facts]):
                     text = candidate
                 else:
                     fallbacks += 1
