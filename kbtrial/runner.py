@@ -104,14 +104,18 @@ def find_usage(text: str) -> Dict[str, Any]:
     return usage
 
 
-def run_agent(cmd: List[str], cwd: Path, timeout: int, path_prepend: Optional[Path] = None) -> Dict[str, Any]:
+def run_agent(cmd: List[str], cwd: Path, timeout: int, path_prepend: Optional[Path] = None,
+              stdin: Optional[str] = None) -> Dict[str, Any]:
     env = dict(os.environ)
     env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
     if path_prepend:
         env["PATH"] = str(path_prepend) + os.pathsep + env.get("PATH", "")
     t0 = time.time()
     try:
-        p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        if stdin is None:
+            p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        else:
+            p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, input=stdin)
         rc, out, err = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired as e:
         rc, out, err = -9, (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout"
@@ -300,6 +304,18 @@ def parse_answer(text: str) -> Dict[str, Any]:
     return {"answer": text[-500:], "citations": [], "abstain": False, "parsed": False}
 
 
+def full_context(snap: Path) -> str:
+    """Every file of a snapshot, headed by its relative path, in path order. AGENTS.md and hidden files are
+    left out: they tell an agent how to use tools, and the full-context condition has none."""
+    parts = []
+    for p in sorted(snap.rglob("*")):
+        rel = p.relative_to(snap)
+        if not p.is_file() or rel.as_posix() == "AGENTS.md" or any(x.startswith(".") for x in rel.parts):
+            continue
+        parts.append(f"=== {rel.as_posix()} ===\n{p.read_text(encoding='utf-8', errors='replace').rstrip()}\n")
+    return "\n".join(parts)
+
+
 def snapshot(store: Path, tag: str, dest: Path) -> Path:
     """Export a tag without .git, so agents cannot read history."""
     dest.mkdir(parents=True, exist_ok=True)
@@ -308,19 +324,39 @@ def snapshot(store: Path, tag: str, dest: Path) -> Path:
     return dest
 
 
+CONDITIONS = ("tools", "curated-only", "full-context")
+
+
+def stem(harness: str, condition: str = "tools") -> str:
+    """File-name stem of one query condition's answers, verdicts and audit sheet in a run directory."""
+    if condition not in CONDITIONS:
+        raise SystemExit(f"unknown condition {condition!r}; choose one of {', '.join(CONDITIONS)}")
+    return harness if condition == "tools" else f"{harness}-{condition}"
+
+
 def ask(run_dir: Path, qfile: Path, harness: str, jobs: int = 1, timeout: int = 900, limit: Optional[int] = None,
-        retries: int = 0, retry_wait: int = 900, model: Optional[str] = None) -> Path:
+        retries: int = 0, retry_wait: int = 900, model: Optional[str] = None, condition: str = "tools") -> Path:
     """Ask each question once in a fresh snapshot. Failed harness runs are kept in the file (flagged
-    `error`) but do not count as done, so a rerun asks them again; the rerun replaces them."""
+    `error`) but do not count as done, so a rerun asks them again; the rerun replaces them.
+
+    `condition`: "tools" (the agent searches the snapshot), "curated-only" (as tools, with the arm's raw
+    folders, `curated_exclude`, removed from the snapshot) or "full-context" (every file of the snapshot is
+    put into the prompt and the agent gets no tools)."""
     h = load_harness(harness)
     store = run_dir / "store"
     meta = json.loads((run_dir / "run.json").read_text())
-    tools = _extra_tools(load_arm(meta["arm"]), harness, "query")
-    tbin = _tools_bin(run_dir)
+    arm = load_arm(meta["arm"])
+    out_path = run_dir / f"answers-{stem(harness, condition)}.jsonl"
+    if condition == "curated-only" and not arm.get("curated_exclude"):
+        raise SystemExit(f"arm {meta['arm']} has no curated layer (empty curated_exclude); curated-only does not apply")
+    full = condition == "full-context"
+    if full and "full_cmd" not in h:
+        raise SystemExit(f"harness {harness} has no full_cmd in harnesses.json; full-context cannot run with it")
+    tools = [] if full else _extra_tools(arm, harness, "query")
+    tbin = None if full else _tools_bin(run_dir)
     qs = qmod.load(qfile)
     tags = set(_git(store, "tag").split())
-    prompt_t = (ROOT / "prompts" / "query.md").read_text(encoding="utf-8")
-    out_path = run_dir / f"answers-{harness}.jsonl"
+    prompt_t = (ROOT / "prompts" / ("query-full.md" if full else "query.md")).read_text(encoding="utf-8")
     kept: List[Dict[str, Any]] = []
     if out_path.exists():
         rows = [json.loads(l) for l in out_path.read_text().splitlines() if l.strip()]
@@ -339,16 +375,29 @@ def ask(run_dir: Path, qfile: Path, harness: str, jobs: int = 1, timeout: int = 
     tmp_root = Path(tempfile.mkdtemp(prefix="kbt-"))
     for cp in sorted({q.checkpoint for q in todo}):
         snaps[cp] = snapshot(store, f"cp-{cp:02d}", tmp_root / f"snap-{cp:02d}")
+        if condition == "curated-only":
+            for d in arm["curated_exclude"]:
+                shutil.rmtree(snaps[cp] / d, ignore_errors=True)
+    contexts = {cp: full_context(s) for cp, s in snaps.items()} if full else {}
+
+    def call(q, prompt: str, work: Path) -> Dict[str, Any]:
+        if full:  # the prompt is too large for argv; the agent runs in an empty directory
+            return run_agent(_cmd(h["full_cmd"], "", None, model, h.get("model_flag")), work, timeout, None, stdin=prompt)
+        return run_agent(_cmd(h["query_cmd"], prompt, tools, model, h.get("model_flag")), work, timeout, tbin)
 
     def one(q):
         work = tmp_root / f"q-{q.id}"
-        shutil.copytree(snaps[q.checkpoint], work)
-        prompt = prompt_t.format(question=q.text, today=week_date(q.checkpoint, 4).isoformat())
+        if full:
+            work.mkdir()
+        else:
+            shutil.copytree(snaps[q.checkpoint], work)
+        prompt = prompt_t.format(question=q.text, today=week_date(q.checkpoint, 4).isoformat(),
+                                 context=contexts.get(q.checkpoint, ""))
         usage: Dict[str, Any] = {}
         seconds = 0.0
         attempts = 0
         for n in range(retries + 1):
-            r = run_agent(_cmd(h["query_cmd"], prompt, tools, model, h.get("model_flag")), work, timeout, tbin)
+            r = call(q, prompt, work)
             attempts += 1
             usage = _add_usage(usage, r["usage"] or {})  # failed attempts cost tokens and time too
             seconds += r["seconds"]
@@ -359,7 +408,7 @@ def ask(run_dir: Path, qfile: Path, harness: str, jobs: int = 1, timeout: int = 
         shutil.rmtree(work, ignore_errors=True)
         a = parse_answer(r["stdout"])
         return {"qid": q.id, "arm": meta["arm"], "harness": harness, "run": run_dir.name, "checkpoint": q.checkpoint,
-                "type": q.type, **a, "query_model": model, "ingest_model": meta.get("ingest_model"),
+                "type": q.type, "condition": condition, **a, "query_model": model, "ingest_model": meta.get("ingest_model"),
                 "rc": r["rc"], "error": agent_failed(r), "seconds": round(seconds, 2),
                 "attempts": attempts, "usage": usage, "stderr_tail": r["stderr"][-300:]}
 

@@ -2,6 +2,7 @@
 
 ingest: moves the week's inbox files into notes/ with minimal frontmatter.
 query:  greps the store for the question's distinctive words and answers with the best line.
+full:   the same, over the files in a full-context prompt read from stdin (no store).
 """
 
 from __future__ import annotations
@@ -37,21 +38,30 @@ def ingest(prompt: str) -> None:
     shutil.rmtree(inbox, ignore_errors=True)
 
 
-def query(prompt: str) -> None:
-    q = re.search(r"Question: (.*)", prompt).group(1)
+def query(prompt: str, files=None) -> None:
+    """Answer from `files` ((path, text) pairs), by default the .md files under the current directory."""
+    q = re.findall(r"Question: (.*)", prompt)[-1]
     words = [w for w in re.findall(r"[A-Za-z][\w\-]+", q) if w.lower() not in STOP]
+    if files is None:
+        files = ((p.as_posix(), p.read_text(encoding="utf-8", errors="replace"))
+                 for p in Path(".").rglob("*.md") if p.name != "AGENTS.md")
     best, best_score, best_file = None, 0, None
-    for p in Path(".").rglob("*.md"):
-        if p.name == "AGENTS.md":
-            continue
-        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+    for p, text in files:
+        for line in text.splitlines():
             score = sum(1 for w in words if w.lower() in line.lower())
             if score > best_score:
-                best, best_score, best_file = line, score, p.as_posix()
+                best, best_score, best_file = line, score, p
     if best is None or best_score < max(1, len(words) // 2):
         print(json.dumps({"answer": "not in the knowledge base", "citations": [], "abstain": True}))
     else:
         print("Found it.\n" + json.dumps({"answer": best.strip(), "citations": [best_file], "abstain": False}))
+
+
+def full(prompt: str) -> None:
+    """Full-context mode: the files are the `=== path ===` sections of the prompt."""
+    kb = prompt.split("<knowledge-base>", 1)[-1].split("</knowledge-base>", 1)[0]
+    parts = re.split(r"^=== (.+) ===$", kb, flags=re.M)
+    query(prompt, list(zip(parts[1::2], parts[2::2])))
 
 
 def _simulated_limit(mode: str, prompt: str) -> bool:
@@ -65,7 +75,9 @@ def _simulated_limit(mode: str, prompt: str) -> bool:
 
 if __name__ == "__main__":
     mode, prompt = sys.argv[1], sys.argv[2]
+    if prompt == "-":
+        prompt = sys.stdin.read()
     if _simulated_limit(mode, prompt):
         print(json.dumps({"is_error": True, "result": "You've hit your usage limit"}))
         sys.exit(1)
-    ingest(prompt) if mode == "ingest" else query(prompt)
+    {"ingest": ingest, "query": query, "full": full}[mode](prompt)

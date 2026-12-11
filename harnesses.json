@@ -1,5 +1,5 @@
 {
-  "_note": "Command templates. {prompt} is replaced by the full prompt, {python} by the current interpreter. model_flag: how to pass --model/--ingest-model/--query-model. claude flags verified against 2.1.341 (--strict-mcp-config, --setting-sources and --no-session-persistence keep sessions lean: no MCP servers, no user-level skills or plugins); codex/pi flags unverified.",
+  "_note": "Command templates. {prompt} is replaced by the full prompt, {python} by the current interpreter. model_flag: how to pass --model/--ingest-model/--query-model. claude flags verified against 2.1.341 (--strict-mcp-config, --setting-sources and --no-session-persistence keep sessions lean: no MCP servers, no user-level skills or plugins); codex/pi flags unverified. full_cmd: the full-context condition; the prompt (all sources) goes on stdin, since argv cannot carry more than 128 KiB, and no tools are allowed. claude --tools \"\" verified against 2.1.345; the codex full_cmd is unverified; pi has none.",
   "claude": {
     "cmd": [
       "claude",
@@ -35,6 +35,20 @@
       "project,local",
       "--no-session-persistence"
     ],
+    "full_cmd": [
+      "claude",
+      "-p",
+      "--output-format",
+      "json",
+      "--tools",
+      "",
+      "--max-turns",
+      "1",
+      "--strict-mcp-config",
+      "--setting-sources",
+      "project,local",
+      "--no-session-persistence"
+    ],
     "model_flag": "--model"
   },
   "codex": {
@@ -54,6 +68,15 @@
       "read-only",
       "--skip-git-repo-check",
       "{prompt}"
+    ],
+    "full_cmd": [
+      "codex",
+      "exec",
+      "--json",
+      "--sandbox",
+      "read-only",
+      "--skip-git-repo-check",
+      "-"
     ],
     "model_flag": "--model"
   },
@@ -88,6 +111,13 @@
       "kbtrial.fake_agent",
       "query",
       "{prompt}"
+    ],
+    "full_cmd": [
+      "{python}",
+      "-m",
+      "kbtrial.fake_agent",
+      "full",
+      "-"
     ]
   }
 }

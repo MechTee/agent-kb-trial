@@ -14,6 +14,12 @@ def _checkpoints(s: str):
     return tuple(int(x) for x in s.split(",") if x)
 
 
+def _condition(p) -> None:
+    p.add_argument("--condition", choices=runner.CONDITIONS, default="tools",
+                   help="tools: search the snapshot (default); curated-only: without the arm's raw folders; "
+                        "full-context: every file in the prompt, no tools")
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="kbtrial")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -55,17 +61,20 @@ def main(argv=None) -> None:
     a.add_argument("--model", help="model for the query agent")
     a.add_argument("--retries", type=int, default=0, help="retry a failed question this many times")
     a.add_argument("--retry-wait", type=int, default=900, help="seconds to wait before retrying after a usage limit")
+    _condition(a)
 
     j = sub.add_parser("judge", help="grade a run's answers")
     j.add_argument("--run-dir", type=Path, required=True)
     j.add_argument("--questions", type=Path, required=True)
     j.add_argument("--harness", required=True)
+    _condition(j)
 
     au = sub.add_parser("audit", help="write the hand-check sheet: all judge disagreements plus a random 10%%")
     au.add_argument("--run-dir", type=Path, required=True)
     au.add_argument("--questions", type=Path, required=True)
     au.add_argument("--harness", required=True)
     au.add_argument("--seed", type=int, default=0, help="seed of the random sample")
+    _condition(au)
 
     h = sub.add_parser("health", help="store-health metrics at each checkpoint")
     h.add_argument("--run-dir", type=Path, required=True)
@@ -97,11 +106,12 @@ def main(argv=None) -> None:
                            args.model))
     elif args.cmd == "ask":
         print(runner.ask(args.run_dir, args.questions, args.harness, args.jobs, args.timeout, args.limit,
-                         args.retries, args.retry_wait, args.model))
+                         args.retries, args.retry_wait, args.model, args.condition))
     elif args.cmd == "judge":
-        print(judge.judge(args.run_dir, args.questions, args.harness))
+        print(judge.judge(args.run_dir, args.questions, args.harness, args.condition))
     elif args.cmd == "audit":
-        print(audit.write_sheet(args.run_dir, args.questions, args.harness, seed=args.seed))
+        print(audit.write_sheet(args.run_dir, args.questions, args.harness, seed=args.seed,
+                                condition=args.condition))
     elif args.cmd == "health":
         print(health.health_run(args.run_dir, args.ledger))
     elif args.cmd == "report":

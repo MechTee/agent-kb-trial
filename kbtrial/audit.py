@@ -23,18 +23,21 @@ def read_jsonl(path: Path) -> List[Dict]:
     return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
 
 
-def write_sheet(run_dir: Path, qfile: Path, harness: str, fraction: float = FRACTION, seed: int = 0) -> Path:
-    """Write (or refresh) the audit sheet. The random sample depends only on run, harness and seed; verdicts
-    already entered are kept."""
+def write_sheet(run_dir: Path, qfile: Path, harness: str, fraction: float = FRACTION, seed: int = 0,
+                condition: str = "tools") -> Path:
+    """Write (or refresh) the audit sheet of one query condition. The random sample depends only on run,
+    harness, condition and seed; verdicts already entered are kept."""
+    from .runner import stem
+    name = stem(harness, condition)
     qs = {q.id: q for q in qmod.load(qfile)}
-    answers = {a["qid"]: a for a in read_jsonl(run_dir / f"answers-{harness}.jsonl")}
-    judged = [r for r in read_jsonl(run_dir / f"judged-{harness}.jsonl") if not r.get("error")]
-    out = run_dir / f"audit-{harness}.jsonl"
+    answers = {a["qid"]: a for a in read_jsonl(run_dir / f"answers-{name}.jsonl")}
+    judged = [r for r in read_jsonl(run_dir / f"judged-{name}.jsonl") if not r.get("error")]
+    out = run_dir / f"audit-{name}.jsonl"
     # a verdict belongs to one answer: it is kept only while what was graded is unchanged
     done = {r["qid"]: r["human"] for r in _checked(_valid(out)) if _same(r, answers.get(r["qid"]))} if out.exists() else {}
 
     ids = sorted(r["qid"] for r in judged)
-    rnd = random.Random(f"{seed}:{run_dir.resolve().name}:{harness}")
+    rnd = random.Random(f"{seed}:{run_dir.resolve().name}:{name}")
     sampled = set(rnd.sample(ids, min(len(ids), math.ceil(fraction * len(ids))))) if ids else set()
     rows = []
     for r in sorted(judged, key=lambda r: r["qid"]):
@@ -44,7 +47,7 @@ def write_sheet(run_dir: Path, qfile: Path, harness: str, fraction: float = FRAC
         if not reasons:
             continue
         q, a = qs[r["qid"]], answers[r["qid"]]
-        rows.append({"qid": r["qid"], "run": r.get("run"), "harness": harness, "arm": r.get("arm"), "type": r.get("type"), "reasons": reasons,
+        rows.append({"qid": r["qid"], "run": r.get("run"), "harness": harness, "condition": condition, "arm": r.get("arm"), "type": r.get("type"), "reasons": reasons,
                      "question": q.text, "gold": q.gold, "aliases": q.aliases, "answer": a.get("answer"),
                      "abstain": bool(a.get("abstain")), "citations": a.get("citations", []),
                      "correct_rule": r.get("correct_rule"), "correct_llm": r.get("correct_llm"),
@@ -98,9 +101,10 @@ def apply(judged: List[Dict], sheet: List[Dict]) -> int:
     """Replace the judge's verdict by the reviewer's on every checked answer; the judge's stays in
     `correct_judge`. Returns the number of checked answers.
 
-    A verdict applies within its own run directory (`_dir`): run names and question ids repeat across corpora.
+    A verdict applies within its own run directory (`_dir`) and query condition: run names and question ids
+    repeat across corpora, and one run directory holds answers of several conditions.
     """
-    key = lambda x: (x.get("_dir", x.get("run")), x.get("harness"), x["qid"])  # noqa: E731
+    key = lambda x: (x.get("_dir", x.get("run")), x.get("harness"), x.get("condition") or "tools", x["qid"])  # noqa: E731
     human = {key(a): a["human"] for a in _checked(sheet)}
     for r in judged:
         r["correct_judge"] = r["correct"]

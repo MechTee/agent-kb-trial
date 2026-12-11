@@ -32,6 +32,33 @@ def _key(r: Dict) -> str:
     return f"{r.get('corpus', '')}/{r['qid']}"
 
 
+CEILING = 0.95  # a full-context baseline this accurate leaves no room to rank arms on that corpus
+
+
+def label(r: Dict) -> str:
+    """A report row: the arm, plus the query condition when it is not the normal one ("W2 curated-only")."""
+    cond = r.get("condition") or "tools"
+    return r["arm"] if cond == "tools" else f"{r['arm']} {cond}"
+
+
+def _ceiling_section(rows: List[Dict]) -> List[str]:
+    """Whether the full-context baseline (all sources in the prompt, no tools) is at ceiling, per corpus."""
+    fc = [r for r in rows if r.get("condition") == "full-context"]
+    lines = ["", "## Full-context baseline", ""]
+    if not fc:
+        return lines + ["No full-context answers (`kbtrial ask --condition full-context` on a raw-dump run). Whether a "
+                        "corpus can rank arms is unknown until it has them."]
+    lines += [f"| Corpus | n | Accuracy | At ceiling (>= {CEILING:.2f}) | Fit to rank arms |", "| --- | --- | --- | --- | --- |"]
+    for c in sorted({r.get("corpus", "") for r in fc}):
+        rs = [r for r in fc if r.get("corpus", "") == c]
+        acc = mean(1.0 if r["correct"] else 0.0 for r in rs)
+        top = acc >= CEILING
+        lines.append(f"| {c} | {len(rs)} | {acc:.3f} | {'yes' if top else 'no'} | "
+                     f"{'no: the full-context baseline is at ceiling' if top else 'yes'} |")
+    return lines + ["", "With every source in the prompt and no tools, a corpus the model answers at ceiling cannot show "
+                        "what a knowledge-base structure adds; its arm rankings are not evidence."]
+
+
 def bootstrap_ci(rows: List[Dict], n: int = 2000, seed: int = 0):
     """95% interval, resampling questions (clusters) so repeated runs are not treated as independent."""
     by_q = defaultdict(list)
@@ -67,9 +94,9 @@ def _judge_section(rows: List[Dict], arms: List[str], sheet: List[Dict]) -> List
              "| Arm | n | Rule accuracy | LLM accuracy | LLM-judged | Disagreements | Multi-value answers | Audit sampled | "
              "Audit checked | Verdicts overturned |", "| --- |" + " --- |" * 9]
     for a in arms:
-        rs = [r for r in rows if r["arm"] == a]
+        rs = [r for r in rows if label(r) == a]
         llm = [r["correct_llm"] for r in rs if r.get("correct_llm") is not None]
-        au = [x for x in sheet if x.get("arm") == a]
+        au = [x for x in sheet if x.get("arm") and label(x) == a]
         n_checked = sum(1 for x in au if is_checked(x))
         # without an LLM verdict there is nothing to disagree with, and without a check nothing to overturn
         cells = [a, len(rs), acc([r["correct_rule"] for r in rs]), acc(llm), len(llm),
@@ -102,12 +129,12 @@ def report(run_dirs: List[Path], out: Path) -> Path:
     errors = defaultdict(int)
     for r in all_rows:
         if r.get("error"):
-            errors[r["arm"]] += 1
+            errors[label(r)] += 1
     health = _load(run_dirs, "health.jsonl")
     # human audit: a checked verdict replaces the judge's
     sheet = auditmod.load(run_dirs)
     auditmod.apply(rows, sheet)
-    arms = sorted({r["arm"] for r in rows})
+    arms = sorted({label(r) for r in rows})  # one row per arm and query condition
     runs = sum(1 for d in run_dirs if (d / "run.json").exists())
     lines = ["# Trial report", "", f"Runs: {runs}; judged answers: {len(rows)}; harness failures excluded: "
              f"{sum(errors.values())}" + (f" ({', '.join(f'{a} {n}' for a, n in sorted(errors.items()))})" if errors else ""), ""]
@@ -115,7 +142,7 @@ def report(run_dirs: List[Path], out: Path) -> Path:
     lines += ["## Accuracy by arm", "", "| Arm | n | Accuracy | 95% CI | False abstain | Citation support | $/question | s/question |",
               "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for a in arms:
-        rs = [r for r in rows if r["arm"] == a]
+        rs = [r for r in rows if label(r) == a]
         acc = mean(1.0 if r["correct"] else 0.0 for r in rs)
         lo, hi = bootstrap_ci(rs)
         fa = mean(1.0 if r["false_abstain"] else 0.0 for r in rs)
@@ -127,6 +154,7 @@ def report(run_dirs: List[Path], out: Path) -> Path:
                  f"{mean(secs):.1f}" if secs else "n/a"]
         lines.append("| " + " | ".join(cells) + " |")
 
+    lines += _ceiling_section(rows)
     lines += _judge_section(rows, arms, sheet)
 
     lines += ["", "## Accuracy by arm and question type", "", "| Arm | " + " | ".join(TYPES) + " |",
@@ -134,7 +162,7 @@ def report(run_dirs: List[Path], out: Path) -> Path:
     for a in arms:
         cells = []
         for t in TYPES:
-            rs = [r for r in rows if r["arm"] == a and r["type"] == t]
+            rs = [r for r in rows if label(r) == a and r["type"] == t]
             cells.append(f"{mean(1.0 if r['correct'] else 0.0 for r in rs):.2f} ({len(rs)})" if rs else "-")
         lines.append(f"| {a} | " + " | ".join(cells) + " |")
 
@@ -142,7 +170,7 @@ def report(run_dirs: List[Path], out: Path) -> Path:
     maj: Dict[str, Dict[str, bool]] = defaultdict(dict)
     tmp = defaultdict(list)
     for r in rows:
-        tmp[(r["arm"], _key(r))].append(r["correct"])
+        tmp[(label(r), _key(r))].append(r["correct"])
     for (a, q), v in tmp.items():
         maj[a][q] = sum(v) * 2 > len(v)
     lines += ["", "## Paired comparisons (exact McNemar, majority over runs, uncorrected)", "",

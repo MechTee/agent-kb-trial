@@ -129,11 +129,12 @@ def llm_correct(q: qmod.Question, a: Dict, cmd: str) -> Optional[bool]:
         return None
 
 
-def judge(run_dir: Path, qfile: Path, harness: str) -> Path:
+def judge(run_dir: Path, qfile: Path, harness: str, condition: str = "tools") -> Path:
+    from .runner import stem
     qlist = qmod.load(qfile)
     cmd = os.environ.get("KBT_JUDGE_CMD")
-    src = run_dir / f"answers-{harness}.jsonl"
-    out = run_dir / f"judged-{harness}.jsonl"
+    src = run_dir / f"answers-{stem(harness, condition)}.jsonl"
+    out = run_dir / f"judged-{stem(harness, condition)}.jsonl"
     meta = json.loads((run_dir / "run.json").read_text())
     corpus_dir = Path(meta["corpus"])
     try:
@@ -150,7 +151,7 @@ def judge(run_dir: Path, qfile: Path, harness: str) -> Path:
         q = qs[a["qid"]]
         r = rule_correct(q, a)
         l = llm_correct(q, a, cmd) if cmd else None
-        rows.append({**{k: a[k] for k in ("qid", "arm", "harness", "run", "checkpoint", "type")}, "corpus": corpus_id,
+        rows.append({**{k: a[k] for k in ("qid", "arm", "harness", "run", "checkpoint", "type")}, "condition": a.get("condition", "tools"), "corpus": corpus_id,
                      "correct_rule": r, "correct_llm": l, "correct": l if l is not None else r,
                      "disagree": (l is not None and l != r), "multi_value": multi_value(q, a),
                      "judge_cmd": cmd if l is not None else None,
