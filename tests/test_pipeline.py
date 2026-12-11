@@ -215,8 +215,15 @@ class EndToEndTest(unittest.TestCase):
                 self.assertTrue((rd / "judged-fake.jsonl").read_text().strip())
                 run("audit", "--run-dir", str(rd), "--questions", str(t / "c" / "questions.jsonl"), "--harness", "fake")
                 self.assertTrue((rd / "audit-fake.jsonl").read_text().strip())
+            q = str(t / "c" / "questions.jsonl")
+            for arm, cond in (("R0", "full-context"), ("W2", "curated-only")):  # issue #4 baselines
+                for cmd in ("ask", "judge", "audit"):
+                    run(cmd, "--run-dir", str(t / arm), "--questions", q, "--harness", "fake", "--condition", cond)
             run("report", *[str(t / a) for a in ("R0", "W2", "I1", "O1")], "--out", str(t / "r.md"))
             self.assertIn("Accuracy by arm", (t / "r.md").read_text())
+            self.assertIn("| R0 full-context |", (t / "r.md").read_text())
+            self.assertIn("| W2 curated-only |", (t / "r.md").read_text())
+            self.assertIn("## Full-context baseline", (t / "r.md").read_text())
             self.assertIn("## Judge and audit", (t / "r.md").read_text())
 
 
@@ -584,6 +591,152 @@ class JudgeAuditTest(unittest.TestCase):
             (a / "answers-fake.jsonl").write_text("".join(json.dumps(x) + "\n" for x in ans))
             self.assertTrue({r["qid"]: r for r in audit.load([a])}["Q0001"].get("stale"))
             self.assertIsNone(self.rows(a, audit.write_sheet(a, qfile, "fake").name)["Q0001"]["human"])
+
+
+class BaselinesTest(unittest.TestCase):
+    """Issue #4: curated-only and full-context query conditions, reported as their own rows."""
+
+    def _gen(self, out):
+        subprocess.run([sys.executable, "-m", "kbtrial", "gen", "--out", str(out), "--weeks", "4", "--seed", "1",
+                        "--questions", "30", "--checkpoints", "2,4"], cwd=ROOT, check=True, capture_output=True)
+
+    def answers(self, path: Path):
+        return [json.loads(l) for l in path.read_text().splitlines()]
+
+    def make_store(self, t: Path, arm: str, files: dict) -> Path:
+        """A run whose week-4 checkpoint holds exactly `files`, and one question about Project Falcon."""
+        from kbtrial import runner
+        (t / "c").mkdir(exist_ok=True)
+        (t / "c" / "questions.jsonl").write_text(json.dumps(
+            {"id": "Q0001", "type": "single", "checkpoint": 4, "text": "Which cloud does Falcon use?", "gold": "Azure"}) + "\n")
+        rd = t / arm
+        store = rd / "store"
+        for name, body in files.items():
+            (store / name).parent.mkdir(parents=True, exist_ok=True)
+            (store / name).write_text(body)
+        (rd / "run.json").write_text(json.dumps({"arm": arm, "harness": "fake", "corpus": str(t / "c")}))
+        runner._git(store, "init", "-q", "-b", "main")
+        runner._git(store, "add", "-A")
+        runner._git(store, "commit", "-q", "-m", "week 04")
+        runner._git(store, "tag", "cp-04")
+        return rd
+
+    def test_curated_only_hides_the_raw_archive(self):
+        from kbtrial import runner
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d)
+            rd = self.make_store(t, "W2", {"_raw/_archived/S0001-email.md": "Falcon cloud: Azure\n",
+                                           "projects/other.md": "Nothing here.\n"})
+            runner.ask(rd, t / "c" / "questions.jsonl", "fake")
+            runner.ask(rd, t / "c" / "questions.jsonl", "fake", condition="curated-only")
+            [normal] = self.answers(rd / "answers-fake.jsonl")
+            [curated] = self.answers(rd / "answers-fake-curated-only.jsonl")
+        self.assertEqual((normal["condition"], normal["citations"], normal["abstain"]),
+                         ("tools", ["_raw/_archived/S0001-email.md"], False))
+        self.assertEqual((curated["condition"], curated["citations"], curated["abstain"]), ("curated-only", [], True))
+
+    def test_full_context_puts_every_source_in_the_prompt(self):
+        from kbtrial import runner
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d)
+            filler = "".join(f"Weekly status note {i}: nothing changed.\n" for i in range(4000))  # > 128 KiB: argv cannot carry it
+            self.assertGreater(len(filler), 131072)
+            rd = self.make_store(t, "R0", {"AGENTS.md": "Search with rg.\n", "sources/week-01/S0001-email.md": "Falcon cloud: Azure\n",
+                                           "sources/week-02/S0002-notes.md": filler})
+            runner.ask(rd, t / "c" / "questions.jsonl", "fake", condition="full-context")
+            [row] = self.answers(rd / "answers-fake-full-context.jsonl")
+        self.assertEqual((row["condition"], row["error"], row["abstain"]), ("full-context", False, False))
+        self.assertEqual(row["citations"], ["sources/week-01/S0001-email.md"])
+
+    def test_full_context_agent_sees_the_prompt_not_the_store(self):
+        from kbtrial import runner
+        seen = {}
+
+        def fake_run(cmd, cwd, timeout, path_prepend=None, stdin=None):
+            seen.update(cmd=cmd, files=[p.name for p in Path(cwd).rglob("*")], stdin=stdin)
+            return {"rc": 0, "seconds": 1.0, "stdout": '{"answer": "Azure", "citations": []}', "stderr": "", "usage": {}}
+
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d)
+            rd = self.make_store(t, "R0", {"AGENTS.md": "Search with rg.\n", "sources/week-01/S0001-email.md": "Falcon cloud: Azure\n"})
+            with mock.patch.object(runner, "run_agent", side_effect=fake_run):
+                runner.ask(rd, t / "c" / "questions.jsonl", "fake", condition="full-context")
+        self.assertEqual(seen["files"], [])  # nothing to search: the sources are in the prompt
+        self.assertIn("sources/week-01/S0001-email.md", seen["stdin"])
+        self.assertIn("Falcon cloud: Azure", seen["stdin"])
+        self.assertIn("Which cloud does Falcon use?", seen["stdin"])
+        self.assertNotIn("Search with rg", seen["stdin"])  # AGENTS.md is about tools, which this condition lacks
+        self.assertFalse(any("Falcon" in a for a in seen["cmd"]))
+
+    def test_conditions_keep_their_own_verdicts_and_audit(self):
+        from kbtrial import runner
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d)
+            q = t / "c" / "questions.jsonl"
+            rd = self.make_store(t, "W2", {"_raw/_archived/S0001-email.md": "Falcon cloud: Azure\n"})
+            with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k != "KBT_JUDGE_CMD"}, clear=True):
+                for cond in ("tools", "curated-only"):
+                    runner.ask(rd, q, "fake", condition=cond)
+                    judge.judge(rd, q, "fake", condition=cond)
+                    audit.write_sheet(rd, q, "fake", condition=cond)
+            [tools] = self.answers(rd / "judged-fake.jsonl")
+            [curated] = self.answers(rd / "judged-fake-curated-only.jsonl")
+            self.assertEqual((tools["condition"], tools["correct"]), ("tools", True))
+            self.assertEqual((curated["condition"], curated["correct"]), ("curated-only", False))
+            for name, verdict in (("audit-fake.jsonl", False), ("audit-fake-curated-only.jsonl", True)):
+                [row] = self.answers(rd / name)  # the reviewer overturns both verdicts
+                (rd / name).write_text(json.dumps({**row, "human": verdict}) + "\n")
+            rows = [dict(r, _dir=str(rd.resolve())) for r in (tools, curated)]  # as the report loads them
+            audit.apply(rows, audit.load([rd]))
+        self.assertEqual([r["correct"] for r in rows], [False, True])
+
+    def judged_run(self, t: Path, name: str, arm: str, condition: str, corpus: str, correct: int, n: int = 20):
+        rd = t / name
+        rd.mkdir(exist_ok=True)
+        (rd / "run.json").write_text(json.dumps({"arm": arm, "harness": "fake", "corpus": corpus}))
+        sfx = "" if condition == "tools" else f"-{condition}"
+        (rd / f"judged-fake{sfx}.jsonl").write_text("".join(json.dumps(
+            {"qid": f"Q{i:04d}", "arm": arm, "harness": "fake", "run": name, "checkpoint": 26, "type": "single",
+             "condition": condition, "corpus": corpus, "correct": i < correct, "correct_rule": i < correct,
+             "false_abstain": False}) + "\n" for i in range(n)))
+        return rd
+
+    def test_report_gives_each_condition_a_row_and_judges_the_ceiling(self):
+        from kbtrial.report import report
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d)
+            runs = [self.judged_run(t, "W2-h1", "W2", "tools", "h1", 18),
+                    self.judged_run(t, "W2-h1", "W2", "curated-only", "h1", 12),
+                    self.judged_run(t, "R0-h1", "R0", "full-context", "h1", 19),
+                    self.judged_run(t, "R0-h2", "R0", "full-context", "h2", 18)]
+            text = report(sorted(set(runs)), t / "r.md").read_text()
+        row = lambda label: JudgeAuditTest.table_row(None, text, "Accuracy by arm", label)  # noqa: E731
+        self.assertEqual(row("W2")[1:3], ["20", "0.900"])
+        self.assertEqual(row("W2 curated-only")[1:3], ["20", "0.600"])
+        self.assertEqual(row("R0 full-context")[1:3], ["40", "0.925"])
+        fc = lambda corpus: JudgeAuditTest.table_row(None, text, "Full-context baseline", corpus)  # noqa: E731
+        self.assertEqual(fc("h1"), ["h1", "20", "0.950", "yes", "no: the full-context baseline is at ceiling"])
+        self.assertEqual(fc("h2"), ["h2", "20", "0.900", "no", "yes"])
+        self.assertIn("| W2 | W2 curated-only | 20 | 6 | 0 |", text)
+
+    def test_curated_only_needs_a_curated_layer(self):
+        from kbtrial import runner
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d)
+            self._gen(t / "c")
+            runner.build(t / "c", "R0", "fake", t / "R0", checkpoints=(2, 4))
+            with self.assertRaises(SystemExit) as e:
+                runner.ask(t / "R0", t / "c" / "questions.jsonl", "fake", condition="curated-only")
+            self.assertIn("curated", str(e.exception))
+
+    def test_full_context_is_the_raw_sources_only(self):
+        from kbtrial import runner
+        with tempfile.TemporaryDirectory() as d:  # a curated store would mix its pages into the ceiling verdict
+            t = Path(d)
+            rd = self.make_store(t, "W2", {"_raw/_archived/S0001-email.md": "Falcon cloud: Azure\n"})
+            with self.assertRaises(SystemExit) as e:
+                runner.ask(rd, t / "c" / "questions.jsonl", "fake", condition="full-context")
+            self.assertIn("raw", str(e.exception))
 
 
 if __name__ == "__main__":

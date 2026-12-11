@@ -54,6 +54,28 @@ python3 -m unittest discover -s tests                         # offline, uses th
 Run real-agent builds inside an isolated box (for example `o-mac-y box`): ingest runs agents with file-write
 permission inside the store directory.
 
+## Query conditions (baselines)
+
+`ask`, `judge` and `audit` take `--condition`; each condition writes its own `answers-`, `judged-` and
+`audit-<harness>-<condition>.jsonl` in the run directory, and the report gives it its own row ("W2 curated-only").
+
+- `tools` (default): the agent searches the checkpoint snapshot.
+- `curated-only`: as `tools`, with the arm's `curated_exclude` folders (its raw archive) removed from the snapshot.
+  Shows what the curated layer answers alone. Arms without a curated layer (R0, R1) refuse it.
+- `full-context`: every file of the snapshot (AGENTS.md and hidden files left out) goes into the prompt on stdin,
+  and the agent gets no tools (the harness's `full_cmd`; claude only). It runs only on raw-dump arms (R0), so the
+  prompt is all sources up to the checkpoint.
+  The report's "Full-context baseline" section says per corpus whether it is at ceiling (accuracy >= 0.95); a corpus
+  at ceiling is marked as not fit to rank arms.
+
+```sh
+python3 -m kbtrial ask --run-dir runs/R0-h1 --questions corpus/h1/questions-cp26.jsonl --harness claude \
+  --model claude-haiku-5-5 --condition full-context
+python3 -m kbtrial ask --run-dir runs/W2-h1 --questions corpus/h1/questions-cp26.jsonl --harness claude \
+  --model claude-haiku-5-5 --condition curated-only        # likewise O1, I1, W1
+# then judge and audit with the same --condition, and report as usual
+```
+
 ## Judging and the audit
 
 - **Rule judge** (always runs). Counts are graded on the first number the answer states. Other answers pass when
