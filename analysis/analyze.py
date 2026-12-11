@@ -304,17 +304,25 @@ def sensitivity(qs, data):
         loo.append({"vs": b, "lead_questions": base, "discordant": len(disc),
                     "min_lead_after_dropping_one": base - (1 if any(C["W2"][q] and not C[b][q] for q in disc) else 0),
                     "lead_vanishes_after_dropping": sum(1 for q in disc if C["W2"][q] and not C[b][q])})
-    # how many W2-favourable discordant questions would have to flip for p_holm >= .05 (10 comparisons, smallest p)
+    # How fragile is the uncorrected W2-vs-X result? Two measures:
+    # - answer changes: the fewest single answers (one arm, one question) that must change for exact p >= .05.
+    #   Changing one answer on a W2-only question makes it concordant (w - 1); changing one on a concordant
+    #   question creates an X-only question (o + 1). For 7-0, 6-0 stays at p = .031, but 7-1 gives p = .070.
+    # - paired reversals: the fewest W2-only questions on which both arms' answers swap (w - 1, o + 1).
     flips = []
     for b in ["R0", "W1", "I1", "O1"]:
         w = sum(1 for q in qids if C["W2"][q] and not C[b][q])
         o = sum(1 for q in qids if C[b][q] and not C["W2"][q])
-        need = None
-        for f in range(w + 1):
-            if mcnemar_exact(w - f, o + f) >= 0.05:
-                need = f
-                break
-        flips.append({"vs": b, "w2_only": w, "other_only": o, "flips_to_lose_raw_significance": need})
+        concordant = len(qids) - w - o
+        best = min(((i + j, i, j) for i in range(w + 1) for j in range(concordant + 1)
+                    if mcnemar_exact(w - i, o + j) >= 0.05), default=None)
+        changes = best[0] if best else None
+        reversals = next((f for f in range(w + 1) if mcnemar_exact(w - f, o + f) >= 0.05), None)
+        flips.append({"vs": b, "w2_only": w, "other_only": o, "p": mcnemar_exact(w, o),
+                      "answer_changes_to_lose_raw_significance": changes,
+                      "answer_change_result": None if not best else
+                      {"w2_only": w - best[1], "other_only": o + best[2], "p": mcnemar_exact(w - best[1], o + best[2])},
+                      "paired_reversals_to_lose_raw_significance": reversals})
     return {"non_aggregation_accuracy": {a: (sum(C[a][q] for q in non_agg) / len(non_agg) if non_agg else None)
                                          for a in ARMS},
             "non_aggregation_n": len(non_agg), "leave_one_out": loo, "flips": flips}
@@ -369,19 +377,23 @@ def costs(qs, data):
                 stages[r["stage"]]["seconds"] += r["seconds"]
         A = data[a]["answers"]
         J = data[a]["judged"]
+        U = {q: (r.get("usage") or {}) for q, r in A.items()}  # failed calls may carry no usage
         for q, r in A.items():
-            query.append({"arm": a, "qid": q, "type": qs[q]["type"], "cost": r["usage"]["cost_usd"],
-                          "input_tokens": r["usage"]["input_tokens"], "output_tokens": r["usage"]["output_tokens"],
-                          "turns": r["usage"]["turns"], "seconds": r["seconds"], "correct": bool(J[q]["correct"])})
-        qc = [r["usage"]["cost_usd"] for r in A.values()]
-        k = sum(1 for q in J if J[q]["correct"])
+            query.append({"arm": a, "qid": q, "type": qs[q]["type"], "cost": U[q].get("cost_usd"),
+                          "input_tokens": U[q].get("input_tokens"), "output_tokens": U[q].get("output_tokens"),
+                          "turns": U[q].get("turns"), "seconds": r.get("seconds"), "correct": bool(J[q]["correct"]),
+                          "error": bool(J[q].get("error"))})
+        # all calls count towards cost, failed ones too: the money was spent
+        qc = [u["cost_usd"] for u in U.values() if u.get("cost_usd") is not None]
+        k = sum(1 for q in J if J[q]["correct"] and not J[q].get("error"))
         ingest = sum(r["cost"] for r in L)
+        total = ingest + sum(qc)
         per_arm.append({"arm": a, "ingest_cost": ingest, "ingest_minutes": sum(r["seconds"] for r in L) / 60,
-                        "ingest_sessions": len(L), "query_cost": sum(qc), "query_cost_per_q": st.mean(qc),
-                        "total": ingest + sum(qc), "correct": k, "cost_per_correct": (ingest + sum(qc)) / k,
-                        "query_seconds": summary([r["seconds"] for r in A.values()]),
-                        "query_input_tokens": summary([r["usage"]["input_tokens"] for r in A.values()]),
-                        "query_turns": summary([r["usage"]["turns"] for r in A.values()]),
+                        "ingest_sessions": len(L), "query_cost": sum(qc), "query_cost_per_q": st.mean(qc) if qc else None,
+                        "total": total, "correct": k, "cost_per_correct": total / k if k else None,
+                        "query_seconds": summary([r.get("seconds") for r in A.values()]),
+                        "query_input_tokens": summary([u.get("input_tokens") for u in U.values()]),
+                        "query_turns": summary([u.get("turns") for u in U.values()]),
                         "stages": [{"stage": s, **v} for s, v in sorted(stages.items())]})
     r0 = next(p for p in per_arm if p["arm"] == "R0")
     for p in per_arm:

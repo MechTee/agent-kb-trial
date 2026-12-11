@@ -20,7 +20,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
   <h2>What it does not support (yet)</h2>
   <ul>
     <li><strong>"W2 is better than X" for any specific X.</strong> No pairwise difference survives Holm correction, and a
-      single flipped answer removes even uncorrected significance (<a href={`${base}/statistics/`}>fragility analysis</a>).</li>
+      one changed answer (W2 missing one of the questions both arms got right: 7–0 becomes 7–1, p = 0.070) removes even uncorrected significance (<a href={`${base}/statistics/`}>fragility analysis</a>).</li>
     <li><strong>Generalisation.</strong> One seed, one run per arm, one ingest model, one query model, one harness.</li>
     <li><strong>Pre-registered hypotheses H1, H2</strong> (differences on single, provenance, temporal, update questions): every
       arm is at ceiling there, so they are neither confirmed nor refuted, only untested at this difficulty.</li>
@@ -39,7 +39,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
   <h3>Internal validity</h3>
   <ul>
     <li><strong>Run-to-run variance is unmeasured.</strong> The same arm with the same corpus could produce a different store
-      on a re-run; with 7–0 margins, one changed answer matters.</li>
+      on a re-run; with 7–0 margins, one changed answer decides whether even the uncorrected test is significant.</li>
     <li><strong>Rule judge only.</strong> Counts and names are easy to judge by rule, and I checked the aggregation gold
       answers against the ledger and source texts by hand, but no LLM judge or blinded human audit was run.</li>
     <li><strong>Arm fidelity.</strong> W1 runs obsidian-wiki's defaults through headless Claude Code with project-local skills;

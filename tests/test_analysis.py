@@ -19,8 +19,9 @@ def _data(qs, wrong=(), errors=()):
         for q in qs:
             err = (a, q) in errors
             J[q] = {"correct": not err and (a, q) not in wrong, "error": err}
-            A[q] = {"answer": "" if err else str(qs[q]["gold"])}
-        data[a] = {"judged": J, "answers": A}
+            A[q] = {"answer": "" if err else str(qs[q]["gold"]), "seconds": 3.0,
+                    "usage": None if err else {"cost_usd": 0.01, "input_tokens": 1000, "output_tokens": 10, "turns": 3}}
+        data[a] = {"judged": J, "answers": A, "logs": []}
     return data
 
 
@@ -94,6 +95,29 @@ class EmptySubsetTest(unittest.TestCase):
         self.assertEqual((pr["cochran"]["Q"], pr["cochran"]["p_permutation"], pr["cochran"]["n"]), (None, None, 0))
         self.assertIsNone(sens["non_aggregation_accuracy"]["W2"])
         self.assertEqual(next(r for r in agg["per_arm"] if r["arm"] == "W2")["n"], 0)
+        cost = {r["arm"]: r for r in analyze.costs(self.qs, data)["per_arm"]}  # must not divide by zero correct
+        self.assertEqual((cost["W2"]["correct"], cost["W2"]["cost_per_correct"], cost["W2"]["query_cost_per_q"]),
+                         (0, None, None))
+        self.assertIsNone(cost["W2"]["incremental_cost_per_extra_correct_vs_R0"])
+        self.assertAlmostEqual(cost["R0"]["cost_per_correct"], 0.01)
+
+
+class FragilityTest(unittest.TestCase):
+    """Codex review of PR #12: 6-1 is a paired reversal, not one changed answer. One changed answer on a W2-only
+    question gives 6-0 (p = .031, still significant), but one on a question both arms got right gives 7-1
+    (p = .070): the minimum is still one answer, by that route."""
+
+    def test_answer_changes_vs_paired_reversals(self):
+        qs = {f"q{i}": {"type": "aggregation", "text": f"q{i}", "gold": 1} for i in range(10)}
+        wrong = {(a, f"q{i}") for a in ("R0", "W1", "I1") for i in range(7)} | {("O1", f"q{i}") for i in range(5)}
+        flips = {f["vs"]: f for f in analyze.sensitivity(qs, _data(qs, wrong=wrong))["flips"]}
+        r0 = flips["R0"]
+        self.assertEqual((r0["w2_only"], r0["other_only"]), (7, 0))
+        self.assertEqual(r0["answer_changes_to_lose_raw_significance"], 1)
+        self.assertEqual((r0["answer_change_result"]["w2_only"], r0["answer_change_result"]["other_only"]), (7, 1))
+        self.assertAlmostEqual(r0["answer_change_result"]["p"], 18 / 256)
+        self.assertEqual(r0["paired_reversals_to_lose_raw_significance"], 1)  # 7-0 -> 6-1, p = .125
+        self.assertEqual(flips["O1"]["answer_changes_to_lose_raw_significance"], 0)  # 5-0 is already p = .0625
 
 
 if __name__ == "__main__":

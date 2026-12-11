@@ -239,7 +239,9 @@ function queryBox(t, w, { metric }) {
 }
 
 function costAccuracy(t, w) {
-  const rows = R.costs.per_arm.map((p) => ({ ...p, acc: p.correct / 108, label: label(p.arm) }));
+  const acc = Object.fromEntries(R.accuracy.by_arm.map((r) => [r.arm, r]));
+  const rows = R.costs.per_arm.filter((p) => acc[p.arm].acc != null)
+    .map((p) => ({ ...p, acc: acc[p.arm].acc, n: acc[p.arm].n, label: label(p.arm) }));
   return Plot.plot({
     ...base(t, w, { height: 280, marginLeft: 50, marginRight: 140 }),
     x: { label: "Total cost: ingest + 108 queries (USD) →", tickFormat: (d) => `$${d}`, domain: [0, 26] },
@@ -249,7 +251,7 @@ function costAccuracy(t, w) {
       Plot.dot(rows, { x: "total", y: "acc", r: 6, fill: t.s[0], stroke: t.surface, strokeWidth: 2 }),
       Plot.text(rows, { x: "total", y: "acc", text: "label", dx: 10, textAnchor: "start", fill: t.ink }),
       Plot.tip(rows, Plot.pointer({ x: "total", y: "acc", title: (d) =>
-        `${d.label}\n${d.correct}/108 correct\ningest $${d.ingest_cost.toFixed(2)} + queries $${d.query_cost.toFixed(2)}\ncost per correct answer $${d.cost_per_correct.toFixed(3)}` })),
+        `${d.label}\n${d.correct}/${d.n} correct\ningest $${d.ingest_cost.toFixed(2)} + queries $${d.query_cost.toFixed(2)}\ncost per correct answer ${d.cost_per_correct == null ? "n/a" : `$${d.cost_per_correct.toFixed(3)}`}` })),
     ],
   });
 }

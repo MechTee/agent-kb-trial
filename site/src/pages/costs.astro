@@ -36,10 +36,10 @@ const s = (k) => P.map((p) => ({ arm: p.arm, ...p[k] }));
   <Table rows={P} cols={[
     { key: "arm", label: "Arm", fmt: (v) => armLabel(v) },
     { key: "query_cost_per_q", label: "Mean $ / q", num: true, fmt: (v) => usd(v, 4) },
-    { key: "query_input_tokens", label: "Median input tokens", num: true, fmt: (v) => num(v.median) },
-    { key: "query_turns", label: "Median turns", num: true, fmt: (v) => num(v.median, 1) },
-    { key: "query_seconds", label: "Median s", num: true, fmt: (v) => num(v.median, 1) },
-    { key: "query_seconds", label: "p90 s", num: true, fmt: (v) => num(v.p90, 1) }]} />
+    { key: "query_input_tokens", label: "Median input tokens", num: true, fmt: (v) => num(v?.median) },
+    { key: "query_turns", label: "Median turns", num: true, fmt: (v) => num(v?.median, 1) },
+    { key: "query_seconds", label: "Median s", num: true, fmt: (v) => num(v?.median, 1) },
+    { key: "query_seconds", label: "p90 s", num: true, fmt: (v) => num(v?.p90, 1) }]} />
 
   <h2>Cost-effectiveness</h2>
   <Chart kind="cost-accuracy" title="Total cost against accuracy" subtitle="Ingest + 108 queries.">

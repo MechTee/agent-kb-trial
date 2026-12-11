@@ -63,12 +63,17 @@ const pairs = [...R.paired.pairs].sort((a, b) => a.p - b.p);
   <Table rows={R.sensitivity.flips} cols={[
     { key: "vs", label: "W2 vs", fmt: (v) => armLabel(v) }, { key: "w2_only", label: "W2 only correct", num: true },
     { key: "other_only", label: "Other only correct", num: true },
-    { key: "flips_to_lose_raw_significance", label: "Flips until exact p ≥ 0.05", num: true }]} />
+    { key: "p", label: "Exact p", num: true, fmt: pval },
+    { key: "answer_changes_to_lose_raw_significance", label: "Answer changes until p ≥ 0.05", num: true },
+    { key: "paired_reversals_to_lose_raw_significance", label: "Paired reversals until p ≥ 0.05", num: true }]} />
   <ul>
     <li>Without the 10 aggregation questions, every arm scores {R.sensitivity.non_aggregation_n}/{R.sensitivity.non_aggregation_n}: there is no
       difference at all on the other six types.</li>
-    <li>A single question answered differently would remove even the uncorrected significance of W2 vs R0, W1 or I1
-      (7–0 → 6–1 gives p = 0.125). Run-to-run variance of the same arm is unmeasured, so a flip like that is plausible.</li>
+    <li>One changed answer would remove even the uncorrected significance of W2 vs R0, W1 or I1, but only by one route.
+      Changing an answer on one of the 7 questions that split the pair leaves 6–0 (p = 0.031, still below 0.05).
+      W2 getting one of the questions both arms answered correctly wrong gives 7–1 (p = 0.070). Swapping both arms'
+      answers on one question (6–1, p = 0.125) is a paired reversal, two answer changes. Run-to-run variance of the
+      same arm is unmeasured, so changes of that size are plausible.</li>
     <li>Dropping any one question keeps W2 ahead of every arm (lead 7 → 6), so the direction is robust; the significance is not.</li>
   </ul>
 
