@@ -86,6 +86,10 @@ def _judge_section(rows: List[Dict], arms: List[str], sheet: List[Dict]) -> List
     else:
         lines.append("Human audit: not done" + (f" ({len(sheet)} sampled answers wait for a verdict)." if sheet else
                                                  " (no audit sheet; run `kbtrial audit`)."))
+    stale = sum(1 for x in sheet if x.get("stale"))
+    if stale:
+        lines.append(f"{stale} audit verdict{'' if stale == 1 else 's'} ignored: the answer changed after it was checked. "
+                     "Run `kbtrial audit` again and re-check.")
     lines.append("Sample: every rule/LLM disagreement plus a random 10% of graded answers. Multi-value answers name another "
                  "value of the same attribute; the rule judge passes them only when the gold value comes first. "
                  "LLM accuracy is over the LLM-judged answers only.")

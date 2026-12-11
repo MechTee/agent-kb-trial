@@ -61,16 +61,24 @@ def add_distractors(qs: List[Question], facts) -> List[Question]:
 
     The judge uses them to tell "Azure (moved from GCP)" from "GCP, or possibly Azure". `facts` are Fact
     objects or ledger rows; the attribute is found by the gold value, so old question files can be filled too.
+    A competing value counts under every name the gold would be accepted under: its ledger aliases, and its
+    first name where the question accepts the gold's ("Arne, or possibly Ines" names Arne Thiel).
     """
     values: Dict[str, set] = defaultdict(set)
+    alias: Dict[str, set] = defaultdict(set)
     for f in facts:
-        attr, value = (f["attribute"], f["value"]) if isinstance(f, dict) else (f.attribute, f.value)
+        attr, value, al = ((f["attribute"], f["value"], f.get("aliases") or []) if isinstance(f, dict)
+                           else (f.attribute, f.value, f.aliases))
         if attr in ATTR_TEXT:
             values[attr].add(value)
+            alias[value].update(al)
     for x in qs:
         if x.type in VALUE_TYPES and not x.distractors:
-            same = set().union(*[v for v in values.values() if x.gold in v])
-            x.distractors = sorted(same - {x.gold} - set(x.aliases))
+            same = set().union(*[v for v in values.values() if x.gold in v]) - {x.gold}
+            names = set(same).union(*[alias[v] for v in same])
+            if " " in x.gold and x.gold.split()[0] in x.aliases:  # hard corpora accept a person's first name
+                names |= {v.split()[0] for v in same if " " in v}
+            x.distractors = sorted(names - {x.gold} - set(x.aliases))
     return qs
 
 

@@ -30,14 +30,16 @@ NUMBER_WORDS = {w: i for i, w in enumerate(
     ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"])}
 NUMBER_WORDS["none"] = 0
 MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
-          "november", "december"}
+          "november", "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"}
+NUMBERED = {"week", "wk", "checkpoint"}  # "as of week 26": the number names a point in time, it counts nothing
 NO_WHAT = {"open", "action", "items", "outstanding", "pending", "unresolved"}  # "no open action items" is a zero
 
 
 def leading_count(ans: str) -> Optional[int]:
     """The first count an answer states, or None if it states none or hedges between two ("3 or 4").
 
-    Ids (A113), ISO dates and the day and year of a written date ("5 June 2026") are not counts.
+    Ids (A113), ISO dates, the day and year of a written date ("5 June 2026", "5 Jun 2026") and week or
+    checkpoint numbers ("week 26") are not counts.
     """
     toks = norm(ans).split()
     at = lambda i: toks[i] if 0 <= i < len(toks) else ""  # noqa: E731
@@ -46,7 +48,7 @@ def leading_count(ans: str) -> Optional[int]:
         tok = at(i)
         if tok.isdigit():
             in_date = at(i - 1) in MONTHS or at(i + 1) in MONTHS or (len(tok) == 4 and tok[:2] in ("19", "20"))
-            return None if in_date else int(tok)
+            return None if in_date or at(i - 1) in NUMBERED else int(tok)
         if tok == "no":
             return 0 if at(i + 1) in NO_WHAT else None
         return NUMBER_WORDS.get(tok)

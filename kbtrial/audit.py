@@ -70,8 +70,21 @@ def _checked(rows: List[Dict]) -> List[Dict]:
 
 
 def load(run_dirs: List[Path]) -> List[Dict]:
-    """All audit rows of these runs."""
-    return [r for d in run_dirs for f in sorted(d.glob("audit-*.jsonl")) for r in _valid(f)]
+    """All audit rows of these runs.
+
+    A verdict belongs to one answer. Where the run's answer no longer reads as it did when it was checked,
+    the row comes back unchecked and marked `stale`; `kbtrial audit` rewrites the sheet for a new check.
+    """
+    rows = []
+    for d in run_dirs:
+        for f in sorted(d.glob("audit-*.jsonl")):
+            src = d / f.name.replace("audit-", "answers-", 1)
+            answers = {a["qid"]: a.get("answer") for a in read_jsonl(src)} if src.exists() else None
+            for r in _valid(f):
+                if answers is not None and r["human"] is not None and answers.get(r["qid"]) != r.get("answer"):
+                    r = dict(r, human=None, stale=True)
+                rows.append(r)
+    return rows
 
 
 def apply(judged: List[Dict], sheet: List[Dict]) -> int:

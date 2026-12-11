@@ -61,7 +61,7 @@ def main(argv=None) -> None:
     j.add_argument("--questions", type=Path, required=True)
     j.add_argument("--harness", required=True)
 
-    au = sub.add_parser("audit", help="write the hand-check sheet: all judge disagreements plus a random 10%")
+    au = sub.add_parser("audit", help="write the hand-check sheet: all judge disagreements plus a random 10%%")
     au.add_argument("--run-dir", type=Path, required=True)
     au.add_argument("--questions", type=Path, required=True)
     au.add_argument("--harness", required=True)

@@ -69,6 +69,11 @@ class JudgeTest(unittest.TestCase):
         three = self.q(type="aggregation", gold="3", aliases=["three"])
         self.assertTrue(judge.rule_correct(three, {"answer": "On 5 June 2026: 3 open"}))
         self.assertTrue(judge.rule_correct(three, {"answer": "There is no doubt: 3"}))
+        # a week, checkpoint or abbreviated date before the count is context, not the count
+        self.assertTrue(judge.rule_correct(three, {"answer": "As of week 26, there are 3 open action items."}))
+        self.assertTrue(judge.rule_correct(three, {"answer": "As of 5 Jun 2026, there are 3 open action items."}))
+        self.assertTrue(judge.rule_correct(three, {"answer": "At checkpoint 12: three open"}))
+        self.assertFalse(judge.rule_correct(three, {"answer": "In week 3 there were 5 open items"}))
         self.assertFalse(judge.rule_correct(three, {"answer": "3 or 4"}))
         self.assertFalse(judge.rule_correct(three, {"answer": "3 to 5, depending on A029"}))
 
@@ -392,6 +397,29 @@ class Pr3ReviewTest(unittest.TestCase):
 
 
 
+    def test_hard_first_names_count_as_distractors(self):
+        w = world.generate(seed=1, weeks=12, difficulty="hard")
+        q = next(q for q in questions.generate(w, 100, (4, 12)) if q.gold in w.people and q.type in questions.VALUE_TYPES)
+        first = q.gold.split()[0]
+        other = next(d for d in q.distractors if " " in d).split()[0]
+        self.assertIn(other, q.distractors)
+        self.assertNotIn(first, q.distractors)
+        self.assertFalse(judge.rule_correct(q, {"answer": f"{other}, or possibly {first}"}))
+        self.assertTrue(judge.multi_value(q, {"answer": f"{other}, or possibly {first}"}))
+        self.assertTrue(judge.rule_correct(q, {"answer": f"{first} (took over from {other})"}))
+        # basic corpora accept full names only, so a bare first name stays out of the distractors
+        wb = world.generate(seed=1, weeks=12)
+        qb = next(q for q in questions.generate(wb, 100, (4, 12)) if q.gold in wb.people and q.type in questions.VALUE_TYPES)
+        self.assertTrue(all(" " in d for d in qb.distractors))
+
+    def test_distractors_include_ledger_aliases(self):
+        facts = [{"attribute": "status", "value": "active"}, {"attribute": "status", "value": "done", "aliases": ["closed"]}]
+        q = questions.Question(id="Q1", type="single", checkpoint=4, text="t", gold="active")
+        questions.add_distractors([q], facts)
+        self.assertEqual(q.distractors, ["closed", "done"])
+        self.assertFalse(judge.rule_correct(q, {"answer": "Closed, or maybe active"}))
+
+
 class JudgeAuditTest(unittest.TestCase):
     """Issue #10: rule and LLM verdicts side by side, disagreements, and the human audit round trip."""
 
@@ -507,6 +535,31 @@ class JudgeAuditTest(unittest.TestCase):
         self.assertIn("Human audit: not done", unaudited)
         self.assertIn(f"Human audit: {n} of {n} sampled answers checked, 1 judge verdict overturned", text)
         self.assertIn("LLM judge: 4 of 8 answers", text)
+
+    def test_report_ignores_a_verdict_on_an_answer_that_changed(self):
+        from kbtrial.report import report
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            rd = self.make_run(t)
+            sheet = audit.write_sheet(rd, t / "c" / "questions.jsonl", "fake")
+            lines = [json.loads(x) for x in sheet.read_text().splitlines()]
+            for r in lines:
+                r["human"] = False if r["qid"] == "Q0001" else r["correct_llm"]
+            sheet.write_text("".join(json.dumps(r) + "\n" for r in lines))
+            self.assertEqual(self.table_row(report([rd], t / "a.md").read_text(), "Accuracy by arm", "W2")[2], "0.500")
+            # the answer is regenerated and re-judged, but the sheet is not refreshed
+            ans = [json.loads(x) for x in (rd / "answers-fake.jsonl").read_text().splitlines()]
+            ans[0]["answer"] = "Azure"
+            (rd / "answers-fake.jsonl").write_text("".join(json.dumps(a) + "\n" for a in ans))
+            judged = [dict(r, correct_rule=True, correct=True) if r["qid"] == "Q0001" else r for r in self.rows(rd).values()]
+            (rd / "judged-fake.jsonl").write_text("".join(json.dumps(r) + "\n" for r in judged))
+            stale = {r["qid"]: r for r in audit.load([rd])}["Q0001"]
+            self.assertIsNone(stale["human"])
+            self.assertTrue(stale["stale"])
+            text = report([rd], t / "b.md").read_text()
+        self.assertEqual(self.table_row(text, "Accuracy by arm", "W2")[2], "0.750")
+        self.assertEqual(self.table_row(text, "Judge and audit", "W2")[8], str(len(lines) - 1))
+        self.assertIn("1 audit verdict ignored", text)
 
 
 if __name__ == "__main__":
