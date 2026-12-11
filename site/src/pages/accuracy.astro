@@ -1,0 +1,63 @@
+---
+import Base from "../layouts/Base.astro";
+import Chart from "../components/Chart.astro";
+import Table from "../components/Table.astro";
+import R from "../data/results.json";
+import { pct, usd, armLabel } from "../lib/fmt.js";
+const typeRows = ["R0", "W1", "W2", "O1", "I1"].map((a) => ({ arm: a, ...Object.fromEntries(R.accuracy.by_type.filter((r) => r.arm === a).map((r) => [r.type, `${r.k}/${r.n}`])) }));
+const aggRows = R.aggregation.rows;
+---
+<Base title="Accuracy">
+  <h1>Accuracy</h1>
+  <p class="lede">Per arm, per question type, and a closer look at the one type where the arms differ.</p>
+
+  <Chart kind="acc-by-arm" title="Accuracy at week 26 by layout" subtitle="Dot: point estimate. Line: Wilson 95% interval.">
+    <Table rows={R.accuracy.by_arm} cols={[
+      { key: "arm", label: "Arm", fmt: (v) => armLabel(v) }, { key: "k", label: "Correct", num: true }, { key: "n", label: "n", num: true },
+      { key: "acc", label: "Accuracy", num: true, fmt: (v) => pct(v) },
+      { key: "wilson_lo", label: "Wilson 95%", num: true, fmt: (v, r) => `${pct(v)}–${pct(r.wilson_hi)}` },
+      { key: "boot_lo", label: "Bootstrap 95%", num: true, fmt: (v, r) => `${pct(v)}–${pct(r.boot_hi)}` }]} />
+  </Chart>
+
+  <Chart kind="type-heatmap" title="Accuracy by arm and question type"
+    subtitle="Cell: correct / asked. Darker = more accurate." caption="Six of seven types are at 100% for every arm.">
+    <Table rows={typeRows} cols={[{ key: "arm", label: "Arm", fmt: (v) => armLabel(v) }, ...R.types.map((t) => ({ key: t, label: t, num: true }))]} />
+  </Chart>
+
+  <h2>Aggregation: counting open action items</h2>
+  <p>Closing an action item is sometimes written without its id ("Frieda has sent the estimate"), up to 20 weeks after it was
+    opened. To count correctly, an agent must connect the closure to the item, either at ingest time (a curated store) or at
+    query time (replaying all meetings).</p>
+
+  <Chart kind="agg-matrix" title="Which arm counted which project correctly"
+    subtitle="✓ correct, ✗ wrong; one row per aggregation question.">
+    <Table rows={R.accuracy.question_matrix.filter((x) => x.type === "aggregation")} cols={[
+      { key: "text", label: "Question" }, { key: "gold", label: "Gold", num: true },
+      ...["R0", "W1", "W2", "O1", "I1"].map((a) => ({ key: a, label: a, fmt: (v) => (v === null ? "error" : v ? "✓" : "✗") }))]} />
+  </Chart>
+
+  <Chart kind="agg-scatter" title="Agent's count against the gold count"
+    subtitle="One dot per project. On the diagonal = exact. Above = over-count. Blue = correct, orange = wrong."
+    caption="Every error is an over-count: arms miss closures, they do not invent items.">
+    <Table rows={aggRows} cols={[
+      { key: "arm", label: "Arm" }, { key: "project", label: "Project" }, { key: "gold", label: "Gold", num: true },
+      { key: "pred", label: "Answer", num: true }, { key: "error", label: "Error", num: true, fmt: (v) => (v > 0 ? `+${v}` : `${v}`) }]} />
+  </Chart>
+
+  <div class="table-wrap">
+    <Table rows={R.aggregation.per_arm} cols={[
+      { key: "arm", label: "Arm", fmt: (v) => armLabel(v) }, { key: "exact", label: "Exact", num: true },
+      { key: "over", label: "Over-counts", num: true }, { key: "under", label: "Under-counts", num: true },
+      { key: "mae", label: "Mean abs. error", num: true, fmt: (v) => (v == null ? "n/a" : v.toFixed(1)) },
+      { key: "mean_signed", label: "Mean signed error", num: true, fmt: (v) => (v == null ? "n/a" : `${v > 0 ? "+" : ""}${v.toFixed(1)}`) }]} />
+  </div>
+
+  <h2>Earlier runs, for context</h2>
+  <p>The same harness on the basic (template) corpus with Opus 5.5 queries: a raw dump already scored 100%, which is why the
+    corpus was made harder before this benchmark.</p>
+  <Table rows={R.context.real} cols={[
+    { key: "label", label: "Run" }, { key: "arm", label: "Arm" }, { key: "models", label: "Ingest / query model" },
+    { key: "k", label: "Correct", num: true, fmt: (v, r) => `${v}/${r.n}` },
+    { key: "query_cost_per_q", label: "$ / question", num: true, fmt: (v) => usd(v, 3) }]} />
+  <p>Phase 0 (offline stand-in agent that greps): {R.context.fake.map((f) => `${f.arm} ${f.k}/${f.n}`).join(", ")} — a harness check, not a result.</p>
+</Base>
