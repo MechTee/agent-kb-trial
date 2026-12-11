@@ -23,7 +23,7 @@ def _load(paths: List[Path], pattern: str) -> List[Dict]:
     rows = []
     for d in paths:
         for f in sorted(d.glob(pattern)):
-            rows += [json.loads(l) for l in f.read_text().splitlines() if l.strip()]
+            rows += [dict(json.loads(l), _dir=str(d.resolve())) for l in f.read_text().splitlines() if l.strip()]
     return rows
 
 

@@ -561,6 +561,30 @@ class JudgeAuditTest(unittest.TestCase):
         self.assertEqual(self.table_row(text, "Judge and audit", "W2")[8], str(len(lines) - 1))
         self.assertIn("1 audit verdict ignored", text)
 
+    def test_verdict_is_for_the_graded_payload_and_its_own_run_directory(self):
+        from kbtrial.report import report
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "s1").mkdir()
+            (t / "s2").mkdir()
+            a, b = self.make_run(t / "s1"), self.make_run(t / "s2")  # same run name, different parents
+            qfile = t / "s1" / "c" / "questions.jsonl"
+            sheet = audit.write_sheet(a, qfile, "fake")
+            lines = [json.loads(x) for x in sheet.read_text().splitlines()]
+            for r in lines:
+                r["human"] = False if r["qid"] == "Q0001" else r["correct_llm"]
+            sheet.write_text("".join(json.dumps(r) + "\n" for r in lines))
+            self.assertEqual(self.table_row(report([a], t / "a.md").read_text(), "Accuracy by arm", "W2")[2], "0.500")
+            self.assertEqual(self.table_row(report([b], t / "b.md").read_text(), "Accuracy by arm", "W2")[2], "0.750")
+            # 2 + 3 of 8, not 2 + 2: the verdict on s1's Q0001 does not reach s2's
+            self.assertEqual(self.table_row(report([a, b], t / "ab.md").read_text(), "Accuracy by arm", "W2")[2], "0.625")
+            # same text, other citations: the verdict no longer holds, on reading or on refreshing the sheet
+            ans = [json.loads(x) for x in (a / "answers-fake.jsonl").read_text().splitlines()]
+            ans[0]["citations"] = ["notes/other.md"]
+            (a / "answers-fake.jsonl").write_text("".join(json.dumps(x) + "\n" for x in ans))
+            self.assertTrue({r["qid"]: r for r in audit.load([a])}["Q0001"].get("stale"))
+            self.assertIsNone(self.rows(a, audit.write_sheet(a, qfile, "fake").name)["Q0001"]["human"])
+
 
 if __name__ == "__main__":
     unittest.main()

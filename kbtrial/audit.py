@@ -12,7 +12,7 @@ import json
 import math
 import random
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from . import questions as qmod
 
@@ -30,9 +30,8 @@ def write_sheet(run_dir: Path, qfile: Path, harness: str, fraction: float = FRAC
     answers = {a["qid"]: a for a in read_jsonl(run_dir / f"answers-{harness}.jsonl")}
     judged = [r for r in read_jsonl(run_dir / f"judged-{harness}.jsonl") if not r.get("error")]
     out = run_dir / f"audit-{harness}.jsonl"
-    # a verdict belongs to one answer: it is kept only while that answer's text is unchanged
-    done = {r["qid"]: r["human"] for r in _checked(_valid(out))
-            if r["qid"] in answers and r.get("answer") == answers[r["qid"]].get("answer")} if out.exists() else {}
+    # a verdict belongs to one answer: it is kept only while what was graded is unchanged
+    done = {r["qid"]: r["human"] for r in _checked(_valid(out)) if _same(r, answers.get(r["qid"]))} if out.exists() else {}
 
     ids = sorted(r["qid"] for r in judged)
     rnd = random.Random(f"{seed}:{run_dir.resolve().name}:{harness}")
@@ -65,23 +64,31 @@ def _valid(sheet: Path) -> List[Dict]:
     return rows
 
 
+def _same(row: Dict, a: Optional[Dict]) -> bool:
+    """The sheet row still shows the answer as it is graded: its text, its citations and whether it abstains."""
+    return a is not None and (row.get("answer"), bool(row.get("abstain")), row.get("citations") or []) == \
+        (a.get("answer"), bool(a.get("abstain")), a.get("citations") or [])
+
+
 def _checked(rows: List[Dict]) -> List[Dict]:
     return [r for r in rows if r.get("human") is not None]
 
 
 def load(run_dirs: List[Path]) -> List[Dict]:
-    """All audit rows of these runs.
+    """All audit rows of these runs, each with its run directory in `_dir`.
 
-    A verdict belongs to one answer. Where the run's answer no longer reads as it did when it was checked,
-    the row comes back unchecked and marked `stale`; `kbtrial audit` rewrites the sheet for a new check.
+    A verdict belongs to one answer. Where the run's answer (text, citations, abstention) is no longer what
+    was checked, the row comes back unchecked and marked `stale`; `kbtrial audit` rewrites the sheet for a new
+    check.
     """
     rows = []
     for d in run_dirs:
         for f in sorted(d.glob("audit-*.jsonl")):
             src = d / f.name.replace("audit-", "answers-", 1)
-            answers = {a["qid"]: a.get("answer") for a in read_jsonl(src)} if src.exists() else None
+            answers = {a["qid"]: a for a in read_jsonl(src)} if src.exists() else None
             for r in _valid(f):
-                if answers is not None and r["human"] is not None and answers.get(r["qid"]) != r.get("answer"):
+                r["_dir"] = str(d.resolve())
+                if answers is not None and r["human"] is not None and not _same(r, answers.get(r["qid"])):
                     r = dict(r, human=None, stale=True)
                 rows.append(r)
     return rows
@@ -89,8 +96,11 @@ def load(run_dirs: List[Path]) -> List[Dict]:
 
 def apply(judged: List[Dict], sheet: List[Dict]) -> int:
     """Replace the judge's verdict by the reviewer's on every checked answer; the judge's stays in
-    `correct_judge`. Returns the number of checked answers."""
-    key = lambda x: (x.get("run"), x.get("harness"), x["qid"])  # noqa: E731
+    `correct_judge`. Returns the number of checked answers.
+
+    A verdict applies within its own run directory (`_dir`): run names and question ids repeat across corpora.
+    """
+    key = lambda x: (x.get("_dir", x.get("run")), x.get("harness"), x["qid"])  # noqa: E731
     human = {key(a): a["human"] for a in _checked(sheet)}
     for r in judged:
         r["correct_judge"] = r["correct"]
