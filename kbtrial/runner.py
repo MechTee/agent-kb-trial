@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -139,6 +140,24 @@ def _limited(r: Dict[str, Any]) -> bool:
     return bool(LIMIT_RE.search((r.get("stdout") or "")[-2000:] + (r.get("stderr") or "")))
 
 
+def corpus_id(corpus: Path) -> str:
+    """Content identity of a corpus: changes if it is regenerated with other settings in place."""
+    h = hashlib.sha256()
+    for name in ("world.json", "ledger.jsonl"):
+        f = corpus / name
+        h.update(name.encode() + b"\0" + (f.read_bytes() if f.exists() else b"") + b"\0")
+    return h.hexdigest()[:16]
+
+
+def _add_usage(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
+    """Sum two usage records (tokens, cost, turns); None stays None only if both are None."""
+    out = {}
+    for k in ("input_tokens", "output_tokens", "cost_usd", "turns"):
+        x, y = a.get(k), b.get(k)
+        out[k] = None if x is None and y is None else (x or 0) + (y or 0)
+    return out
+
+
 def _last_week(store: Path) -> int:
     for line in _git(store, "log", "--format=%s").splitlines():
         m = re.fullmatch(r"week (\d+)", line.strip())
@@ -165,6 +184,11 @@ def build(corpus: Path, arm_id: str, harness: str, run_dir: Path, weeks: Optiona
         meta = json.loads((run_dir / "run.json").read_text())
         if (meta["arm"], meta["harness"], meta.get("ingest_model")) != (arm_id, harness, model):
             raise SystemExit(f"{run_dir} was built with {meta['arm']}/{meta['harness']}/{meta.get('ingest_model')}")
+        same = (meta["corpus_id"] == corpus_id(corpus)) if meta.get("corpus_id") \
+            else Path(meta["corpus"]).resolve() == corpus.resolve()  # runs from before corpus_id was recorded
+        if not same:
+            raise SystemExit(f"{run_dir} was built from a different corpus ({meta['corpus']}); "
+                             f"resume it with the same, unchanged corpus or start a new run directory")
         _git(store, "reset", "-q", "--hard")
         _git(store, "clean", "-q", "-fd")
         first = _last_week(store) + 1
@@ -172,7 +196,7 @@ def build(corpus: Path, arm_id: str, harness: str, run_dir: Path, weeks: Optiona
         shutil.copytree(arm["dir"] / "template", store)
         logs.mkdir(parents=True, exist_ok=True)
         (run_dir / "run.json").write_text(json.dumps({"arm": arm_id, "harness": harness, "corpus": str(corpus),
-                                                       "weeks": weeks, "checkpoints": list(checkpoints),
+                                                       "corpus_id": corpus_id(corpus), "weeks": weeks, "checkpoints": list(checkpoints),
                                                        "ingest_model": model}, indent=1))
         _git(store, "init", "-q", "-b", "main")
         if arm.get("setup"):
@@ -300,6 +324,10 @@ def ask(run_dir: Path, qfile: Path, harness: str, jobs: int = 1, timeout: int = 
     kept: List[Dict[str, Any]] = []
     if out_path.exists():
         rows = [json.loads(l) for l in out_path.read_text().splitlines() if l.strip()]
+        other = sorted({str(r.get("query_model")) for r in rows if r.get("query_model") != model})
+        if other:
+            raise SystemExit(f"{out_path} holds answers from query model {', '.join(other)}, not {model}; "
+                             f"answers from different models must not be mixed: move that file away or use another run directory")
         kept = [r for r in rows if not r.get("error") and r.get("rc", 0) == 0]
         if len(kept) != len(rows):  # drop failed rows; they are asked again below
             out_path.write_text("".join(json.dumps(r, ensure_ascii=True) + "\n" for r in kept), encoding="utf-8")
@@ -316,18 +344,24 @@ def ask(run_dir: Path, qfile: Path, harness: str, jobs: int = 1, timeout: int = 
         work = tmp_root / f"q-{q.id}"
         shutil.copytree(snaps[q.checkpoint], work)
         prompt = prompt_t.format(question=q.text, today=week_date(q.checkpoint, 4).isoformat())
+        usage: Dict[str, Any] = {}
+        seconds = 0.0
+        attempts = 0
         for n in range(retries + 1):
             r = run_agent(_cmd(h["query_cmd"], prompt, tools, model, h.get("model_flag")), work, timeout, tbin)
+            attempts += 1
+            usage = _add_usage(usage, r["usage"] or {})  # failed attempts cost tokens and time too
+            seconds += r["seconds"]
             if not agent_failed(r):
                 break
             if n < retries:
-                time.sleep(retry_wait if _limited(r) else 5)
+                time.sleep(retry_wait if _limited(r) else 5)  # waiting is not counted in seconds
         shutil.rmtree(work, ignore_errors=True)
         a = parse_answer(r["stdout"])
         return {"qid": q.id, "arm": meta["arm"], "harness": harness, "run": run_dir.name, "checkpoint": q.checkpoint,
                 "type": q.type, **a, "query_model": model, "ingest_model": meta.get("ingest_model"),
-                "rc": r["rc"], "error": agent_failed(r), "seconds": r["seconds"],
-                "usage": r["usage"], "stderr_tail": r["stderr"][-300:]}
+                "rc": r["rc"], "error": agent_failed(r), "seconds": round(seconds, 2),
+                "attempts": attempts, "usage": usage, "stderr_tail": r["stderr"][-300:]}
 
     with open(out_path, "a", encoding="utf-8") as f, ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
         for res in ex.map(one, todo):

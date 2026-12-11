@@ -262,5 +262,92 @@ class FailureHandlingTest(unittest.TestCase):
             self.assertFalse(any(r["error"] for r in rows))
 
 
+class Pr3ReviewTest(unittest.TestCase):
+    """Findings from the review of PR #3."""
+
+    def _gen(self, out, seed=1):
+        import os
+        env = dict(os.environ, PYTHONPATH=str(ROOT))
+        subprocess.run([sys.executable, "-m", "kbtrial", "gen", "--out", str(out), "--weeks", "4", "--seed", str(seed),
+                        "--questions", "30", "--checkpoints", "2,4"], cwd=ROOT, env=env, check=True, capture_output=True)
+
+    def test_llm_render_keeps_template_when_facts_cannot_be_checked(self):
+        import os
+        from kbtrial import render
+        for diff in ("basic", "hard"):
+            w = world.generate(seed=1, weeks=26, difficulty=diff)
+            with tempfile.TemporaryDirectory() as d:
+                t = Path(d)
+                render.render_all(w, t / "tpl", "template")
+                os.environ["KBT_RENDER_CMD"] = f"{sys.executable} -c pass"  # a renderer that returns nothing
+                try:
+                    fb = render.render_all(w, t / "llm", "llm", ROOT / "prompts" / "render.md")
+                finally:
+                    del os.environ["KBT_RENDER_CMD"]
+                self.assertEqual(fb, len(w.sources))
+                for f in (t / "tpl").rglob("*.md"):
+                    self.assertEqual(f.read_text(), (t / "llm" / f.relative_to(t / "tpl")).read_text())
+
+    def test_preserves_facts(self):
+        from kbtrial.render import preserves_facts
+        from types import SimpleNamespace as F
+        draft = "- Owner is Ada Lovelace.\n- A008 was closed."
+        facts = [F(value="Ada Lovelace"), F(value="done")]  # "done" is worded as "closed": not checkable
+        self.assertFalse(preserves_facts(draft, "Ada Lovelace owns it.", facts))
+        self.assertTrue(preserves_facts(draft, "Ada Lovelace owns it.", facts[:1]))
+        self.assertFalse(preserves_facts(draft, "Someone owns it.", facts[:1]))
+        self.assertFalse(preserves_facts(draft, "  ", []))
+
+    def test_resume_refuses_another_corpus(self):
+        import os
+        from kbtrial import runner
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d)
+            self._gen(t / "c1", seed=1)
+            self._gen(t / "c2", seed=2)
+            rd = t / "W2"
+            os.environ["KBT_FAKE_FAIL_WEEK"] = "3"
+            try:
+                with self.assertRaises(SystemExit):
+                    runner.build(t / "c1", "W2", "fake", rd, checkpoints=(2, 4), retry_wait=0)
+            finally:
+                del os.environ["KBT_FAKE_FAIL_WEEK"]
+            with self.assertRaises(SystemExit) as e:
+                runner.build(t / "c2", "W2", "fake", rd, checkpoints=(2, 4), resume=True)
+            self.assertIn("different corpus", str(e.exception))
+            self.assertEqual(runner._last_week(rd / "store"), 2)
+            self._gen(t / "c1b", seed=1)  # an identical regeneration elsewhere is the same corpus
+            runner.build(t / "c1b", "W2", "fake", rd, checkpoints=(2, 4), resume=True)
+            self.assertEqual(runner._last_week(rd / "store"), 4)
+
+            q = t / "c1" / "questions.jsonl"
+            runner.ask(rd, q, "fake", jobs=2, limit=3)
+            with self.assertRaises(SystemExit) as e:  # answers of another model are not reused or mixed
+                runner.ask(rd, q, "fake", jobs=2, model="other-model")
+            self.assertIn("query model", str(e.exception))
+            runner.ask(rd, q, "fake", jobs=2)  # same model: continues
+
+    def test_query_retries_count_all_attempts(self):
+        from unittest import mock
+        from kbtrial import runner
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d)
+            self._gen(t / "c")
+            rd = t / "R0"
+            runner.build(t / "c", "R0", "fake", rd, checkpoints=(2, 4))
+            fail = {"rc": 1, "seconds": 10.0, "stdout": json.dumps({"is_error": True, "result": "boom"}),
+                    "stderr": "", "usage": {"input_tokens": 1000, "output_tokens": 10, "cost_usd": 0.10, "turns": 2}}
+            ok = {"rc": 0, "seconds": 2.0, "stdout": json.dumps({"result": '{"answer": "x", "citations": []}'}),
+                  "stderr": "", "usage": {"input_tokens": 200, "output_tokens": 5, "cost_usd": 0.02, "turns": 1}}
+            with mock.patch.object(runner, "run_agent", side_effect=[fail, ok]), mock.patch.object(runner.time, "sleep"):
+                runner.ask(rd, t / "c" / "questions.jsonl", "fake", limit=1, retries=1)
+            row = json.loads((rd / "answers-fake.jsonl").read_text().splitlines()[0])
+            self.assertFalse(row["error"])
+            self.assertEqual(row["attempts"], 2)
+            self.assertAlmostEqual(row["usage"]["cost_usd"], 0.12)
+            self.assertEqual(row["usage"]["input_tokens"], 1200)
+            self.assertAlmostEqual(row["seconds"], 12.0)
+
+
 if __name__ == "__main__":
     unittest.main()
