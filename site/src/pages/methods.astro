@@ -58,6 +58,8 @@ const arms = [
 
   <h2>Reproduce</h2>
   <pre><code>{`python3 -m kbtrial gen --out corpus/h1 --seed 1 --difficulty hard --projects 16
+python3 -c 'import json,sys; sys.stdout.writelines(l for l in open("corpus/h1/questions.jsonl") if json.loads(l)["checkpoint"] == 26)' \\
+    > corpus/h1/questions-cp26.jsonl      # the 108 week-26 questions
 for arm in R0 W1 W2 O1 I1; do
   python3 -m kbtrial build --corpus corpus/h1 --arm $arm --harness claude --run-dir runs/$arm-h1 \\
       --checkpoints 4,12,26 --model claude-sonnet-5-5 --retries 40
@@ -68,6 +70,6 @@ for arm in R0 W1 W2 O1 I1; do
 done
 python3 analysis/analyze.py      # -> site/src/data/results.json
 cd site && npm ci && npm run build`}</code></pre>
-  <p><code>questions-cp26.jsonl</code> is the week-26 subset of <code>questions.jsonl</code>. Run logs stay out of git; only the
+  <p>These commands regenerate <code>corpus/h1</code> byte for byte (checked against the corpus used). Run logs stay out of git; only the
     derived <code>results.json</code> is published.</p>
 </Base>

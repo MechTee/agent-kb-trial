@@ -1871,6 +1871,8 @@
    {
     "a": "R0",
     "b": "W1",
+    "n": 108,
+    "excluded_for_errors": 0,
     "a_only": 0,
     "b_only": 0,
     "p": 1.0,
@@ -1882,6 +1884,8 @@
    {
     "a": "R0",
     "b": "W2",
+    "n": 108,
+    "excluded_for_errors": 0,
     "a_only": 0,
     "b_only": 7,
     "p": 0.015625,
@@ -1893,6 +1897,8 @@
    {
     "a": "R0",
     "b": "O1",
+    "n": 108,
+    "excluded_for_errors": 0,
     "a_only": 0,
     "b_only": 2,
     "p": 0.5,
@@ -1904,6 +1910,8 @@
    {
     "a": "R0",
     "b": "I1",
+    "n": 108,
+    "excluded_for_errors": 0,
     "a_only": 0,
     "b_only": 0,
     "p": 1.0,
@@ -1915,6 +1923,8 @@
    {
     "a": "W1",
     "b": "W2",
+    "n": 108,
+    "excluded_for_errors": 0,
     "a_only": 0,
     "b_only": 7,
     "p": 0.015625,
@@ -1926,6 +1936,8 @@
    {
     "a": "W1",
     "b": "O1",
+    "n": 108,
+    "excluded_for_errors": 0,
     "a_only": 0,
     "b_only": 2,
     "p": 0.5,
@@ -1937,6 +1949,8 @@
    {
     "a": "W1",
     "b": "I1",
+    "n": 108,
+    "excluded_for_errors": 0,
     "a_only": 0,
     "b_only": 0,
     "p": 1.0,
@@ -1948,6 +1962,8 @@
    {
     "a": "W2",
     "b": "O1",
+    "n": 108,
+    "excluded_for_errors": 0,
     "a_only": 5,
     "b_only": 0,
     "p": 0.0625,
@@ -1959,6 +1975,8 @@
    {
     "a": "W2",
     "b": "I1",
+    "n": 108,
+    "excluded_for_errors": 0,
     "a_only": 7,
     "b_only": 0,
     "p": 0.015625,
@@ -1970,6 +1988,8 @@
    {
     "a": "O1",
     "b": "I1",
+    "n": 108,
+    "excluded_for_errors": 0,
     "a_only": 2,
     "b_only": 0,
     "p": 0.5,
@@ -1985,6 +2005,8 @@
    "p_asymptotic": 0.00012662616998288388,
    "p_permutation": 9.999000099990002e-05,
    "discordant_questions": 7,
+   "n": 108,
+   "excluded_for_errors": 0,
    "Q_aggregation": 23.0,
    "p_aggregation_permutation": 9.999000099990002e-05
   },
@@ -2449,6 +2471,7 @@
     "arm": "R0",
     "k": 1,
     "n": 10,
+    "excluded_for_errors": 0,
     "mae": 3,
     "mean_signed": 3,
     "over": 9,
@@ -2460,6 +2483,7 @@
     "arm": "W1",
     "k": 1,
     "n": 10,
+    "excluded_for_errors": 0,
     "mae": 2.1,
     "mean_signed": 2.1,
     "over": 9,
@@ -2471,6 +2495,7 @@
     "arm": "W2",
     "k": 8,
     "n": 10,
+    "excluded_for_errors": 0,
     "mae": 0.2,
     "mean_signed": 0.2,
     "over": 2,
@@ -2482,6 +2507,7 @@
     "arm": "O1",
     "k": 3,
     "n": 10,
+    "excluded_for_errors": 0,
     "mae": 1.2,
     "mean_signed": 1.2,
     "over": 7,
@@ -2493,6 +2519,7 @@
     "arm": "I1",
     "k": 1,
     "n": 10,
+    "excluded_for_errors": 0,
     "mae": 1.8,
     "mean_signed": 1.8,
     "over": 9,
@@ -7749,6 +7776,7 @@
    "power": 0.913
   }
  ],
+ "power_observed_n": 10,
  "costs": {
   "weekly": [
    {

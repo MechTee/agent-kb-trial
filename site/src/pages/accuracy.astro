@@ -33,7 +33,7 @@ const aggRows = R.aggregation.rows;
     subtitle="✓ correct, ✗ wrong; one row per aggregation question.">
     <Table rows={R.accuracy.question_matrix.filter((x) => x.type === "aggregation")} cols={[
       { key: "text", label: "Question" }, { key: "gold", label: "Gold", num: true },
-      ...["R0", "W1", "W2", "O1", "I1"].map((a) => ({ key: a, label: a, fmt: (v) => (v ? "✓" : "✗") }))]} />
+      ...["R0", "W1", "W2", "O1", "I1"].map((a) => ({ key: a, label: a, fmt: (v) => (v === null ? "error" : v ? "✓" : "✗") }))]} />
   </Chart>
 
   <Chart kind="agg-scatter" title="Agent's count against the gold count"

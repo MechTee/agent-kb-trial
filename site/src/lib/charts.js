@@ -75,9 +75,12 @@ function aggMatrix(t, w) {
     x: { domain: ARMS.map(label), label: null, axis: "top", tickRotate: 0 },
     y: { label: null },
     marks: [
-      Plot.cell(rows, { x: "arm", y: "q", fill: (d) => (d.ok ? t.s[0] : t.muted), inset: 1.5, rx: 4 }),
-      Plot.text(rows, { x: "arm", y: "q", text: (d) => (d.ok ? "✓" : "✗"), fill: (d) => (d.ok ? "#ffffff" : t.ink) }),
-      Plot.tip(rows, Plot.pointer({ x: "arm", y: "q", title: (d) => `${d.q} (gold: ${d.gold})\n${d.arm}: ${d.ok ? "correct" : "wrong"}` })),
+      Plot.cell(rows, { x: "arm", y: "q", fill: (d) => (d.ok ? t.s[0] : d.ok === null ? "none" : t.muted),
+        stroke: (d) => (d.ok === null ? t.muted : "none"), inset: 1.5, rx: 4 }),
+      Plot.text(rows, { x: "arm", y: "q", text: (d) => (d.ok ? "✓" : d.ok === null ? "error" : "✗"),
+        fill: (d) => (d.ok ? "#ffffff" : t.ink) }),
+      Plot.tip(rows, Plot.pointer({ x: "arm", y: "q", title: (d) =>
+        `${d.q} (gold: ${d.gold})\n${d.arm}: ${d.ok ? "correct" : d.ok === null ? "harness failure, not counted" : "wrong"}` })),
     ],
   });
 }
@@ -153,14 +156,14 @@ function powerCurves(t, w) {
     return Plot.plot({
     ...base(t, w, { height: 280, marginLeft: 44 }),
     color: { domain: scen, range: scen.map((s) => color[s]), legend: true },
-    x: { label: "Number of discriminating (paired) questions →", domain: [0, 120] },
+    x: { label: "Paired questions of the modelled type, concordant ones included →", domain: [0, 120] },
     y: { domain: [0, 1], label: "↑ Power (exact McNemar, α = 0.05)", tickFormat: pct },
     marks: [
       gridY(t),
       Plot.ruleY([0.8], { stroke: t.ink2, strokeWidth: 1 }),
       Plot.text([{ x: 10, y: 0.8 }], { x: "x", y: "y", text: () => "80%", dy: -7, textAnchor: "start", fill: t.ink2 }),
-      Plot.ruleX([R.paired.cochran.discordant_questions], { stroke: t.ink2, strokeWidth: 1 }),
-      Plot.text([{ x: R.paired.cochran.discordant_questions, y: 0.03 }], { x: "x", y: "y", text: () => `this trial: ${R.paired.cochran.discordant_questions}`, dx: 4, textAnchor: "start", fill: t.ink2 }),
+      Plot.ruleX([R.power_observed_n], { stroke: t.ink2, strokeWidth: 1 }),
+      Plot.text([{ x: R.power_observed_n, y: 0.03 }], { x: "x", y: "y", text: () => `this trial: ${R.power_observed_n} aggregation questions`, dx: 4, textAnchor: "start", fill: t.ink2 }),
       Plot.line(rows, { x: "n", y: "power", z: "scenario", stroke: (d) => color[d.scenario], strokeWidth: 2 }),
       Plot.dot(rows, { x: "n", y: "power", fill: (d) => color[d.scenario], r: 4, stroke: t.surface, strokeWidth: 1.5 }),
       Plot.tip(rows, Plot.pointer({ x: "n", y: "power", title: (d) => `${d.scenario}\nn=${d.n}: power ${(d.power * 100).toFixed(0)}%` })),

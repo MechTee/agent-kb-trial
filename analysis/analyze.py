@@ -184,32 +184,40 @@ def accuracy_tables(qs, data, rnd):
             out["by_type"].append({"arm": a, "type": t, "k": kt, "n": len(tq), "acc": kt / len(tq) if tq else None,
                                    "lo": lo, "hi": hi})
     out["question_matrix"] = [{"qid": q, "type": qs[q]["type"], "text": qs[q]["text"], "gold": qs[q]["gold"],
-                               **{a: bool(data[a]["judged"][q]["correct"]) for a in ARMS}} for q in qids]
+                               **{a: (None if data[a]["judged"][q].get("error") else bool(data[a]["judged"][q]["correct"]))
+                                  for a in ARMS}} for q in qids]
     return out
 
 
+def valid_in(data, arms, q):
+    """A question counts in a paired analysis only if every arm involved answered it without a harness failure."""
+    return not any(data[a]["judged"][q].get("error") for a in arms)
+
+
 def paired(qs, data, rnd):
-    qids = sorted(qs)
-    C = {a: [1 if data[a]["judged"][q]["correct"] else 0 for q in qids] for a in ARMS}
+    all_q = sorted(qs)
+    C = {a: {q: 1 if data[a]["judged"][q]["correct"] else 0 for q in all_q} for a in ARMS}
     pairs, raw = [], {}
     for a, b in combinations(ARMS, 2):
-        ba = sum(1 for i in range(len(qids)) if C[a][i] and not C[b][i])
-        bb = sum(1 for i in range(len(qids)) if C[b][i] and not C[a][i])
+        idx = [q for q in all_q if valid_in(data, (a, b), q)]  # jointly valid questions for this pair
+        ba = sum(1 for q in idx if C[a][q] and not C[b][q])
+        bb = sum(1 for q in idx if C[b][q] and not C[a][q])
         p = mcnemar_exact(ba, bb)
         raw[(a, b)] = p
         diffs = []
-        idx = list(range(len(qids)))
         for _ in range(B):
             s = [rnd.choice(idx) for _ in idx]
-            diffs.append(sum(C[a][i] - C[b][i] for i in s) / len(s))
-        pairs.append({"a": a, "b": b, "a_only": ba, "b_only": bb, "p": p,
-                      "diff": (sum(C[a]) - sum(C[b])) / len(qids),
+            diffs.append(sum(C[a][q] - C[b][q] for q in s) / len(s))
+        pairs.append({"a": a, "b": b, "n": len(idx), "excluded_for_errors": len(all_q) - len(idx),
+                      "a_only": ba, "b_only": bb, "p": p,
+                      "diff": sum(C[a][q] - C[b][q] for q in idx) / len(idx),
                       "diff_lo": quant(diffs, .025), "diff_hi": quant(diffs, .975)})
+    qids = [q for q in all_q if valid_in(data, ARMS, q)]  # Cochran's Q needs every arm on each question
     adj = holm(raw)
     for r in pairs:
         r["p_holm"] = adj[(r["a"], r["b"])]
     # Cochran's Q across all arms: asymptotic and permutation (shuffle each question's row)
-    matrix = [[C[a][i] for a in ARMS] for i in range(len(qids))]
+    matrix = [[C[a][q] for a in ARMS] for q in qids]
     q_obs = cochran_q(matrix)
     ge = 0
     for _ in range(B):
@@ -224,6 +232,7 @@ def paired(qs, data, rnd):
     return {"pairs": pairs,
             "cochran": {"Q": q_obs, "df": len(ARMS) - 1, "p_asymptotic": chi2_sf(q_obs, len(ARMS) - 1),
                         "p_permutation": (ge + 1) / (B + 1), "discordant_questions": discordant_rows,
+                        "n": len(qids), "excluded_for_errors": len(all_q) - len(qids),
                         "Q_aggregation": qa, "p_aggregation_permutation": (ge_a + 1) / (B + 1)},
             "all_correct_questions": sum(1 for r in matrix if sum(r) == len(r)),
             "all_wrong_questions": sum(1 for r in matrix if sum(r) == 0)}
@@ -234,7 +243,8 @@ def aggregation(qs, data, rnd):
     rows, per_arm = [], []
     for a in ARMS:
         errs = []
-        for q in agg:
+        valid = [q for q in agg if not data[a]["judged"][q].get("error")]
+        for q in valid:
             gold = int(qs[q]["gold"])
             pred = parse_count(data[a]["answers"][q]["answer"])
             rows.append({"arm": a, "qid": q, "project": re.sub(r"^How many action items are open on the | project\?$", "",
@@ -243,11 +253,11 @@ def aggregation(qs, data, rnd):
                          "error": None if pred is None else pred - gold})
             if pred is not None:
                 errs.append(pred - gold)
-        k = sum(1 for q in agg if data[a]["judged"][q]["correct"])
-        per_arm.append({"arm": a, "k": k, "n": len(agg), "mae": st.mean(abs(e) for e in errs) if errs else None,
+        k = sum(1 for q in valid if data[a]["judged"][q]["correct"])
+        per_arm.append({"arm": a, "k": k, "n": len(valid), "excluded_for_errors": len(agg) - len(valid), "mae": st.mean(abs(e) for e in errs) if errs else None,
                         "mean_signed": st.mean(errs) if errs else None, "over": sum(1 for e in errs if e > 0),
                         "under": sum(1 for e in errs if e < 0), "exact": sum(1 for e in errs if e == 0),
-                        "unparsed": len(agg) - len(errs)})
+                        "unparsed": len(valid) - len(errs)})
     # Bayesian: Beta(1,1) prior on each arm's aggregation accuracy; P(best) by Monte Carlo
     post = {r["arm"]: (1 + r["k"], 1 + r["n"] - r["k"]) for r in per_arm}
     wins = Counter()
@@ -270,7 +280,7 @@ def aggregation(qs, data, rnd):
 
 
 def sensitivity(qs, data):
-    qids = sorted(qs)
+    qids = [q for q in sorted(qs) if valid_in(data, ARMS, q)]
     C = {a: {q: bool(data[a]["judged"][q]["correct"]) for q in qids} for a in ARMS}
     non_agg = [q for q in qids if qs[q]["type"] != "aggregation"]
     # leave-one-question-out: how much can a single question move W2's lead over each arm?
@@ -318,7 +328,7 @@ def power(rnd):
                           ("medium gap (0.8 vs 0.6)", 0.8, 0.6)]:
         for n in [10, 20, 30, 40, 60, 80, 120]:
             curves.append({"scenario": label, "n": n, "power": pw(p1, p2, n)})
-    return curves
+    return curves  # n = paired questions of the modelled type (concordant ones included), not discordant pairs
 
 
 def costs(qs, data):
@@ -449,6 +459,8 @@ def main():
         "aggregation": aggregation(qs, data, rnd),
         "sensitivity": sensitivity(qs, data),
         "power": power(rnd),
+        # the trial's own sample on the power curves' axis: aggregation questions every arm answered
+        "power_observed_n": sum(1 for q in qs if qs[q]["type"] == "aggregation" and valid_in(data, ARMS, q)),
         "costs": costs(qs, data),
         "health": health_tables(data),
         "context": context_runs(),
