@@ -686,7 +686,7 @@ class BaselinesTest(unittest.TestCase):
             for name, verdict in (("audit-fake.jsonl", False), ("audit-fake-curated-only.jsonl", True)):
                 [row] = self.answers(rd / name)  # the reviewer overturns both verdicts
                 (rd / name).write_text(json.dumps({**row, "human": verdict}) + "\n")
-            rows = [tools, curated]
+            rows = [dict(r, _dir=str(rd.resolve())) for r in (tools, curated)]  # as the report loads them
             audit.apply(rows, audit.load([rd]))
         self.assertEqual([r["correct"] for r in rows], [False, True])
 
