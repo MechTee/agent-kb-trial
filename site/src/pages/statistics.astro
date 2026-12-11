@@ -1,0 +1,80 @@
+---
+import Base from "../layouts/Base.astro";
+import Chart from "../components/Chart.astro";
+import Table from "../components/Table.astro";
+import R from "../data/results.json";
+import { pct, pval, armLabel } from "../lib/fmt.js";
+const q = R.paired.cochran;
+const pairs = [...R.paired.pairs].sort((a, b) => a.p - b.p);
+---
+<Base title="Statistics">
+  <h1>Statistical analysis</h1>
+  <p class="lede">
+    All tests are paired: every arm answered the same {R.accuracy.by_arm[0].n} questions. Intervals use
+    {" "}{R.bootstrap_draws.toLocaleString()} bootstrap draws (seed {R.seed}), resampling questions.
+  </p>
+
+  <h2>1 · Do the arms differ at all? Cochran's Q</h2>
+  <div class="tiles">
+    <div class="tile"><div class="label">Cochran's Q (5 arms, df {q.df})</div><div class="value">{q.Q.toFixed(1)}</div>
+      <div class="sub">asymptotic p = {pval(q.p_asymptotic)}</div></div>
+    <div class="tile"><div class="label">Permutation p ({R.bootstrap_draws.toLocaleString()} shuffles)</div><div class="value">{pval(q.p_permutation)}</div>
+      <div class="sub">smallest attainable: {(1 / (R.bootstrap_draws + 1)).toExponential(0)}</div></div>
+    <div class="tile"><div class="label">Questions that discriminate</div><div class="value">{q.discordant_questions} / 108</div>
+      <div class="sub">{R.paired.all_correct_questions} answered correctly by all arms, {R.paired.all_wrong_questions} by none</div></div>
+  </div>
+  <p>Cochran's Q is the k-sample extension of McNemar's test for paired binary outcomes. The omnibus null (all arms equally
+    accurate) is rejected. But the statistic is driven entirely by {q.discordant_questions} questions, all of type aggregation:
+    restricted to aggregation alone, Q = {q.Q_aggregation.toFixed(1)} (permutation p {pval(q.p_aggregation_permutation)}).</p>
+
+  <h2>2 · Which pairs differ? Exact McNemar with Holm correction</h2>
+  <Chart kind="forest" title="Paired accuracy differences between arms"
+    subtitle="Dot: difference in accuracy (A − B). Line: bootstrap 95% interval. Labels: exact McNemar p, Holm-adjusted p over 10 comparisons."
+    caption="Intervals that touch zero show no detectable difference. Bootstrap intervals that exclude zero do not survive multiplicity correction.">
+    <Table rows={pairs} cols={[
+      { key: "a", label: "A" }, { key: "b", label: "B" }, { key: "a_only", label: "A only correct", num: true },
+      { key: "b_only", label: "B only correct", num: true }, { key: "diff", label: "Diff (pts)", num: true, fmt: (v) => (v * 100).toFixed(1) },
+      { key: "diff_lo", label: "Bootstrap 95%", num: true, fmt: (v, r) => `${(v * 100).toFixed(1)} to ${(r.diff_hi * 100).toFixed(1)}` },
+      { key: "p", label: "Exact p", num: true, fmt: pval }, { key: "p_holm", label: "Holm p", num: true, fmt: pval }]} />
+  </Chart>
+  <p>W2 is the only arm that beats others: 7–0 discordant questions against R0, W1 and I1 (exact p = 0.016 each) and 5–0 against
+    O1 (p = 0.063). With 10 pairwise comparisons, Holm's step-down raises the smallest p to {Math.min(...pairs.map((p) => p.p_holm)).toFixed(3)}.
+    The omnibus result says the arms are not all equal; the pairwise tests cannot yet say which pairs differ with the
+    family-wise error rate controlled.</p>
+
+  <h2>3 · How sure are we that W2 counts best? Bayesian posteriors</h2>
+  <Chart kind="posterior" title="Posterior distribution of aggregation accuracy by arm"
+    subtitle="Beta(1, 1) prior updated with each arm's 10 aggregation answers. R0, W1 and I1 (1/10 each) share one curve."
+    caption="Wide curves: 10 questions leave a lot of uncertainty about each arm's true rate.">
+    <Table rows={R.aggregation.bayes} cols={[
+      { key: "arm", label: "Arm", fmt: (v) => armLabel(v) }, { key: "mean", label: "Posterior mean", num: true, fmt: (v) => pct(v) },
+      { key: "cri_lo", label: "95% credible interval", num: true, fmt: (v, r) => `${pct(v, 0)}–${pct(r.cri_hi, 0)}` },
+      { key: "p_best", label: "P(best)", num: true, fmt: (v) => pct(v) }]} />
+  </Chart>
+  <p>P(W2 has the highest true aggregation accuracy) = {pct(R.aggregation.bayes.find((b) => b.arm === "W2").p_best)}; P(O1) ={" "}{pct(R.aggregation.bayes.find((b) => b.arm === "O1").p_best)}. This answers a different question from the tests above
+    (which arm is likely best, not whether a difference is unlikely under the null) and is not corrected for anything.</p>
+
+  <h2>4 · How fragile is the result?</h2>
+  <Table rows={R.sensitivity.flips} cols={[
+    { key: "vs", label: "W2 vs", fmt: (v) => armLabel(v) }, { key: "w2_only", label: "W2 only correct", num: true },
+    { key: "other_only", label: "Other only correct", num: true },
+    { key: "flips_to_lose_raw_significance", label: "Flips until exact p ≥ 0.05", num: true }]} />
+  <ul>
+    <li>Without the 10 aggregation questions, every arm scores {R.sensitivity.non_aggregation_n}/{R.sensitivity.non_aggregation_n}: there is no
+      difference at all on the other six types.</li>
+    <li>A single question answered differently would remove even the uncorrected significance of W2 vs R0, W1 or I1
+      (7–0 → 6–1 gives p = 0.125). Run-to-run variance of the same arm is unmeasured, so a flip like that is plausible.</li>
+    <li>Dropping any one question keeps W2 ahead of every arm (lead 7 → 6), so the direction is robust; the significance is not.</li>
+  </ul>
+
+  <h2>5 · How many questions would a firm answer need? Power</h2>
+  <Chart kind="power" title="Simulated power of the paired exact McNemar test"
+    subtitle="Probability of p < 0.05 for a given number of discriminating questions, by true accuracy gap."
+    caption="Simulation (2,000 trials per point) assuming independent errors per question; real errors are correlated across arms, which usually raises power.">
+    <Table rows={R.power} cols={[{ key: "scenario", label: "Scenario" }, { key: "n", label: "n", num: true }, { key: "power", label: "Power", num: true, fmt: (v) => pct(v, 0) }]} />
+  </Chart>
+  <p>Gaps as large as W2 vs R0 (0.8 vs 0.1) are detectable with 10–20 questions of the discriminating kind; this trial had 10 aggregation questions, of which {R.paired.cochran.discordant_questions} split the arms. A gap like W2 vs O1 (0.8 vs 0.3)
+    needs about 20 for 80% power, and a medium gap (0.8 vs 0.6) about 100. The pre-registered mixed-effects logistic
+    regression (correct ~ arm × type + (1 | question) + (1 | run)) is not identifiable here: one run per arm, and six of
+    seven types have zero variance.</p>
+</Base>

@@ -1,0 +1,58 @@
+---
+import Base from "../layouts/Base.astro";
+import Chart from "../components/Chart.astro";
+import Table from "../components/Table.astro";
+import R from "../data/results.json";
+import { usd, num, armLabel } from "../lib/fmt.js";
+const P = R.costs.per_arm;
+const s = (k) => P.map((p) => ({ arm: p.arm, ...p[k] }));
+---
+<Base title="Cost & efficiency">
+  <h1>Cost and efficiency</h1>
+  <p class="lede">Ingest cost accrues once per week of documents; query cost once per question. Costs are list-price
+    equivalents reported by Claude Code (the run used a subscription).</p>
+
+  <Chart kind="cum-ingest" title="Cumulative ingest cost over 26 weeks"
+    subtitle={`Ingest model ${R.arms[1].ingest_model}. R0 copies files and costs nothing.`}
+    caption="I1 runs four sessions per week (extract, file, link, lint).">
+    <Table rows={P} cols={[
+      { key: "arm", label: "Arm", fmt: (v) => armLabel(v) }, { key: "ingest_cost", label: "Ingest cost", num: true, fmt: (v) => usd(v) },
+      { key: "ingest_minutes", label: "Minutes", num: true, fmt: (v) => num(v) }, { key: "ingest_sessions", label: "Sessions", num: true }]} />
+  </Chart>
+
+  <div class="grid-2">
+    <Chart kind="weekly-minutes" title="Ingest time per week" subtitle="Minutes of agent time per ingest week." />
+    <Chart kind="i1-stages" title="Where I1's ingest cost goes" subtitle="Total over 26 weeks by ICM stage."
+      caption="Filing (stage 2) does the work W2 does in one session." />
+  </div>
+
+  <h2>Queries ({R.query_model})</h2>
+  <div class="grid-2">
+    <Chart kind="query-box" opts={{ metric: "cost" }} title="Cost per question" subtitle="Box: quartiles; whiskers 1.5 IQR; dots outliers." />
+    <Chart kind="query-box" opts={{ metric: "input_tokens" }} title="Input tokens per question" subtitle="Includes Claude Code's own context each turn." />
+    <Chart kind="query-box" opts={{ metric: "seconds" }} title="Latency per question" subtitle="Wall-clock seconds, 4 questions in parallel." />
+    <Chart kind="query-box" opts={{ metric: "turns" }} title="Agent turns per question" subtitle="Model round trips until the answer." />
+  </div>
+  <Table rows={P} cols={[
+    { key: "arm", label: "Arm", fmt: (v) => armLabel(v) },
+    { key: "query_cost_per_q", label: "Mean $ / q", num: true, fmt: (v) => usd(v, 4) },
+    { key: "query_input_tokens", label: "Median input tokens", num: true, fmt: (v) => num(v.median) },
+    { key: "query_turns", label: "Median turns", num: true, fmt: (v) => num(v.median, 1) },
+    { key: "query_seconds", label: "Median s", num: true, fmt: (v) => num(v.median, 1) },
+    { key: "query_seconds", label: "p90 s", num: true, fmt: (v) => num(v.p90, 1) }]} />
+
+  <h2>Cost-effectiveness</h2>
+  <Chart kind="cost-accuracy" title="Total cost against accuracy" subtitle="Ingest + 108 queries.">
+    <Table rows={P} cols={[
+      { key: "arm", label: "Arm", fmt: (v) => armLabel(v) }, { key: "total", label: "Total", num: true, fmt: (v) => usd(v) },
+      { key: "correct", label: "Correct", num: true }, { key: "cost_per_correct", label: "$ / correct", num: true, fmt: (v) => usd(v, 3) },
+      { key: "incremental_cost_per_extra_correct_vs_R0", label: "$ per extra correct vs R0", num: true, fmt: (v) => (v == null ? "no gain" : usd(v)) }]} />
+  </Chart>
+  <ul>
+    <li>Curated stores did <strong>not</strong> make queries cheaper (pre-registered H3): R0 has the cheapest queries. Haiku
+      answers in 3–5 turns either way, and most input tokens are Claude Code's fixed context.</li>
+    <li>W2's ingest is a fixed cost: about $13 per 26 weeks for this corpus, buying 7 more correct answers out of 108
+      (≈ $1.86 each). Whether that is worth it depends on how often state questions are asked and what a wrong count costs.</li>
+    <li>W1 and I1 cost more than W2 and gained nothing over R0 here.</li>
+  </ul>
+</Base>

@@ -1,0 +1,73 @@
+---
+import Base from "../layouts/Base.astro";
+import Chart from "../components/Chart.astro";
+import Table from "../components/Table.astro";
+import R from "../data/results.json";
+const C = R.corpus;
+const facts = Object.entries(C.facts_by_attribute).map(([k, n]) => ({ attribute: k, n }));
+const arms = [
+  { id: "R0", layout: "All sources verbatim in sources/week-NN/; nothing curated", ingest: "copy (no agent)" },
+  { id: "W1", layout: "obsidian-wiki 2026.12.5 defaults: concepts/entities/projects/journal…, its own AGENTS.md and 42 skills", ingest: "wiki-ingest then wiki-lint skills, 1 session/week" },
+  { id: "W2", layout: "Agent-first wiki: typed folders, required frontmatter, History sections, backlinks, index/log", ingest: "1 session/week following AGENTS.md" },
+  { id: "O1", layout: "OKF v0.3 bundle, subject hierarchy clients/<client>/<project>/ with actions.md and meetings/", ingest: "1 session/week following AGENTS.md" },
+  { id: "I1", layout: "Same store and rules as W2", ingest: "ICM: 4 sessions/week — extract, file, link, lint, each with its CONTEXT.md contract" },
+];
+---
+<Base title="Methods & data">
+  <h1>Methods and data</h1>
+
+  <h2>Design</h2>
+  <ul>
+    <li><strong>Corpus:</strong> a deterministic synthetic world (seed {C.seed}, difficulty <em>{C.difficulty}</em>): {C.people} people,
+      {C.clients} clients, {C.projects} projects, {C.sources} source documents over {C.weeks} weeks, {C.facts} facts in a hidden ledger
+      ({C.superseding_facts} of them replace an earlier value). Questions are generated from the ledger, never from the documents.</li>
+    <li><strong>Hard features:</strong> {C.noise.rumour} rumours (wrong values stated as hedges), {C.noise.filler} filler documents,
+      project codenames used after the charter, first-name mentions, relative go-live changes ("moves 6 weeks earlier"),
+      action items closed without their id, several phrasings per fact.</li>
+    <li><strong>Ingest:</strong> each week's documents land in the arm's inbox; the agent (Claude Code 2.1.341, {R.arms[1].ingest_model})
+      runs headless with file-edit permission inside the store; a week is committed only if every session succeeded.</li>
+    <li><strong>Queries:</strong> each question runs in a fresh session ({R.query_model}) on a copy of the week-26 snapshot without git history,
+      read-only tools only, and must end with a JSON answer and citations.</li>
+    <li><strong>Judging:</strong> rule judge (whole-token match against gold and aliases; abstention and provenance rules); citation support checked against the snapshot.</li>
+  </ul>
+
+  <h2>Arms</h2>
+  <Table rows={arms} cols={[{ key: "id", label: "Arm" }, { key: "layout", label: "Store layout" }, { key: "ingest", label: "Ingest" }]} />
+
+  <h2>Corpus</h2>
+  <div class="grid-2">
+    <Chart kind="sources-per-week" title="Source documents per week" subtitle="Week 1–2 carry the project charters.">
+      <Table rows={C.sources_per_week} cols={[{ key: "week", label: "Week", num: true }, { key: "n", label: "Documents", num: true }]} />
+    </Chart>
+    <Chart kind="question-mix" title="Questions asked at week 26 by type" subtitle="Aggregation (orange) is the only type that discriminated.">
+      <Table rows={C.questions_by_checkpoint_type.filter((r) => r.checkpoint === 26)} cols={[{ key: "type", label: "Type" }, { key: "n", label: "Questions", num: true }]} />
+    </Chart>
+  </div>
+  <h3>Facts by attribute</h3>
+  <Table rows={facts} cols={[{ key: "attribute", label: "Attribute" }, { key: "n", label: "Facts", num: true }]} />
+
+  <h2>Statistics</h2>
+  <ul>
+    <li>Wilson score intervals for proportions; non-parametric bootstrap over questions ({R.bootstrap_draws.toLocaleString()} draws) for accuracy and paired differences.</li>
+    <li>Cochran's Q for the omnibus test across five paired arms, with asymptotic χ² and permutation p-values.</li>
+    <li>Exact McNemar tests for each of the 10 arm pairs, Holm step-down correction.</li>
+    <li>Beta(1, 1) posteriors on aggregation accuracy; P(best) by Monte Carlo.</li>
+    <li>Sensitivity: accuracy without aggregation; leave-one-question-out; flips needed to lose significance.</li>
+    <li>Power: Monte Carlo simulation of the exact McNemar test for three accuracy gaps.</li>
+  </ul>
+
+  <h2>Reproduce</h2>
+  <pre><code>{`python3 -m kbtrial gen --out corpus/h1 --seed 1 --difficulty hard --projects 16
+for arm in R0 W1 W2 O1 I1; do
+  python3 -m kbtrial build --corpus corpus/h1 --arm $arm --harness claude --run-dir runs/$arm-h1 \\
+      --checkpoints 4,12,26 --model claude-sonnet-5-5 --retries 40
+  python3 -m kbtrial ask --run-dir runs/$arm-h1 --questions corpus/h1/questions-cp26.jsonl \\
+      --harness claude --jobs 4 --model claude-haiku-5-5 --retries 40
+  python3 -m kbtrial judge  --run-dir runs/$arm-h1 --questions corpus/h1/questions-cp26.jsonl --harness claude
+  python3 -m kbtrial health --run-dir runs/$arm-h1 --ledger corpus/h1/ledger.jsonl
+done
+python3 analysis/analyze.py      # -> site/src/data/results.json
+cd site && npm ci && npm run build`}</code></pre>
+  <p><code>questions-cp26.jsonl</code> is the week-26 subset of <code>questions.jsonl</code>. Run logs stay out of git; only the
+    derived <code>results.json</code> is published.</p>
+</Base>

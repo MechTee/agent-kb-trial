@@ -1,0 +1,82 @@
+---
+import Base from "../layouts/Base.astro";
+import Chart from "../components/Chart.astro";
+import Table from "../components/Table.astro";
+import R from "../data/results.json";
+import { pct, usd, pval, armLabel } from "../lib/fmt.js";
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const acc = R.accuracy.by_arm;
+const best = acc.reduce((a, b) => (b.acc > a.acc ? b : a));
+const cost = Object.fromEntries(R.costs.per_arm.map((p) => [p.arm, p]));
+const q = R.paired.cochran;
+const minHolm = Math.min(...R.paired.pairs.map((p) => p.p_holm));
+const bayesW2 = R.aggregation.bayes.find((b) => b.arm === "W2");
+---
+<Base title="Summary">
+  <h1>Which knowledge-base layout keeps facts findable for coding agents?</h1>
+  <p class="lede">
+    Five layouts were built by Claude Code from 26 weeks of a synthetic consultancy's documents (357 sources, rumours,
+    codenames and implicit updates), then queried with {R.accuracy.by_arm[0].n} questions whose answers are known.
+    Ingest ran on {R.arms[1].ingest_model}, queries on {R.query_model}.
+  </p>
+
+  <div class="tiles">
+    <div class="tile"><div class="label">Most accurate</div><div class="value">{best.arm} {pct(best.acc)}</div>
+      <div class="sub">{best.name}, {best.k}/{best.n}</div></div>
+    <div class="tile"><div class="label">Arms differ overall (Cochran's Q)</div><div class="value">p {pval(q.p_permutation)}</div>
+      <div class="sub">Q = {q.Q.toFixed(1)}, df {q.df}; permutation test</div></div>
+    <div class="tile"><div class="label">Best pairwise test after Holm</div><div class="value">p = {minHolm.toFixed(2)}</div>
+      <div class="sub">no single pair significant at 0.05</div></div>
+    <div class="tile"><div class="label">Cheapest per correct answer</div><div class="value">{usd(cost.R0.cost_per_correct, 3)}</div>
+      <div class="sub">R0 raw dump (no ingest), vs {usd(cost.W2.cost_per_correct, 3)} for W2</div></div>
+  </div>
+
+  <div class="callout">
+    <strong>In one sentence:</strong> every layout answered every question correctly except "how many action items are
+    open?", and only the agent-first wiki (W2) kept that state current while ingesting (8/10 vs 1–3/10). The overall
+    difference is statistically clear, but it rests on {q.discordant_questions} questions, one run and one seed.{" "}
+    <a href={`${base}/review/`}>Read the critical review</a> before acting on it.
+  </div>
+
+  <Chart kind="acc-by-arm" title="Accuracy at week 26 by layout"
+    subtitle="Dot: share of 108 questions answered correctly. Line: Wilson 95% interval."
+    caption="Rule judge; one run per arm; harness failures: 0.">
+    <Table rows={acc} cols={[
+      { key: "arm", label: "Arm", fmt: (v) => armLabel(v) }, { key: "k", label: "Correct", num: true },
+      { key: "n", label: "Asked", num: true }, { key: "acc", label: "Accuracy", num: true, fmt: (v) => pct(v) },
+      { key: "wilson_lo", label: "Wilson 95%", num: true, fmt: (v, r) => `${pct(v)}–${pct(r.wilson_hi)}` },
+      { key: "boot_lo", label: "Bootstrap 95%", num: true, fmt: (v, r) => `${pct(v)}–${pct(r.boot_hi)}` }]} />
+  </Chart>
+
+  <Chart kind="agg-matrix" title="The ten aggregation questions, where all differences between layouts occur"
+    subtitle="'How many action items are open on project X?' at week 26. Every other question (98 of 108) was answered correctly by all five arms."
+    caption="✓ correct, ✗ wrong. Gold counts come from the hidden fact ledger.">
+    <Table rows={R.accuracy.question_matrix.filter((x) => x.type === "aggregation")} cols={[
+      { key: "text", label: "Question" }, { key: "gold", label: "Gold", num: true },
+      ...["R0", "W1", "W2", "O1", "I1"].map((a) => ({ key: a, label: a, fmt: (v) => (v ? "✓" : "✗") }))]} />
+  </Chart>
+
+  <Chart kind="cost-accuracy" title="Total cost against accuracy"
+    subtitle="Ingest over 26 weeks plus 108 queries, list-price equivalent USD."
+    caption="R0 needs no ingest. W2 buys 7 extra correct answers for about $13.">
+    <Table rows={R.costs.per_arm} cols={[
+      { key: "arm", label: "Arm", fmt: (v) => armLabel(v) }, { key: "ingest_cost", label: "Ingest", num: true, fmt: (v) => usd(v) },
+      { key: "query_cost", label: "Queries", num: true, fmt: (v) => usd(v) }, { key: "total", label: "Total", num: true, fmt: (v) => usd(v) },
+      { key: "correct", label: "Correct", num: true }, { key: "cost_per_correct", label: "$ / correct", num: true, fmt: (v) => usd(v, 3) }]} />
+  </Chart>
+
+  <h2>Findings</h2>
+  <ol>
+    <li><strong>The corpus is easy except for state.</strong> All arms scored 98/98 on single facts, multi-hop, temporal,
+      update, provenance and abstention questions, despite rumours, codenames, first-name mentions and relative dates.</li>
+    <li><strong>W2 wins by maintaining state at ingest.</strong> It linked "Elif has fixed the build" (week 22) to action
+      A008 (week 2). Arms that do not, over-count every time: all wrong answers are over-counts (see <a href={`${base}/accuracy/`}>Accuracy</a>).
+      Posterior probability that W2 is the best counter: {pct(bayesW2.p_best)}.</li>
+    <li><strong>Staged ingest (ICM, I1) hurt.</strong> Same layout as W2, but the extract stage saw the closure out of context
+      and never matched it to its item: 1/10 on aggregation at 1.8× W2's ingest cost and 2.5× its time.</li>
+    <li><strong>obsidian-wiki (W1) consolidates hardest</strong> (50 pages vs 238 for W2): no fact lost, but no state kept,
+      and the most expensive queries.</li>
+    <li><strong>Small models suffice for retrieval.</strong> {R.query_model} answered at $0.005–0.010 per question (Opus in the pilot: ~$0.30)
+      and was right wherever the store held the answer clearly.</li>
+  </ol>
+</Base>

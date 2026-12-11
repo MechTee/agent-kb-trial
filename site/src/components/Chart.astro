@@ -1,0 +1,24 @@
+---
+// A chart rendered in the browser by Observable Plot (src/lib/charts.js), with a title that says what it shows,
+// an optional caveat, and a data table (slot) so no value depends on colour or hover alone.
+interface Props { kind: string; title: string; subtitle?: string; caption?: string; opts?: Record<string, unknown> }
+const { kind, title, subtitle, caption, opts = {} } = Astro.props;
+---
+<figure class="chart">
+  <h3>{title}</h3>
+  {subtitle && <p class="subtitle">{subtitle}</p>}
+  <div class="plot" data-chart={kind} data-opts={JSON.stringify(opts)} role="img" aria-label={title}></div>
+  {caption && <figcaption>{caption}</figcaption>}
+  {Astro.slots.has("default") && <details><summary>Data table</summary><slot /></details>}
+</figure>
+
+<script>
+  import { render } from "../lib/charts.js";
+  const draw = () => document.querySelectorAll<HTMLElement>("[data-chart]").forEach((el) => {
+    el.replaceChildren(render(el.dataset.chart!, JSON.parse(el.dataset.opts || "{}"), el.clientWidth || 640));
+  });
+  draw();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+  let t: number | undefined;
+  addEventListener("resize", () => { clearTimeout(t); t = window.setTimeout(draw, 150); });
+</script>

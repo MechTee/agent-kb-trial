@@ -1,0 +1,78 @@
+---
+import Base from "../layouts/Base.astro";
+import R from "../data/results.json";
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+---
+<Base title="Critical review">
+  <h1>Critical review</h1>
+  <p class="lede">What this benchmark can and cannot support, and what would change the conclusions.</p>
+
+  <h2>What the evidence supports</h2>
+  <ul>
+    <li>On this corpus, the five layouts are <strong>not equally accurate</strong> (Cochran's Q, permutation p &lt; 0.001).</li>
+    <li>The difference is <strong>entirely in state tracking</strong> (open action items). On 98 of 108 questions all arms
+      were correct.</li>
+    <li>The mechanism is visible in the stores: W2's ingest linked implicit closures to their items; R0, W1, O1 and I1
+      did not, and all their errors are over-counts.</li>
+    <li>Small models are adequate for retrieval over all five layouts on this corpus.</li>
+  </ul>
+
+  <h2>What it does not support (yet)</h2>
+  <ul>
+    <li><strong>"W2 is better than X" for any specific X.</strong> No pairwise difference survives Holm correction, and a
+      single flipped answer removes even uncorrected significance (<a href={`${base}/statistics/`}>fragility analysis</a>).</li>
+    <li><strong>Generalisation.</strong> One seed, one run per arm, one ingest model, one query model, one harness.</li>
+    <li><strong>Pre-registered hypotheses H1, H2</strong> (differences on single, provenance, temporal, update questions): every
+      arm is at ceiling there, so they are neither confirmed nor refuted, only untested at this difficulty.</li>
+  </ul>
+
+  <h2>Threats to validity</h2>
+  <h3>Construct validity</h3>
+  <ul>
+    <li><strong>The difficulty features are the experimenter's design.</strong> Implicit closures reward resolving references
+      at ingest, which is what curated layouts are for. A different notion of "hard" (contradictory documents, very long
+      sources, larger volume) could rank the arms differently.</li>
+    <li><strong>Template-rendered sources</strong> are regular. Realistic prose (an LLM renderer from a third model family) is
+      still an open item.</li>
+    <li><strong>Only {R.paired.cochran.discordant_questions} of 108 questions discriminate</strong> (10 aggregation items; the other 3 were answered alike by every arm). The effective sample size for comparing arms is {R.paired.cochran.discordant_questions}.</li>
+  </ul>
+  <h3>Internal validity</h3>
+  <ul>
+    <li><strong>Run-to-run variance is unmeasured.</strong> The same arm with the same corpus could produce a different store
+      on a re-run; with 7–0 margins, one changed answer matters.</li>
+    <li><strong>Rule judge only.</strong> Counts and names are easy to judge by rule, and I checked the aggregation gold
+      answers against the ledger and source texts by hand, but no LLM judge or blinded human audit was run.</li>
+    <li><strong>Arm fidelity.</strong> W1 runs obsidian-wiki's defaults through headless Claude Code with project-local skills;
+      its real-world use (interactive, with session hooks) may behave differently. O1's spec was written from an
+      announcement, not verified against the OKF repository. I1 implements a slimmed-down ICM (no routing layer).</li>
+    <li><strong>Measurement bugs were found during the analysis</strong> (dated meeting pages counted as duplicates, action
+      items missed by recall, YAML block lists counted as missing). All fixed with tests; health numbers changed, accuracy did not.</li>
+    <li><strong>Unequal clocks.</strong> W1 stamps pages with the real time, not the in-world date (framework default).</li>
+  </ul>
+  <h3>Statistical conclusion validity</h3>
+  <ul>
+    <li><strong>The pre-registered model could not be fitted</strong>: a mixed-effects logistic regression needs several runs per
+      arm and variance within types; six types have none. Cochran's Q, exact McNemar with Holm, bootstrap intervals and
+      Beta posteriors were used instead and are reported side by side.</li>
+    <li>Bootstrap intervals for paired differences exclude zero where the corrected tests do not: they are not adjusted
+      for multiplicity and should be read as descriptive.</li>
+    <li>Power is low for anything but large gaps: about 20 discriminating questions for 0.8 vs 0.3, about 100 for 0.8 vs 0.6.</li>
+  </ul>
+  <h3>Deviations from the pre-registration (draft)</h3>
+  <ul>
+    <li>Corpus made harder after a raw dump scored 100% on the basic corpus; ingest moved from Opus to Sonnet and queries to
+      Haiku to fit usage limits; one run instead of three; week-26 questions only. The pre-registration is not frozen, so these
+      are amendments, not violations, but they were made after seeing pilot data.</li>
+    <li>R1 (raw + qmd) was not run: qmd is not installed in the sandbox.</li>
+  </ul>
+
+  <h2>What would change the conclusions</h2>
+  <ol>
+    <li><strong>Replication:</strong> seed 2 of the hard corpus for all arms, and a second run of W2 and R0 to measure variance.</li>
+    <li><strong>More state questions:</strong> 30–40 aggregation-style items (open actions, current risks, owner after several
+      changes) would give ~80% power for the gaps seen here.</li>
+    <li><strong>Independent judging:</strong> an LLM judge from another model family plus a human audit of disagreements.</li>
+    <li><strong>A stronger query model on R0:</strong> if a larger model counts correctly over raw files, the "curation is needed
+      for state" finding is a small-model finding.</li>
+  </ol>
+</Base>
