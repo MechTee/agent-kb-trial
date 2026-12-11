@@ -50,6 +50,36 @@ class Question:
     aliases: List[str] = field(default_factory=list)
     gold_sources: List[str] = field(default_factory=list)
     abstain: bool = False
+    distractors: List[str] = field(default_factory=list)  # other ledger values of the gold's attribute
+
+
+VALUE_TYPES = ("single", "multi_hop", "temporal", "update")  # the gold is one value of a ledger attribute
+
+
+def add_distractors(qs: List[Question], facts) -> List[Question]:
+    """Give each value question the other values its attribute takes anywhere in the ledger.
+
+    The judge uses them to tell "Azure (moved from GCP)" from "GCP, or possibly Azure". `facts` are Fact
+    objects or ledger rows; the attribute is found by the gold value, so old question files can be filled too.
+    A competing value counts under every name the gold would be accepted under: its ledger aliases, and its
+    first name where the question accepts the gold's ("Arne, or possibly Ines" names Arne Thiel).
+    """
+    values: Dict[str, set] = defaultdict(set)
+    alias: Dict[str, set] = defaultdict(set)
+    for f in facts:
+        attr, value, al = ((f["attribute"], f["value"], f.get("aliases") or []) if isinstance(f, dict)
+                           else (f.attribute, f.value, f.aliases))
+        if attr in ATTR_TEXT:
+            values[attr].add(value)
+            alias[value].update(al)
+    for x in qs:
+        if x.type in VALUE_TYPES and not x.distractors:
+            same = set().union(*[v for v in values.values() if x.gold in v]) - {x.gold}
+            names = set(same).union(*[alias[v] for v in same])
+            if " " in x.gold and x.gold.split()[0] in x.aliases:  # hard corpora accept a person's first name
+                names |= {v.split()[0] for v in same if " " in v}
+            x.distractors = sorted(names - {x.gold} - set(x.aliases))
+    return qs
 
 
 def _history(world: World) -> Dict[tuple, List[Fact]]:
@@ -163,7 +193,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
     r.shuffle(out)
     for i, x in enumerate(sorted(out, key=lambda x: (x.checkpoint, x.type, x.text))):
         x.id = f"Q{i + 1:04d}"
-    return sorted(out, key=lambda x: x.id)
+    return add_distractors(sorted(out, key=lambda x: x.id), world.facts)
 
 
 def save(qs: List[Question], path: Path) -> None:

@@ -7,7 +7,7 @@ import json
 import shutil
 from pathlib import Path
 
-from . import health, judge, questions, render, report, runner, world
+from . import audit, health, judge, questions, render, report, runner, world
 
 
 def _checkpoints(s: str):
@@ -61,6 +61,12 @@ def main(argv=None) -> None:
     j.add_argument("--questions", type=Path, required=True)
     j.add_argument("--harness", required=True)
 
+    au = sub.add_parser("audit", help="write the hand-check sheet: all judge disagreements plus a random 10%%")
+    au.add_argument("--run-dir", type=Path, required=True)
+    au.add_argument("--questions", type=Path, required=True)
+    au.add_argument("--harness", required=True)
+    au.add_argument("--seed", type=int, default=0, help="seed of the random sample")
+
     h = sub.add_parser("health", help="store-health metrics at each checkpoint")
     h.add_argument("--run-dir", type=Path, required=True)
     h.add_argument("--ledger", type=Path, required=True)
@@ -94,6 +100,8 @@ def main(argv=None) -> None:
                          args.retries, args.retry_wait, args.model))
     elif args.cmd == "judge":
         print(judge.judge(args.run_dir, args.questions, args.harness))
+    elif args.cmd == "audit":
+        print(audit.write_sheet(args.run_dir, args.questions, args.harness, seed=args.seed))
     elif args.cmd == "health":
         print(health.health_run(args.run_dir, args.ledger))
     elif args.cmd == "report":
