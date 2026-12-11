@@ -2008,7 +2008,8 @@
    "n": 108,
    "excluded_for_errors": 0,
    "Q_aggregation": 23.0,
-   "p_aggregation_permutation": 9.999000099990002e-05
+   "p_aggregation_permutation": 9.999000099990002e-05,
+   "n_aggregation": 10
   },
   "all_correct_questions": 99,
   "all_wrong_questions": 2

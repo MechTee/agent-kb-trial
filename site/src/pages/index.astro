@@ -3,13 +3,14 @@ import Base from "../layouts/Base.astro";
 import Chart from "../components/Chart.astro";
 import Table from "../components/Table.astro";
 import R from "../data/results.json";
-import { pct, usd, pval, armLabel } from "../lib/fmt.js";
+import { pct, usd, pval, fix, armLabel } from "../lib/fmt.js";
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 const acc = R.accuracy.by_arm;
-const best = acc.reduce((a, b) => (b.acc > a.acc ? b : a));
+const best = acc.filter((a) => a.acc != null).reduce((a, b) => (b.acc > a.acc ? b : a));
 const cost = Object.fromEntries(R.costs.per_arm.map((p) => [p.arm, p]));
 const q = R.paired.cochran;
-const minHolm = Math.min(...R.paired.pairs.map((p) => p.p_holm));
+const holms = R.paired.pairs.map((p) => p.p_holm).filter((p) => p != null);
+const minHolm = holms.length ? Math.min(...holms) : null;
 const bayesW2 = R.aggregation.bayes.find((b) => b.arm === "W2");
 ---
 <Base title="Summary">
@@ -24,8 +25,8 @@ const bayesW2 = R.aggregation.bayes.find((b) => b.arm === "W2");
     <div class="tile"><div class="label">Most accurate</div><div class="value">{best.arm} {pct(best.acc)}</div>
       <div class="sub">{best.name}, {best.k}/{best.n}</div></div>
     <div class="tile"><div class="label">Arms differ overall (Cochran's Q)</div><div class="value">p {pval(q.p_permutation)}</div>
-      <div class="sub">Q = {q.Q.toFixed(1)}, df {q.df}; permutation test</div></div>
-    <div class="tile"><div class="label">Best pairwise test after Holm</div><div class="value">p = {minHolm.toFixed(2)}</div>
+      <div class="sub">Q = {fix(q.Q)}, df {q.df}; permutation test</div></div>
+    <div class="tile"><div class="label">Best pairwise test after Holm</div><div class="value">p = {fix(minHolm, 2)}</div>
       <div class="sub">no single pair significant at 0.05</div></div>
     <div class="tile"><div class="label">Cheapest per correct answer</div><div class="value">{usd(cost.R0.cost_per_correct, 3)}</div>
       <div class="sub">R0 raw dump (no ingest), vs {usd(cost.W2.cost_per_correct, 3)} for W2</div></div>

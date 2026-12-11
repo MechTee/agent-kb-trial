@@ -48,8 +48,8 @@ const aggRows = R.aggregation.rows;
     <Table rows={R.aggregation.per_arm} cols={[
       { key: "arm", label: "Arm", fmt: (v) => armLabel(v) }, { key: "exact", label: "Exact", num: true },
       { key: "over", label: "Over-counts", num: true }, { key: "under", label: "Under-counts", num: true },
-      { key: "mae", label: "Mean abs. error", num: true, fmt: (v) => v.toFixed(1) },
-      { key: "mean_signed", label: "Mean signed error", num: true, fmt: (v) => `+${v.toFixed(1)}` }]} />
+      { key: "mae", label: "Mean abs. error", num: true, fmt: (v) => (v == null ? "n/a" : v.toFixed(1)) },
+      { key: "mean_signed", label: "Mean signed error", num: true, fmt: (v) => (v == null ? "n/a" : `${v > 0 ? "+" : ""}${v.toFixed(1)}`) }]} />
   </div>
 
   <h2>Earlier runs, for context</h2>

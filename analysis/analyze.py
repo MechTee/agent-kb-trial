@@ -109,7 +109,9 @@ def chi2_sf(x, df):
 
 
 def cochran_q(matrix):
-    """matrix: list of rows (questions) of 0/1 per arm. Returns Q statistic."""
+    """matrix: list of rows (questions) of 0/1 per arm. Returns Q statistic, or None for an empty matrix."""
+    if not matrix:
+        return None
     k = len(matrix[0])
     cols = [sum(r[j] for r in matrix) for j in range(k)]
     rows = [sum(r) for r in matrix]
@@ -170,12 +172,14 @@ def accuracy_tables(qs, data, rnd):
         k = sum(1 for q in valid if J[q]["correct"])
         n = len(valid)
         boots = []
-        for _ in range(B):
+        for _ in range(B if n else 0):
             s = [rnd.choice(valid) for _ in valid]
             boots.append(sum(1 for q in s if J[q]["correct"]) / n)
         lo, hi = wilson(k, n)
-        out["by_arm"].append({"arm": a, "name": ARM_NAMES[a], "k": k, "n": n, "acc": k / n, "wilson_lo": lo,
-                              "wilson_hi": hi, "boot_lo": quant(boots, .025), "boot_hi": quant(boots, .975),
+        out["by_arm"].append({"arm": a, "name": ARM_NAMES[a], "k": k, "n": n, "acc": k / n if n else None,
+                              "wilson_lo": lo, "wilson_hi": hi,
+                              "boot_lo": quant(boots, .025) if boots else None,
+                              "boot_hi": quant(boots, .975) if boots else None,
                               "errors": sum(1 for q in qids if J[q].get("error"))})
         for t in TYPES:
             tq = [q for q in valid if qs[q]["type"] == t]
@@ -194,12 +198,25 @@ def valid_in(data, arms, q):
     return not any(data[a]["judged"][q].get("error") for a in arms)
 
 
+def cochran_test(matrix, rnd):
+    """Cochran's Q with a permutation p-value (shuffle each question's row); (None, None) without questions."""
+    q_obs = cochran_q(matrix)
+    if q_obs is None:
+        return None, None
+    ge = sum(1 for _ in range(B) if cochran_q([rnd.sample(r, len(r)) for r in matrix]) >= q_obs - 1e-12)
+    return q_obs, (ge + 1) / (B + 1)
+
+
 def paired(qs, data, rnd):
     all_q = sorted(qs)
     C = {a: {q: 1 if data[a]["judged"][q]["correct"] else 0 for q in all_q} for a in ARMS}
     pairs, raw = [], {}
     for a, b in combinations(ARMS, 2):
         idx = [q for q in all_q if valid_in(data, (a, b), q)]  # jointly valid questions for this pair
+        if not idx:  # no question both arms answered: no comparison, and it does not enter Holm's family
+            pairs.append({"a": a, "b": b, "n": 0, "excluded_for_errors": len(all_q), "a_only": None, "b_only": None,
+                          "p": None, "diff": None, "diff_lo": None, "diff_hi": None})
+            continue
         ba = sum(1 for q in idx if C[a][q] and not C[b][q])
         bb = sum(1 for q in idx if C[b][q] and not C[a][q])
         p = mcnemar_exact(ba, bb)
@@ -215,25 +232,19 @@ def paired(qs, data, rnd):
     qids = [q for q in all_q if valid_in(data, ARMS, q)]  # Cochran's Q needs every arm on each question
     adj = holm(raw)
     for r in pairs:
-        r["p_holm"] = adj[(r["a"], r["b"])]
-    # Cochran's Q across all arms: asymptotic and permutation (shuffle each question's row)
+        r["p_holm"] = adj.get((r["a"], r["b"]))
+    # Cochran's Q across all arms, and on aggregation alone; None when no question is valid for every arm
     matrix = [[C[a][q] for a in ARMS] for q in qids]
-    q_obs = cochran_q(matrix)
-    ge = 0
-    for _ in range(B):
-        perm = [rnd.sample(r, len(r)) for r in matrix]
-        if cochran_q(perm) >= q_obs - 1e-12:
-            ge += 1
-    agg = [i for i, q in enumerate(qids) if qs[q]["type"] == "aggregation"]
-    m_agg = [matrix[i] for i in agg]
-    qa = cochran_q(m_agg)
-    ge_a = sum(1 for _ in range(B) if cochran_q([rnd.sample(r, len(r)) for r in m_agg]) >= qa - 1e-12)
+    q_obs, p_perm = cochran_test(matrix, rnd)
+    m_agg = [matrix[i] for i, q in enumerate(qids) if qs[q]["type"] == "aggregation"]
+    qa, p_agg = cochran_test(m_agg, rnd)
     discordant_rows = sum(1 for r in matrix if 0 < sum(r) < len(r))
     return {"pairs": pairs,
-            "cochran": {"Q": q_obs, "df": len(ARMS) - 1, "p_asymptotic": chi2_sf(q_obs, len(ARMS) - 1),
-                        "p_permutation": (ge + 1) / (B + 1), "discordant_questions": discordant_rows,
+            "cochran": {"Q": q_obs, "df": len(ARMS) - 1,
+                        "p_asymptotic": None if q_obs is None else chi2_sf(q_obs, len(ARMS) - 1),
+                        "p_permutation": p_perm, "discordant_questions": discordant_rows,
                         "n": len(qids), "excluded_for_errors": len(all_q) - len(qids),
-                        "Q_aggregation": qa, "p_aggregation_permutation": (ge_a + 1) / (B + 1)},
+                        "Q_aggregation": qa, "p_aggregation_permutation": p_agg, "n_aggregation": len(m_agg)},
             "all_correct_questions": sum(1 for r in matrix if sum(r) == len(r)),
             "all_wrong_questions": sum(1 for r in matrix if sum(r) == 0)}
 
@@ -304,7 +315,8 @@ def sensitivity(qs, data):
                 need = f
                 break
         flips.append({"vs": b, "w2_only": w, "other_only": o, "flips_to_lose_raw_significance": need})
-    return {"non_aggregation_accuracy": {a: sum(C[a][q] for q in non_agg) / len(non_agg) for a in ARMS},
+    return {"non_aggregation_accuracy": {a: (sum(C[a][q] for q in non_agg) / len(non_agg) if non_agg else None)
+                                         for a in ARMS},
             "non_aggregation_n": len(non_agg), "leave_one_out": loo, "flips": flips}
 
 

@@ -33,7 +33,7 @@ const pct = (d) => `${Math.round(d * 100)}%`;
 
 // ---------------------------------------------------------------------------- accuracy
 function accByArm(t, w) {
-  const rows = R.accuracy.by_arm.map((r) => ({ ...r, label: label(r.arm) }));
+  const rows = R.accuracy.by_arm.filter((r) => r.acc != null).map((r) => ({ ...r, label: label(r.arm) }));
   return Plot.plot({
     ...base(t, w, { marginLeft: 170, marginRight: 70, height: 230 }),
     x: { domain: [0.8, 1], label: "Accuracy at week 26 (108 questions) →", tickFormat: pct },
@@ -106,7 +106,7 @@ function aggScatter(t, w) {
 
 // ---------------------------------------------------------------------------- statistics
 function forest(t, w) {
-  const rows = R.paired.pairs.map((p) => ({ ...p, pair: `${p.a} − ${p.b}` }))
+  const rows = R.paired.pairs.filter((p) => p.diff != null).map((p) => ({ ...p, pair: `${p.a} − ${p.b}` }))
     .sort((a, b) => b.diff - a.diff);
   return Plot.plot({
     ...base(t, w, { marginLeft: 90, marginRight: 200, height: 40 + 26 * rows.length }),
