@@ -9,8 +9,9 @@ Design: [Agent knowledge-structure trial](https://claude.ai/artifact/RoEfk7GpAm5
 
 ## Status
 
-Phase 0 (harness). Everything runs end to end offline with a fake agent. One exploratory pilot has run with real
-agents on the hard corpus `h1` (five arms, one run each); it was graded by the rule judge only and is not yet
+Pilot. All core arms except R1 have run once with Claude Code on the hard corpus (seed 1, Sonnet ingest, Haiku queries).
+Results and a critical review: <https://mechtee.github.io/agent-kb-trial/>. The I1 and O1 runs predate their
+frameworks' own skills (#11), and one run on one seed supports no arm-to-arm ranking yet. The pilot was graded by the rule judge only and is not yet
 audited.
 
 ## Layout
@@ -25,6 +26,8 @@ kbtrial/audit.py      hand-check sheet: all rule/LLM disagreements plus a random
 kbtrial/health.py     store health: schema, misfiling, links, duplicates, fact recall
 kbtrial/report.py     markdown report: accuracy, bootstrap CIs, McNemar, health
 kbtrial/fake_agent.py stand-in agent for offline tests
+analysis/analyze.py   runs -> site/src/data/results.json (intervals, paired tests, power, costs, health)
+site/                 Astro + Observable Plot results site, deployed to GitHub Pages from main
 arms/<ID>/            arm.json + template/ copied into each store
 prompts/              ingest, query, render and judge prompts
 harnesses.json        CLI command templates per harness

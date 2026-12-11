@@ -1,0 +1,52 @@
+---
+import Base from "../layouts/Base.astro";
+import Chart from "../components/Chart.astro";
+import Table from "../components/Table.astro";
+import R from "../data/results.json";
+import { armLabel } from "../lib/fmt.js";
+const at26 = R.health.filter((h) => h.week === 26);
+const metrics = [
+  ["pages", "Curated pages"], ["schema_violations_per_100", "Missing required fields / 100 pages"],
+  ["one_way_links", "One-way links"], ["broken_links", "Broken links"],
+  ["fact_recall_all", "Fact recall, all files"], ["bytes_curated", "Curated bytes"],
+];
+---
+<Base title="Store health">
+  <h1>Store health</h1>
+  <p class="lede">Structural metrics of each store at the week 4, 12 and 26 snapshots, computed by <code>kbtrial health</code> against each arm's own schema.</p>
+
+  <div class="callout warn">
+    <strong>Read with care.</strong> Schema checks use each arm's <code>arm.json</code>. O1's config requires <code>status</code>,
+    which O1's own instructions call optional, so most of O1's violations are an artefact. A frontmatter-parser bug
+    (YAML block lists counted as missing) was fixed during this analysis; the numbers below are after the fix.
+  </div>
+
+  <div class="grid-2">
+    {metrics.map(([m, t]) => (
+      <Chart kind="health" opts={{ metric: m, title: t }} title={t} subtitle="By arm at weeks 4, 12 and 26." />
+    ))}
+  </div>
+
+  <h2>At week 26</h2>
+  <Table rows={at26} cols={[
+    { key: "arm", label: "Arm", fmt: (v) => armLabel(v) }, { key: "pages", label: "Pages", num: true },
+    { key: "schema_violations_per_100", label: "Violations / 100", num: true },
+    { key: "broken_links", label: "Broken", num: true }, { key: "one_way_links", label: "One-way", num: true },
+    { key: "near_duplicates", label: "Near-dupes", num: true },
+    { key: "fact_recall_curated", label: "Recall (curated)", num: true, fmt: (v) => (v == null ? "–" : v.toFixed(2)) },
+    { key: "fact_recall_all", label: "Recall (all)", num: true, fmt: (v) => v.toFixed(2) }]} />
+
+  <h2>What the health metrics say</h2>
+  <ul>
+    <li><strong>Fact recall</strong> counts a current fact as present if one file names both its subject and its value.
+      In the raw dump only 83% qualify, because codenames and first names separate a fact from its subject's real name.
+      Every curated store resolves them (1.00), which shows curation doing real work, though Haiku still resolved
+      them at query time in R0.</li>
+    <li><strong>I1's link stage works:</strong> it is the only arm with zero one-way links. Better linking did not
+      translate into accuracy.</li>
+    <li><strong>W1 consolidates</strong> into ~50 pages (weekly journal digests plus project pages), with 9 broken
+      links and missing fields on its own default schema.</li>
+    <li>Recall measures presence, not state: every curated store "contains" each action item, yet only W2 marked
+      closures reliably. Health metrics did not predict accuracy here.</li>
+  </ul>
+</Base>

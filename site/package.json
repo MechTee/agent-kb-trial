@@ -1,0 +1,14 @@
+{
+  "name": "agent-kb-trial-results",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@observablehq/plot": "^0.6.19",
+    "astro": "^7.5.0"
+  }
+}

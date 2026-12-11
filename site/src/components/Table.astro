@@ -1,0 +1,15 @@
+---
+interface Col { key: string; label: string; num?: boolean; fmt?: (v: any, row: any) => string }
+interface Props { rows: any[]; cols: Col[] }
+const { rows, cols } = Astro.props;
+---
+<div class="table-wrap">
+  <table>
+    <thead><tr>{cols.map((c) => <th class={c.num ? "num" : undefined}>{c.label}</th>)}</tr></thead>
+    <tbody>
+      {rows.map((r) => (
+        <tr>{cols.map((c) => <td class={c.num ? "num" : undefined}>{c.fmt ? c.fmt(r[c.key], r) : (r[c.key] ?? "–")}</td>)}</tr>
+      ))}
+    </tbody>
+  </table>
+</div>
