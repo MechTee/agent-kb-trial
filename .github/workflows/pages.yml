@@ -2,7 +2,7 @@ name: Publish results site
 
 on:
   push:
-    branches: [results-site]
+    branches: [main]
     paths: ["site/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
