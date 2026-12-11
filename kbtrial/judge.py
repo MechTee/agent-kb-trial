@@ -151,6 +151,7 @@ def judge(run_dir: Path, qfile: Path, harness: str) -> Path:
         rows.append({**{k: a[k] for k in ("qid", "arm", "harness", "run", "checkpoint", "type")}, "corpus": corpus_id,
                      "correct_rule": r, "correct_llm": l, "correct": l if l is not None else r,
                      "disagree": (l is not None and l != r), "multi_value": multi_value(q, a),
+                     "judge_cmd": cmd if l is not None else None,
                      "false_abstain": (not q.abstain) and (bool(a.get("abstain")) or ABSTAIN_TEXT in (a.get("answer") or "").lower()),
                      "citation_support": citation_support(run_dir, q, a),
                      "parsed": a.get("parsed"), "query_model": a.get("query_model"),
