@@ -60,8 +60,9 @@ def mcnemar_exact(b: int, c: int) -> float:
 
 def _judge_section(rows: List[Dict], arms: List[str], sheet: List[Dict]) -> List[str]:
     """Rule and LLM judge side by side, their disagreements, and what the human audit found."""
-    acc = lambda xs: f"{mean(1.0 if x else 0.0 for x in xs):.3f}" if xs else "n/a"
-    overturned = lambda rs: sum(1 for r in rs if r["correct"] != r["correct_judge"])
+    acc = lambda xs: f"{mean(1.0 if x else 0.0 for x in xs):.3f}" if xs else "n/a"  # noqa: E731
+    overturned = lambda rs: sum(1 for r in rs if r["correct"] != r["correct_judge"])  # noqa: E731
+    is_checked = lambda x: x.get("human") is not None  # noqa: E731
     lines = ["", "## Judge and audit", "",
              "| Arm | n | Rule accuracy | LLM accuracy | LLM-judged | Disagreements | Multi-value answers | Audit sampled | "
              "Audit checked | Verdicts overturned |", "| --- |" + " --- |" * 9]
@@ -69,12 +70,14 @@ def _judge_section(rows: List[Dict], arms: List[str], sheet: List[Dict]) -> List
         rs = [r for r in rows if r["arm"] == a]
         llm = [r["correct_llm"] for r in rs if r.get("correct_llm") is not None]
         au = [x for x in sheet if x.get("arm") == a]
-        cells = [a, len(rs), acc([r["correct_rule"] for r in rs]), acc(llm), len(llm), sum(1 for r in rs if r.get("disagree")),
-                 sum(1 for r in rs if r.get("multi_value")), len(au), sum(1 for x in au if x.get("human") is not None),
-                 overturned(rs)]
+        n_checked = sum(1 for x in au if is_checked(x))
+        # without an LLM verdict there is nothing to disagree with, and without a check nothing to overturn
+        cells = [a, len(rs), acc([r["correct_rule"] for r in rs]), acc(llm), len(llm),
+                 sum(1 for r in rs if r.get("disagree")) if llm else "n/a",
+                 sum(1 for r in rs if r.get("multi_value")), len(au), n_checked, overturned(rs) if n_checked else "n/a"]
         lines.append("| " + " | ".join(str(c) for c in cells) + " |")
     n_llm = sum(1 for r in rows if r.get("correct_llm") is not None)
-    checked = sum(1 for x in sheet if x.get("human") is not None)
+    checked = sum(1 for x in sheet if is_checked(x))
     lines += ["", f"LLM judge: {n_llm} of {len(rows)} answers" + ("." if n_llm else "; every verdict comes from the rule judge alone.")]
     if checked:
         n = overturned(rows)
@@ -84,7 +87,8 @@ def _judge_section(rows: List[Dict], arms: List[str], sheet: List[Dict]) -> List
         lines.append("Human audit: not done" + (f" ({len(sheet)} sampled answers wait for a verdict)." if sheet else
                                                  " (no audit sheet; run `kbtrial audit`)."))
     lines.append("Sample: every rule/LLM disagreement plus a random 10% of graded answers. Multi-value answers name another "
-                 "value of the same attribute; the rule judge passes them only when the gold value comes first.")
+                 "value of the same attribute; the rule judge passes them only when the gold value comes first. "
+                 "LLM accuracy is over the LLM-judged answers only.")
     return lines
 
 
@@ -98,12 +102,7 @@ def report(run_dirs: List[Path], out: Path) -> Path:
     health = _load(run_dirs, "health.jsonl")
     # human audit: a checked verdict replaces the judge's
     sheet = auditmod.load(run_dirs)
-    key = lambda x: (x.get("run"), x.get("harness"), x["qid"])
-    human = {key(a): a["human"] for a in sheet if a.get("human") is not None}
-    for r in rows:
-        r["correct_judge"] = r["correct"]
-        if key(r) in human:
-            r["correct"] = human[key(r)]
+    auditmod.apply(rows, sheet)
     arms = sorted({r["arm"] for r in rows})
     runs = sum(1 for d in run_dirs if (d / "run.json").exists())
     lines = ["# Trial report", "", f"Runs: {runs}; judged answers: {len(rows)}; harness failures excluded: "

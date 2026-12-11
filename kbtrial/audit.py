@@ -19,7 +19,7 @@ from . import questions as qmod
 FRACTION = 0.10
 
 
-def _jsonl(path: Path) -> List[Dict]:
+def read_jsonl(path: Path) -> List[Dict]:
     return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
 
 
@@ -27,13 +27,15 @@ def write_sheet(run_dir: Path, qfile: Path, harness: str, fraction: float = FRAC
     """Write (or refresh) the audit sheet. The random sample depends only on run, harness and seed; verdicts
     already entered are kept."""
     qs = {q.id: q for q in qmod.load(qfile)}
-    answers = {a["qid"]: a for a in _jsonl(run_dir / f"answers-{harness}.jsonl")}
-    judged = [r for r in _jsonl(run_dir / f"judged-{harness}.jsonl") if not r.get("error")]
+    answers = {a["qid"]: a for a in read_jsonl(run_dir / f"answers-{harness}.jsonl")}
+    judged = [r for r in read_jsonl(run_dir / f"judged-{harness}.jsonl") if not r.get("error")]
     out = run_dir / f"audit-{harness}.jsonl"
-    done = {r["qid"]: r.get("human") for r in _jsonl(out) if r.get("human") is not None} if out.exists() else {}
+    # a verdict belongs to one answer: it is kept only while that answer's text is unchanged
+    done = {r["qid"]: r["human"] for r in _checked(_valid(out))
+            if r["qid"] in answers and r.get("answer") == answers[r["qid"]].get("answer")} if out.exists() else {}
 
     ids = sorted(r["qid"] for r in judged)
-    rnd = random.Random(f"{seed}:{run_dir.name}:{harness}")
+    rnd = random.Random(f"{seed}:{run_dir.resolve().name}:{harness}")
     sampled = set(rnd.sample(ids, min(len(ids), math.ceil(fraction * len(ids))))) if ids else set()
     rows = []
     for r in sorted(judged, key=lambda r: r["qid"]):
@@ -54,13 +56,31 @@ def write_sheet(run_dir: Path, qfile: Path, harness: str, fraction: float = FRAC
     return out
 
 
-def load(run_dirs: List[Path]) -> List[Dict]:
-    """All audit rows of these runs. `human` must be true, false or null: a typo must not count as a verdict."""
-    rows: List[Dict] = []
-    for d in run_dirs:
-        for f in sorted(d.glob("audit-*.jsonl")):
-            for r in _jsonl(f):
-                if r.get("human") not in (True, False, None):
-                    raise SystemExit(f"{f}: {r['qid']}: \"human\" must be true, false or null, not {r['human']!r}")
-                rows.append(r)
+def _valid(sheet: Path) -> List[Dict]:
+    """A sheet's rows. `human` must be true, false or null: a typo must not count as a verdict."""
+    rows = read_jsonl(sheet)
+    for r in rows:
+        if not (r.get("human") is None or isinstance(r["human"], bool)):
+            raise SystemExit(f"{sheet}: {r['qid']}: \"human\" must be true, false or null, not {r['human']!r}")
     return rows
+
+
+def _checked(rows: List[Dict]) -> List[Dict]:
+    return [r for r in rows if r.get("human") is not None]
+
+
+def load(run_dirs: List[Path]) -> List[Dict]:
+    """All audit rows of these runs."""
+    return [r for d in run_dirs for f in sorted(d.glob("audit-*.jsonl")) for r in _valid(f)]
+
+
+def apply(judged: List[Dict], sheet: List[Dict]) -> int:
+    """Replace the judge's verdict by the reviewer's on every checked answer; the judge's stays in
+    `correct_judge`. Returns the number of checked answers."""
+    key = lambda x: (x.get("run"), x.get("harness"), x["qid"])  # noqa: E731
+    human = {key(a): a["human"] for a in _checked(sheet)}
+    for r in judged:
+        r["correct_judge"] = r["correct"]
+        if key(r) in human:
+            r["correct"] = human[key(r)]
+    return len(human)

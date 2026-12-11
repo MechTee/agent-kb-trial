@@ -66,6 +66,11 @@ class JudgeTest(unittest.TestCase):
         self.assertTrue(judge.rule_correct(zero, {"answer": "0 open action items (all seven recorded items are done)"}))
         self.assertTrue(judge.rule_correct(zero, {"answer": "None; A048 and A049 are both done"}))
         self.assertTrue(judge.rule_correct(zero, {"answer": "No open action items; all 7 are done"}))
+        three = self.q(type="aggregation", gold="3", aliases=["three"])
+        self.assertTrue(judge.rule_correct(three, {"answer": "On 5 June 2026: 3 open"}))
+        self.assertTrue(judge.rule_correct(three, {"answer": "There is no doubt: 3"}))
+        self.assertFalse(judge.rule_correct(three, {"answer": "3 or 4"}))
+        self.assertFalse(judge.rule_correct(three, {"answer": "3 to 5, depending on A029"}))
 
     def test_gold_must_lead_other_values_of_the_attribute(self):
         q = self.q(gold="Azure", distractors=["AWS", "GCP", "IONOS"])
@@ -74,6 +79,10 @@ class JudgeTest(unittest.TestCase):
         self.assertTrue(judge.rule_correct(q, {"answer": "It runs on Azure."}))
         self.assertTrue(judge.multi_value(q, {"answer": "Azure (moved from GCP on 2026-03-18)"}))
         self.assertFalse(judge.multi_value(q, {"answer": "It runs on Azure."}))
+        # known limit: a hedge that names the gold first still passes the rule judge. It is flagged, and the LLM
+        # judge and the audit decide.
+        hedge = {"answer": "Azure, or possibly AWS"}
+        self.assertTrue(judge.rule_correct(q, hedge) and judge.multi_value(q, hedge))
 
     def test_generated_questions_carry_distractors(self):
         w = world.generate(seed=1, weeks=26)
@@ -455,10 +464,19 @@ class JudgeAuditTest(unittest.TestCase):
             judged = [dict(r, disagree=False) for r in self.rows(rd).values()]
             (rd / "judged-fake.jsonl").write_text("".join(json.dumps(r) + "\n" for r in judged))
             self.assertIs(self.rows(rd, audit.write_sheet(rd, qfile, "fake").name)["Q0001"]["human"], False)
-            # a typo is not a verdict
-            sheet.write_text(sheet.read_text().replace('"human": false', '"human": "no"', 1))
+            # a verdict is for one answer: a changed answer needs a new check
+            ans = [json.loads(x) for x in (rd / "answers-fake.jsonl").read_text().splitlines()]
+            ans[0]["answer"] = "Azure"
+            (rd / "answers-fake.jsonl").write_text("".join(json.dumps(a) + "\n" for a in ans))
+            judged = [dict(r, disagree=True) for r in self.rows(rd).values()]
+            (rd / "judged-fake.jsonl").write_text("".join(json.dumps(r) + "\n" for r in judged))
+            self.assertIsNone(self.rows(rd, audit.write_sheet(rd, qfile, "fake").name)["Q0001"]["human"])
+            # a typo is not a verdict, on reading or on refreshing the sheet
+            sheet.write_text(sheet.read_text().replace('"human": null', '"human": "no"', 1))
             with self.assertRaises(SystemExit):
                 audit.load([rd])
+            with self.assertRaises(SystemExit):
+                audit.write_sheet(rd, qfile, "fake")
 
     def table_row(self, text: str, section: str, arm: str):
         body = text.split(f"## {section}", 1)[1].split("\n## ", 1)[0]
@@ -482,7 +500,7 @@ class JudgeAuditTest(unittest.TestCase):
         self.assertEqual(self.table_row(text, "Judge and audit", "Arm"), head)
         n = str(len(lines))
         self.assertEqual(self.table_row(text, "Judge and audit", "W2"), ["W2", "4", "0.500", "0.750", "4", "1", "2", n, n, "1"])
-        self.assertEqual(self.table_row(text, "Judge and audit", "R0"), ["R0", "4", "0.500", "n/a", "0", "0", "2", "0", "0", "0"])
+        self.assertEqual(self.table_row(text, "Judge and audit", "R0"), ["R0", "4", "0.500", "n/a", "0", "n/a", "2", "0", "0", "n/a"])
         # a checked verdict replaces the judge's: W2 was 3/4 by the LLM judge, 2/4 after the audit
         self.assertEqual(self.table_row(unaudited, "Accuracy by arm", "W2")[2], "0.750")
         self.assertEqual(self.table_row(text, "Accuracy by arm", "W2")[2], "0.500")
