@@ -72,6 +72,24 @@ class ReviewFixesTest(unittest.TestCase):
         pages = {"clients/h/index.md": "", "clients/h/p/index.md": "", "index.md": ""}
         self.assertEqual(_resolve("../index.md", "clients/h/p/index.md", pages), "clients/h/index.md")
 
+    def test_near_duplicates_keep_dates(self):
+        from kbtrial.health import near_duplicates
+        recurring = ["meetings/2026-01-05-erp-cutover-weekly-sync.md", "meetings/2026-01-16-erp-cutover-weekly-sync.md"]
+        self.assertEqual(near_duplicates(recurring), 0)  # two meetings of the same series
+        self.assertEqual(near_duplicates(["meetings/2026-01-05-erp-sync.md", "meetings/2026-01-05-erp-synch.md"]), 1)
+        self.assertEqual(near_duplicates(["projects/erp-cutover.md", "projects/2026-01-05-erp-cutover.md"]), 1)
+        self.assertEqual(near_duplicates(["entities/a001.md", "entities/a002.md"]), 0)
+
+    def test_fact_found_action_item_table_row(self):
+        from kbtrial.health import fact_found
+        f = world.Fact(id="F1", week=1, date="2026-01-08", subject="action:A001", attribute="item",
+                       value="Quentin to send the estimate", source="S0019")
+        row = "| a001 | send the estimate | [[entities/quentin-sauer]] | done |"
+        self.assertTrue(fact_found(f, row))
+        self.assertTrue(fact_found(f, "action item a001: quentin to send the estimate."))
+        self.assertFalse(fact_found(f, "| a001 | send the estimate | [[entities/paul-lange]] |"))
+        self.assertFalse(fact_found(f, "| a002 | send the estimate | [[entities/quentin-sauer]] |"))
+
     def test_closed_alias_and_first_provenance(self):
         w = world.generate(seed=1, weeks=26)
         done = [f for f in w.facts if f.attribute == "status" and f.value == "done"]
