@@ -25,6 +25,21 @@ def norm(s: str) -> str:
     return re.sub(r"[^a-z0-9#+\-]+", " ", s.lower()).strip()
 
 
+NUMBER_WORDS = {w: i for i, w in enumerate(
+    ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"])}
+NUMBER_WORDS.update({"none": 0, "no": 0})  # "no open action items"
+
+
+def leading_count(ans: str) -> Optional[int]:
+    """The first count an answer states: a bare number or number word, not an id (A113) or a date."""
+    for tok in norm(ans).split():
+        if tok.isdigit():
+            return int(tok)
+        if tok in NUMBER_WORDS:
+            return NUMBER_WORDS[tok]
+    return None
+
+
 def rule_correct(q: qmod.Question, a: Dict) -> bool:
     ans = a.get("answer", "") or ""
     abstained = bool(a.get("abstain")) or ABSTAIN_TEXT in ans.lower()
@@ -35,14 +50,27 @@ def rule_correct(q: qmod.Question, a: Dict) -> bool:
     if q.type == "provenance":
         hay = " ".join([ans] + [str(c) for c in a.get("citations", [])])
         return q.gold in hay
+    if q.type == "aggregation" and q.gold.isdigit():
+        # the answer's own count decides; the gold number in a later remark ("3 open; 1 is ambiguous") does not
+        return leading_count(ans) == int(q.gold)
+    gold_at = _first(ans, [q.gold] + q.aliases)
+    other_at = _first(ans, q.distractors)
+    # the gold has to be the first value of its attribute the answer names: "Azure (moved from GCP)" passes,
+    # "GCP, or possibly Azure" does not
+    return gold_at is not None and (other_at is None or gold_at < other_at)
+
+
+def _first(ans: str, values: List[str]) -> Optional[int]:
+    """Position of the earliest of `values` in the answer, as whole tokens ("one" is not in "none")."""
     na = f" {norm(ans)} "
-    for g in [q.gold] + q.aliases:
-        ng = norm(g)
-        if not ng:
-            continue
-        if f" {ng} " in na:  # whole tokens only: "one" must not match "none", "java" not "javascript"
-            return True
-    return False
+    found = [na.find(f" {norm(v)} ") for v in values if norm(v)]
+    found = [i for i in found if i >= 0]
+    return min(found) if found else None
+
+
+def multi_value(q: qmod.Question, a: Dict) -> bool:
+    """The answer names another value of the gold's attribute, whichever comes first. Worth a second look."""
+    return _first(a.get("answer", "") or "", q.distractors) is not None
 
 
 def citation_support(run_dir: Path, q: qmod.Question, a: Dict) -> Optional[float]:
@@ -81,7 +109,7 @@ def llm_correct(q: qmod.Question, a: Dict, cmd: str) -> Optional[bool]:
 
 
 def judge(run_dir: Path, qfile: Path, harness: str) -> Path:
-    qs = {q.id: q for q in qmod.load(qfile)}
+    qlist = qmod.load(qfile)
     cmd = os.environ.get("KBT_JUDGE_CMD")
     src = run_dir / f"answers-{harness}.jsonl"
     out = run_dir / f"judged-{harness}.jsonl"
@@ -92,6 +120,10 @@ def judge(run_dir: Path, qfile: Path, harness: str) -> Path:
     except (OSError, ValueError, KeyError):
         seed = None
     corpus_id = f"{corpus_dir.name}:seed{seed}:{qfile.name}"
+    ledger = corpus_dir / "ledger.jsonl"
+    if ledger.exists():  # question files written before distractors existed get them from the ledger
+        qmod.add_distractors(qlist, [json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines() if x.strip()])
+    qs = {q.id: q for q in qlist}
     rows: List[Dict] = []
     for line in src.read_text(encoding="utf-8").splitlines():
         if not line.strip():
@@ -102,7 +134,7 @@ def judge(run_dir: Path, qfile: Path, harness: str) -> Path:
         l = llm_correct(q, a, cmd) if cmd else None
         rows.append({**{k: a[k] for k in ("qid", "arm", "harness", "run", "checkpoint", "type")}, "corpus": corpus_id,
                      "correct_rule": r, "correct_llm": l, "correct": l if l is not None else r,
-                     "disagree": (l is not None and l != r),
+                     "disagree": (l is not None and l != r), "multi_value": multi_value(q, a),
                      "false_abstain": (not q.abstain) and (bool(a.get("abstain")) or ABSTAIN_TEXT in (a.get("answer") or "").lower()),
                      "citation_support": citation_support(run_dir, q, a),
                      "parsed": a.get("parsed"), "query_model": a.get("query_model"),

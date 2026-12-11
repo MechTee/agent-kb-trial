@@ -9,7 +9,9 @@ Design: [Agent knowledge-structure trial](https://claude.ai/artifact/RoEfk7GpAm5
 
 ## Status
 
-Phase 0 (harness). Everything runs end to end offline with a fake agent. Nothing has run with a real agent yet.
+Phase 0 (harness). Everything runs end to end offline with a fake agent. One exploratory pilot has run with real
+agents on the hard corpus `h1` (five arms, one run each); it was graded by the rule judge only and is not yet
+audited.
 
 ## Layout
 
@@ -19,6 +21,7 @@ kbtrial/render.py     ledger -> source documents (template renderer, or an LLM v
 kbtrial/questions.py  ledger -> questions with gold answers, 7 types, per checkpoint
 kbtrial/runner.py     build a store by weekly ingest; query checkpoint snapshots
 kbtrial/judge.py      rule judge + optional LLM judge (KBT_JUDGE_CMD), citation support
+kbtrial/audit.py      hand-check sheet: all rule/LLM disagreements plus a random 10%
 kbtrial/health.py     store health: schema, misfiling, links, duplicates, fact recall
 kbtrial/report.py     markdown report: accuracy, bootstrap CIs, McNemar, health
 kbtrial/fake_agent.py stand-in agent for offline tests
@@ -39,6 +42,7 @@ python3 -m kbtrial gen --out corpus/s1 --seed 1                 # 26 weeks, 300 
 python3 -m kbtrial build --corpus corpus/s1 --arm W2 --harness claude --run-dir runs/W2-claude-r1
 python3 -m kbtrial ask   --run-dir runs/W2-claude-r1 --questions corpus/s1/questions.jsonl --harness claude --jobs 4
 python3 -m kbtrial judge --run-dir runs/W2-claude-r1 --questions corpus/s1/questions.jsonl --harness claude
+python3 -m kbtrial audit --run-dir runs/W2-claude-r1 --questions corpus/s1/questions.jsonl --harness claude
 python3 -m kbtrial health --run-dir runs/W2-claude-r1 --ledger corpus/s1/ledger.jsonl
 python3 -m kbtrial report runs/* --out report.md
 python3 -m unittest discover -s tests                         # offline, uses the fake agent
@@ -47,6 +51,18 @@ python3 -m unittest discover -s tests                         # offline, uses th
 Run real-agent builds inside an isolated box (for example `o-mac-y box`): ingest runs agents with file-write
 permission inside the store directory.
 
+## Judging and the audit
+
+- **Rule judge** (always runs). Counts are graded on the first number the answer states. Other answers pass when
+  the gold value is the first value of its attribute that the answer names: "Azure (moved from GCP)" passes,
+  "GCP, or possibly Azure" fails. Answers that name another value at all are flagged `multi_value`.
+- **LLM judge** (optional). Set `KBT_JUDGE_CMD` to a command that reads the prompt on stdin and prints one JSON
+  line, from a model family that is not under test, then run `judge` again. When it runs, its verdict is the
+  final one and `disagree` marks the answers where the two judges differ.
+- **Human audit.** `audit` writes `audit-<harness>.jsonl` into the run directory. Set `"human"` to `true` or
+  `false` on each line; running `audit` again keeps what you entered. The report shows both judges, the
+  disagreements and the audit, and a checked verdict replaces the judge's.
+
 ## Before phase 1 (open items)
 
 - Verify the CLI flags in `harnesses.json` against `claude --help`, `codex exec --help`, `pi --help`; pin versions.
@@ -54,6 +70,7 @@ permission inside the store directory.
 - Check `arms/O1` against the OKF v0.3 spec repo.
 - Render the corpus with an LLM from a third model family (`--render llm`, `KBT_RENDER_CMD`); the template
   renderer is too regular for the real trial.
-- Set `KBT_JUDGE_CMD` to a judge from another model family.
+- Set `KBT_JUDGE_CMD` to a judge from another model family (for example `codex exec --skip-git-repo-check -`;
+  flags unverified) and re-judge the h1 runs; then fill in the h1 audit sheets.
 - Scale the generator towards the design's ~600 sources (`--projects`, more emails per week).
 - Freeze PREREGISTRATION.md (tag `prereg-v1`) before phase 2.

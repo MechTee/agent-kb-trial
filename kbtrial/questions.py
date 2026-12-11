@@ -50,6 +50,28 @@ class Question:
     aliases: List[str] = field(default_factory=list)
     gold_sources: List[str] = field(default_factory=list)
     abstain: bool = False
+    distractors: List[str] = field(default_factory=list)  # other ledger values of the gold's attribute
+
+
+VALUE_TYPES = ("single", "multi_hop", "temporal", "update")  # the gold is one value of a ledger attribute
+
+
+def add_distractors(qs: List[Question], facts) -> List[Question]:
+    """Give each value question the other values its attribute takes anywhere in the ledger.
+
+    The judge uses them to tell "Azure (moved from GCP)" from "GCP, or possibly Azure". `facts` are Fact
+    objects or ledger rows; the attribute is found by the gold value, so old question files can be filled too.
+    """
+    values: Dict[str, set] = defaultdict(set)
+    for f in facts:
+        attr, value = (f["attribute"], f["value"]) if isinstance(f, dict) else (f.attribute, f.value)
+        if attr in ATTR_TEXT:
+            values[attr].add(value)
+    for x in qs:
+        if x.type in VALUE_TYPES and not x.distractors:
+            same = set().union(*[v for v in values.values() if x.gold in v])
+            x.distractors = sorted(same - {x.gold} - set(x.aliases))
+    return qs
 
 
 def _history(world: World) -> Dict[tuple, List[Fact]]:
@@ -163,7 +185,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
     r.shuffle(out)
     for i, x in enumerate(sorted(out, key=lambda x: (x.checkpoint, x.type, x.text))):
         x.id = f"Q{i + 1:04d}"
-    return sorted(out, key=lambda x: x.id)
+    return add_distractors(sorted(out, key=lambda x: x.id), world.facts)
 
 
 def save(qs: List[Question], path: Path) -> None:

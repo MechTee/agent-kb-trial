@@ -15,6 +15,7 @@ from pathlib import Path
 from statistics import mean
 from typing import Dict, List
 
+from . import audit as auditmod
 from .questions import TYPES
 
 
@@ -57,6 +58,36 @@ def mcnemar_exact(b: int, c: int) -> float:
     return min(1.0, 2 * p)
 
 
+def _judge_section(rows: List[Dict], arms: List[str], sheet: List[Dict]) -> List[str]:
+    """Rule and LLM judge side by side, their disagreements, and what the human audit found."""
+    acc = lambda xs: f"{mean(1.0 if x else 0.0 for x in xs):.3f}" if xs else "n/a"
+    overturned = lambda rs: sum(1 for r in rs if r["correct"] != r["correct_judge"])
+    lines = ["", "## Judge and audit", "",
+             "| Arm | n | Rule accuracy | LLM accuracy | LLM-judged | Disagreements | Multi-value answers | Audit sampled | "
+             "Audit checked | Verdicts overturned |", "| --- |" + " --- |" * 9]
+    for a in arms:
+        rs = [r for r in rows if r["arm"] == a]
+        llm = [r["correct_llm"] for r in rs if r.get("correct_llm") is not None]
+        au = [x for x in sheet if x.get("arm") == a]
+        cells = [a, len(rs), acc([r["correct_rule"] for r in rs]), acc(llm), len(llm), sum(1 for r in rs if r.get("disagree")),
+                 sum(1 for r in rs if r.get("multi_value")), len(au), sum(1 for x in au if x.get("human") is not None),
+                 overturned(rs)]
+        lines.append("| " + " | ".join(str(c) for c in cells) + " |")
+    n_llm = sum(1 for r in rows if r.get("correct_llm") is not None)
+    checked = sum(1 for x in sheet if x.get("human") is not None)
+    lines += ["", f"LLM judge: {n_llm} of {len(rows)} answers" + ("." if n_llm else "; every verdict comes from the rule judge alone.")]
+    if checked:
+        n = overturned(rows)
+        lines.append(f"Human audit: {checked} of {len(sheet)} sampled answers checked, {n} judge verdict{'' if n == 1 else 's'} "
+                     "overturned. Checked verdicts replace the judge's in every table of this report.")
+    else:
+        lines.append("Human audit: not done" + (f" ({len(sheet)} sampled answers wait for a verdict)." if sheet else
+                                                 " (no audit sheet; run `kbtrial audit`)."))
+    lines.append("Sample: every rule/LLM disagreement plus a random 10% of graded answers. Multi-value answers name another "
+                 "value of the same attribute; the rule judge passes them only when the gold value comes first.")
+    return lines
+
+
 def report(run_dirs: List[Path], out: Path) -> Path:
     all_rows = _load(run_dirs, "judged-*.jsonl")
     rows = [r for r in all_rows if not r.get("error")]  # harness failures (usage limits, crashes) are not answers
@@ -65,6 +96,14 @@ def report(run_dirs: List[Path], out: Path) -> Path:
         if r.get("error"):
             errors[r["arm"]] += 1
     health = _load(run_dirs, "health.jsonl")
+    # human audit: a checked verdict replaces the judge's
+    sheet = auditmod.load(run_dirs)
+    key = lambda x: (x.get("run"), x.get("harness"), x["qid"])
+    human = {key(a): a["human"] for a in sheet if a.get("human") is not None}
+    for r in rows:
+        r["correct_judge"] = r["correct"]
+        if key(r) in human:
+            r["correct"] = human[key(r)]
     arms = sorted({r["arm"] for r in rows})
     runs = sum(1 for d in run_dirs if (d / "run.json").exists())
     lines = ["# Trial report", "", f"Runs: {runs}; judged answers: {len(rows)}; harness failures excluded: "
@@ -84,6 +123,8 @@ def report(run_dirs: List[Path], out: Path) -> Path:
                  f"{mean(cs):.3f}" if cs else "n/a", f"{mean(costs):.4f}" if costs else "n/a",
                  f"{mean(secs):.1f}" if secs else "n/a"]
         lines.append("| " + " | ".join(cells) + " |")
+
+    lines += _judge_section(rows, arms, sheet)
 
     lines += ["", "## Accuracy by arm and question type", "", "| Arm | " + " | ".join(TYPES) + " |",
               "| --- |" + " --- |" * len(TYPES)]

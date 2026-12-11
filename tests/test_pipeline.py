@@ -1,17 +1,20 @@
 """Offline tests: generator, questions, judge and the full pipeline with the fake agent."""
 
 import json
+import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from kbtrial import judge, questions, world  # noqa: E402
+from kbtrial import audit, judge, questions, world  # noqa: E402
 from kbtrial.runner import parse_answer  # noqa: E402
 
 
@@ -52,6 +55,33 @@ class JudgeTest(unittest.TestCase):
         self.assertTrue(judge.rule_correct(self.q(type="aggregation", gold="2"), {"answer": "2 open items"}))
         self.assertFalse(judge.rule_correct(self.q(type="aggregation", gold="2"), {"answer": "12 open items"}))
         self.assertTrue(judge.rule_correct(self.q(type="provenance", gold="S0042"), {"answer": "x", "citations": ["_raw/_archived/2026-01-05-S0042-meeting.md"]}))
+
+    def test_aggregation_grades_the_leading_count(self):
+        q = self.q(type="aggregation", gold="1", aliases=["one"])
+        self.assertFalse(judge.rule_correct(q, {"answer": "3 open; 1 is ambiguous"}))
+        self.assertFalse(judge.rule_correct(q, {"answer": "6 open action items (A005, A061); one may be moot"}))
+        self.assertTrue(judge.rule_correct(q, {"answer": "1 open action item (A113: Lena Hahn to draft the cutover plan)"}))
+        self.assertTrue(judge.rule_correct(q, {"answer": "As of 2026-07-03 there is one open item, A113"}))
+        zero = self.q(type="aggregation", gold="0", aliases=["zero"])
+        self.assertTrue(judge.rule_correct(zero, {"answer": "0 open action items (all seven recorded items are done)"}))
+        self.assertTrue(judge.rule_correct(zero, {"answer": "None; A048 and A049 are both done"}))
+        self.assertTrue(judge.rule_correct(zero, {"answer": "No open action items; all 7 are done"}))
+
+    def test_gold_must_lead_other_values_of_the_attribute(self):
+        q = self.q(gold="Azure", distractors=["AWS", "GCP", "IONOS"])
+        self.assertFalse(judge.rule_correct(q, {"answer": "AWS, or possibly Azure"}))
+        self.assertTrue(judge.rule_correct(q, {"answer": "Azure (moved from GCP on 2026-03-18)"}))
+        self.assertTrue(judge.rule_correct(q, {"answer": "It runs on Azure."}))
+        self.assertTrue(judge.multi_value(q, {"answer": "Azure (moved from GCP on 2026-03-18)"}))
+        self.assertFalse(judge.multi_value(q, {"answer": "It runs on Azure."}))
+
+    def test_generated_questions_carry_distractors(self):
+        w = world.generate(seed=1, weeks=26)
+        clouds = {f.value for f in w.facts if f.attribute == "cloud"}
+        qs = [q for q in questions.generate(w, 300) if q.type == "single" and "cloud or hosting" in q.text]
+        self.assertTrue(qs)
+        for q in qs:
+            self.assertEqual(set(q.distractors), clouds - {q.gold})
 
     def test_parse_answer_formats(self):
         line = '{"answer": "Kotlin", "citations": ["a.md"], "abstain": false}'
@@ -169,8 +199,11 @@ class EndToEndTest(unittest.TestCase):
                 run("judge", "--run-dir", str(rd), "--questions", str(t / "c" / "questions.jsonl"), "--harness", "fake")
                 run("health", "--run-dir", str(rd), "--ledger", str(t / "c" / "ledger.jsonl"))
                 self.assertTrue((rd / "judged-fake.jsonl").read_text().strip())
+                run("audit", "--run-dir", str(rd), "--questions", str(t / "c" / "questions.jsonl"), "--harness", "fake")
+                self.assertTrue((rd / "audit-fake.jsonl").read_text().strip())
             run("report", *[str(t / a) for a in ("R0", "W2", "I1", "O1")], "--out", str(t / "r.md"))
             self.assertIn("Accuracy by arm", (t / "r.md").read_text())
+            self.assertIn("## Judge and audit", (t / "r.md").read_text())
 
 
 class HardCorpusTest(unittest.TestCase):
@@ -347,6 +380,115 @@ class Pr3ReviewTest(unittest.TestCase):
             self.assertAlmostEqual(row["usage"]["cost_usd"], 0.12)
             self.assertEqual(row["usage"]["input_tokens"], 1200)
             self.assertAlmostEqual(row["seconds"], 12.0)
+
+
+
+class JudgeAuditTest(unittest.TestCase):
+    """Issue #10: rule and LLM verdicts side by side, disagreements, and the human audit round trip."""
+
+    STUB = "import sys; p = sys.stdin.read(); print('{\"correct\": %s}' % ('false' if '3 open' in p else 'true'))"
+    ANSWERS = {"Q0001": "AWS, or possibly Azure", "Q0002": "Kotlin", "Q0003": "3 open; 1 is ambiguous",
+               "Q0004": "Azure (moved from AWS in March)"}
+
+    def make_run(self, t: Path, name: str = "W2-x", arm: str = "W2", llm: bool = True) -> Path:
+        corpus = t / "c"
+        if not corpus.exists():
+            corpus.mkdir()
+            facts = [("cloud", "Azure"), ("cloud", "AWS"), ("tech_stack", "Kotlin"), ("tech_stack", "Scala")]
+            (corpus / "ledger.jsonl").write_text("".join(
+                json.dumps({"id": f"F{i}", "subject": "project:p", "attribute": a, "value": v}) + "\n"
+                for i, (a, v) in enumerate(facts)))
+            qs = [dict(id="Q0001", type="single", gold="Azure"), dict(id="Q0002", type="single", gold="Kotlin"),
+                  dict(id="Q0003", type="aggregation", gold="1", aliases=["one"]),
+                  dict(id="Q0004", type="update", gold="Azure")]
+            # an older question file: no distractors field
+            (corpus / "questions.jsonl").write_text("".join(
+                json.dumps({"checkpoint": 4, "text": f"question {q['id']}?", **q}) + "\n" for q in qs))
+        rd = t / name
+        rd.mkdir()
+        (rd / "run.json").write_text(json.dumps({"arm": arm, "harness": "fake", "corpus": str(corpus)}))
+        types = {"Q0003": "aggregation", "Q0004": "update"}
+        (rd / "answers-fake.jsonl").write_text("".join(
+            json.dumps({"qid": qid, "arm": arm, "harness": "fake", "run": name, "checkpoint": 4,
+                        "type": types.get(qid, "single"), "answer": ans, "citations": [], "abstain": False}) + "\n"
+            for qid, ans in self.ANSWERS.items()))
+        env = dict(os.environ)
+        env.pop("KBT_JUDGE_CMD", None)
+        if llm:
+            env["KBT_JUDGE_CMD"] = f"{sys.executable} -c {shlex.quote(self.STUB)}"
+        with mock.patch.dict(os.environ, env, clear=True):
+            judge.judge(rd, corpus / "questions.jsonl", "fake")
+        return rd
+
+    def rows(self, rd: Path, name: str = "judged-fake.jsonl"):
+        return {r["qid"]: r for r in map(json.loads, (rd / name).read_text().splitlines())}
+
+    def test_judged_rows_keep_both_verdicts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = self.rows(self.make_run(Path(tmp)))
+        self.assertEqual([rows[q]["correct_rule"] for q in sorted(rows)], [False, True, False, True])
+        self.assertEqual([rows[q]["correct_llm"] for q in sorted(rows)], [True, True, False, True])
+        self.assertEqual([rows[q]["disagree"] for q in sorted(rows)], [True, False, False, False])
+        self.assertEqual([rows[q]["multi_value"] for q in sorted(rows)], [True, False, False, True])
+
+    def test_audit_sheet_has_disagreements_and_a_fixed_random_tenth(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rd = self.make_run(Path(tmp))
+            qfile = Path(tmp) / "c" / "questions.jsonl"
+            sheet = audit.write_sheet(rd, qfile, "fake")
+            rows = self.rows(rd, sheet.name)
+            self.assertIn("disagreement", rows["Q0001"]["reasons"])
+            self.assertEqual(rows["Q0001"]["answer"], "AWS, or possibly Azure")
+            self.assertEqual(rows["Q0001"]["gold"], "Azure")
+            self.assertIsNone(rows["Q0001"]["human"])
+            self.assertEqual(sum("random" in r["reasons"] for r in rows.values()), 1)  # ceil(10% of 4)
+            self.assertTrue(all(r["reasons"] for r in rows.values()))
+            # the reviewer's verdicts survive a re-run, and the sample does not move
+            lines = [json.loads(x) for x in sheet.read_text().splitlines()]
+            for r in lines:
+                r["human"] = r["qid"] != "Q0001"
+            sheet.write_text("".join(json.dumps(r) + "\n" for r in lines))
+            again = self.rows(rd, audit.write_sheet(rd, qfile, "fake").name)
+            self.assertEqual(sorted(again), sorted(rows))
+            self.assertIs(again["Q0001"]["human"], False)
+            # a checked answer stays on the sheet when the judges later agree on it
+            judged = [dict(r, disagree=False) for r in self.rows(rd).values()]
+            (rd / "judged-fake.jsonl").write_text("".join(json.dumps(r) + "\n" for r in judged))
+            self.assertIs(self.rows(rd, audit.write_sheet(rd, qfile, "fake").name)["Q0001"]["human"], False)
+            # a typo is not a verdict
+            sheet.write_text(sheet.read_text().replace('"human": false', '"human": "no"', 1))
+            with self.assertRaises(SystemExit):
+                audit.load([rd])
+
+    def table_row(self, text: str, section: str, arm: str):
+        body = text.split(f"## {section}", 1)[1].split("\n## ", 1)[0]
+        return next([c.strip() for c in l.strip("|").split("|")] for l in body.splitlines() if l.startswith(f"| {arm} |"))
+
+    def test_report_shows_both_judges_and_the_audit(self):
+        from kbtrial.report import report
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            w2 = self.make_run(t)
+            r0 = self.make_run(t, name="R0-x", arm="R0", llm=False)
+            unaudited = report([w2, r0], t / "before.md").read_text()
+            sheet = audit.write_sheet(w2, t / "c" / "questions.jsonl", "fake")
+            lines = [json.loads(x) for x in sheet.read_text().splitlines()]
+            for r in lines:  # the reviewer overturns the LLM judge on Q0001 and confirms the rest
+                r["human"] = False if r["qid"] == "Q0001" else r["correct_llm"]
+            sheet.write_text("".join(json.dumps(r) + "\n" for r in lines))
+            text = report([w2, r0], t / "after.md").read_text()
+        head = ["Arm", "n", "Rule accuracy", "LLM accuracy", "LLM-judged", "Disagreements", "Multi-value answers",
+                "Audit sampled", "Audit checked", "Verdicts overturned"]
+        self.assertEqual(self.table_row(text, "Judge and audit", "Arm"), head)
+        n = str(len(lines))
+        self.assertEqual(self.table_row(text, "Judge and audit", "W2"), ["W2", "4", "0.500", "0.750", "4", "1", "2", n, n, "1"])
+        self.assertEqual(self.table_row(text, "Judge and audit", "R0"), ["R0", "4", "0.500", "n/a", "0", "0", "2", "0", "0", "0"])
+        # a checked verdict replaces the judge's: W2 was 3/4 by the LLM judge, 2/4 after the audit
+        self.assertEqual(self.table_row(unaudited, "Accuracy by arm", "W2")[2], "0.750")
+        self.assertEqual(self.table_row(text, "Accuracy by arm", "W2")[2], "0.500")
+        self.assertIn("Human audit: not done", unaudited)
+        self.assertIn(f"Human audit: {n} of {n} sampled answers checked, 1 judge verdict overturned", text)
+        self.assertIn("LLM judge: 4 of 8 answers", text)
 
 
 if __name__ == "__main__":
