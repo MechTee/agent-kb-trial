@@ -1,21 +1,93 @@
 {
-  "_note": "Command templates. {prompt} is replaced by the full prompt, {python} by the current interpreter. All flags except 'fake' are UNVERIFIED in the Linux sandbox: check each CLI's --help before phase 1 and pin versions in the run config.",
+  "_note": "Command templates. {prompt} is replaced by the full prompt, {python} by the current interpreter. model_flag: how to pass --model/--ingest-model/--query-model. claude flags verified against 2.1.341 (--strict-mcp-config, --setting-sources and --no-session-persistence keep sessions lean: no MCP servers, no user-level skills or plugins); codex/pi flags unverified.",
   "claude": {
-    "cmd": ["claude", "-p", "{prompt}", "--output-format", "json", "--permission-mode", "acceptEdits",
-            "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep", "--max-turns", "80"],
-    "query_cmd": ["claude", "-p", "{prompt}", "--output-format", "json", "--permission-mode", "default",
-                  "--allowedTools", "Bash(rg:*),Bash(ls:*),Bash(cat:*),Bash(qmd:*),Read,Glob,Grep", "--max-turns", "40"]
+    "cmd": [
+      "claude",
+      "-p",
+      "{prompt}",
+      "--output-format",
+      "json",
+      "--permission-mode",
+      "acceptEdits",
+      "--allowedTools",
+      "Bash,Read,Edit,Write,Glob,Grep",
+      "--max-turns",
+      "80",
+      "--strict-mcp-config",
+      "--setting-sources",
+      "project,local",
+      "--no-session-persistence"
+    ],
+    "query_cmd": [
+      "claude",
+      "-p",
+      "{prompt}",
+      "--output-format",
+      "json",
+      "--permission-mode",
+      "default",
+      "--allowedTools",
+      "Bash(rg:*),Bash(ls:*),Bash(cat:*),Bash(qmd:*),Read,Glob,Grep",
+      "--max-turns",
+      "40",
+      "--strict-mcp-config",
+      "--setting-sources",
+      "project,local",
+      "--no-session-persistence"
+    ],
+    "model_flag": "--model"
   },
   "codex": {
-    "cmd": ["codex", "exec", "--json", "--full-auto", "--skip-git-repo-check", "{prompt}"],
-    "query_cmd": ["codex", "exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "{prompt}"]
+    "cmd": [
+      "codex",
+      "exec",
+      "--json",
+      "--full-auto",
+      "--skip-git-repo-check",
+      "{prompt}"
+    ],
+    "query_cmd": [
+      "codex",
+      "exec",
+      "--json",
+      "--sandbox",
+      "read-only",
+      "--skip-git-repo-check",
+      "{prompt}"
+    ],
+    "model_flag": "--model"
   },
   "pi": {
-    "cmd": ["pi", "--mode", "json", "-p", "{prompt}"],
-    "query_cmd": ["pi", "--mode", "json", "-p", "{prompt}"]
+    "cmd": [
+      "pi",
+      "--mode",
+      "json",
+      "-p",
+      "{prompt}"
+    ],
+    "query_cmd": [
+      "pi",
+      "--mode",
+      "json",
+      "-p",
+      "{prompt}"
+    ],
+    "model_flag": "--model"
   },
   "fake": {
-    "cmd": ["{python}", "-m", "kbtrial.fake_agent", "ingest", "{prompt}"],
-    "query_cmd": ["{python}", "-m", "kbtrial.fake_agent", "query", "{prompt}"]
+    "cmd": [
+      "{python}",
+      "-m",
+      "kbtrial.fake_agent",
+      "ingest",
+      "{prompt}"
+    ],
+    "query_cmd": [
+      "{python}",
+      "-m",
+      "kbtrial.fake_agent",
+      "query",
+      "{prompt}"
+    ]
   }
 }

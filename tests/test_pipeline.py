@@ -1,6 +1,7 @@
 """Offline tests: generator, questions, judge and the full pipeline with the fake agent."""
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -90,6 +91,30 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertFalse(fact_found(f, "| a001 | send the estimate | [[entities/paul-lange]] |"))
         self.assertFalse(fact_found(f, "| a002 | send the estimate | [[entities/quentin-sauer]] |"))
 
+    def test_frontmatter_block_lists(self):
+        from kbtrial.health import frontmatter
+        fm = frontmatter("---\ntype: meeting\nsources:\n  - /a.md\nstatus:\n---\nbody")
+        self.assertEqual(fm["sources"], "- /a.md")
+        self.assertEqual(fm["status"], "")
+
+    def test_arm_extra_tools(self):
+        from kbtrial.runner import _cmd, _extra_tools, load_arm
+        tmpl = ["claude", "-p", "{prompt}", "--allowedTools", "Read,Grep", "--max-turns", "5"]
+        w1 = load_arm("W1")
+        self.assertEqual(_cmd(tmpl, "q", _extra_tools(w1, "claude", "query"))[4], "Read,Grep,Skill,Bash(obsidian-wiki:*)")
+        self.assertEqual(_cmd(tmpl, "q", _extra_tools(load_arm("W2"), "claude", "query"))[4], "Read,Grep")
+        self.assertEqual(_cmd(["pi", "-p", "{prompt}"], "q", ["Skill"]), ["pi", "-p", "q"])
+
+    def test_health_skips_hidden_tool_folders(self):
+        from kbtrial.health import _pages
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / ".claude" / "skills" / "wiki-ingest").mkdir(parents=True)
+            (root / ".claude" / "skills" / "wiki-ingest" / "SKILL.md").write_text("x")
+            (root / "entities").mkdir()
+            (root / "entities" / "a.md").write_text("x")
+            self.assertEqual(list(_pages(root, [])), ["entities/a.md"])
+
     def test_closed_alias_and_first_provenance(self):
         w = world.generate(seed=1, weeks=26)
         done = [f for f in w.facts if f.attribute == "status" and f.value == "done"]
@@ -146,6 +171,95 @@ class EndToEndTest(unittest.TestCase):
                 self.assertTrue((rd / "judged-fake.jsonl").read_text().strip())
             run("report", *[str(t / a) for a in ("R0", "W2", "I1", "O1")], "--out", str(t / "r.md"))
             self.assertIn("Accuracy by arm", (t / "r.md").read_text())
+
+
+class HardCorpusTest(unittest.TestCase):
+    def test_basic_facts_unchanged_and_hard_adds(self):
+        a, b = world.generate(seed=2, weeks=12), world.generate(seed=2, weeks=12, difficulty="hard")
+        basic = [(f.subject, f.attribute, f.value, f.week) for f in a.facts]
+        extra = [(f.subject, f.attribute, f.value, f.week) for f in b.facts]
+        it = iter(extra)
+        self.assertTrue(all(x in it for x in basic))  # basic facts appear in hard, in order
+        self.assertGreater(len(b.sources), len(a.sources))
+        self.assertTrue(any(s.noise for s in b.sources))
+
+    def test_hard_facts_derivable_from_sources(self):
+        from kbtrial import render
+        w = world.generate(seed=3, weeks=26, difficulty="hard", n_projects=16)
+        with tempfile.TemporaryDirectory() as d:
+            render.render_all(w, Path(d))
+            facts = {f.id: f for f in w.facts}
+            texts = {s.id: (Path(d) / "sources" / f"week-{s.week:02d}" / render.file_name(s)).read_text() for s in w.sources}
+            for s in w.sources:
+                t = texts[s.id]
+                for fid in s.facts:
+                    f = facts[fid]
+                    if f.attribute == "go_live" and " moves " in t:
+                        continue  # relative date: derivable from the old value stated in the same line
+                    if f.attribute == "state" and f.value == "done":
+                        owner, _, task = next(x.value for x in w.facts if x.subject == f.subject and x.attribute == "item").partition(" to ")
+                        self.assertTrue(f"{f.subject.split(':')[1]} is done" in t or f"{owner} {render.PAST[task]}" in t, (s.id, f))
+                        continue
+                    if f.attribute in ("owner", "role", "location") and f.subject.startswith(("project", "person")):
+                        self.assertTrue(f.value in t or f.value.split()[0] in t, (s.id, f))
+                        continue
+                    if f.subject.startswith("action:") and f.attribute == "project":
+                        code = next(x.value for x in w.facts if x.subject == f"project:{f.value}" and x.attribute == "codename")
+                        self.assertTrue(f.value in t or code in t, (s.id, f))  # codename, defined in the charter
+                        continue
+                    if f.attribute == "item":
+                        owner, _, task = f.value.partition(" to ")
+                        self.assertTrue(owner in t and task in t, (s.id, f))
+                        continue
+                    self.assertTrue(any(v.lower() in t.lower() for v in [f.value] + f.aliases), (s.id, f))
+                # an action's states keep their order within a document
+                for m in set(re.findall(r"(A\d{3}) is (?:open|done)", t)):
+                    seq = re.findall(m + r" is (open|done)", t)
+                    self.assertNotEqual(seq[:2], ["done", "open"], (s.id, m))
+
+    def test_hard_first_name_alias(self):
+        w = world.generate(seed=1, weeks=12, difficulty="hard")
+        qs = questions.generate(w, 100, (4, 12))
+        owner_qs = [q for q in qs if q.gold in w.people]
+        self.assertTrue(owner_qs and all(q.gold.split()[0] in q.aliases for q in owner_qs))
+
+
+class FailureHandlingTest(unittest.TestCase):
+    def test_build_stops_on_failure_and_resumes(self):
+        import os
+        from kbtrial import runner
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d)
+            env = dict(os.environ, PYTHONPATH=str(ROOT))
+            subprocess.run([sys.executable, "-m", "kbtrial", "gen", "--out", str(t / "c"), "--weeks", "4",
+                            "--questions", "30", "--checkpoints", "2,4"], cwd=ROOT, env=env, check=True, capture_output=True)
+            rd = t / "W2"
+            os.environ["KBT_FAKE_FAIL_WEEK"] = "3"
+            try:
+                with self.assertRaises(SystemExit):
+                    runner.build(t / "c", "W2", "fake", rd, checkpoints=(2, 4), retries=1, retry_wait=0)
+            finally:
+                del os.environ["KBT_FAKE_FAIL_WEEK"]
+            store = rd / "store"
+            self.assertEqual(runner._last_week(store), 2)
+            self.assertFalse((store / "_raw" / "week-03").exists())  # failed week rolled back
+            self.assertTrue((rd / "logs" / "ingest-w03-try1.json").exists())
+            runner.build(t / "c", "W2", "fake", rd, checkpoints=(2, 4), resume=True)
+            self.assertEqual(runner._last_week(store), 4)
+            self.assertIn("cp-04", runner._git(store, "tag").split())
+
+            q = t / "c" / "questions.jsonl"
+            os.environ["KBT_FAKE_FAIL_QUERY"] = "1"
+            try:
+                runner.ask(rd, q, "fake", jobs=2)
+            finally:
+                del os.environ["KBT_FAKE_FAIL_QUERY"]
+            rows = [json.loads(l) for l in (rd / "answers-fake.jsonl").read_text().splitlines()]
+            self.assertTrue(rows and all(r["error"] for r in rows))
+            runner.ask(rd, q, "fake", jobs=2)  # failed rows are asked again and replaced
+            rows = [json.loads(l) for l in (rd / "answers-fake.jsonl").read_text().splitlines()]
+            self.assertEqual(len(rows), len({r["qid"] for r in rows}))
+            self.assertFalse(any(r["error"] for r in rows))
 
 
 if __name__ == "__main__":

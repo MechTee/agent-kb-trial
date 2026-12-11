@@ -7,6 +7,7 @@ query:  greps the store for the question's distinctive words and answers with th
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import sys
@@ -53,6 +54,18 @@ def query(prompt: str) -> None:
         print("Found it.\n" + json.dumps({"answer": best.strip(), "citations": [best_file], "abstain": False}))
 
 
+def _simulated_limit(mode: str, prompt: str) -> bool:
+    """Tests: KBT_FAKE_FAIL_WEEK=N fails the ingest of week N, KBT_FAKE_FAIL_QUERY=1 fails every query,
+    both the way claude -p reports a usage limit (JSON with is_error, exit code 1)."""
+    if mode == "ingest":
+        m = re.search(r"for week (\d+)", prompt)
+        return bool(m) and os.environ.get("KBT_FAKE_FAIL_WEEK") == str(int(m.group(1)))
+    return os.environ.get("KBT_FAKE_FAIL_QUERY") == "1"
+
+
 if __name__ == "__main__":
     mode, prompt = sys.argv[1], sys.argv[2]
+    if _simulated_limit(mode, prompt):
+        print(json.dumps({"is_error": True, "result": "You've hit your usage limit"}))
+        sys.exit(1)
     ingest(prompt) if mode == "ingest" else query(prompt)

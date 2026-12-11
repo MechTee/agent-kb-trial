@@ -27,10 +27,14 @@ def frontmatter(text: str) -> Dict[str, str]:
     if end < 0:
         return {}
     fm = {}
+    last = None
     for line in text[3:end].splitlines():
         m = re.match(r"^([A-Za-z_][\w\-]*)\s*:\s*(.*)$", line)
         if m:
-            fm[m.group(1)] = m.group(2).strip()
+            last = m.group(1)
+            fm[last] = m.group(2).strip()
+        elif last and line.startswith((" ", "\t")) and line.strip() and not fm[last]:
+            fm[last] = line.strip()  # block list or mapping (`sources:` then `  - a.md`) counts as present
     return fm
 
 
@@ -38,6 +42,8 @@ def _pages(root: Path, exclude: List[str]) -> Dict[str, str]:
     pages = {}
     for p in root.rglob("*.md"):
         rel = p.relative_to(root).as_posix()
+        if any(part.startswith(".") for part in p.relative_to(root).parts[:-1]):
+            continue  # tool folders (.claude/skills, .obsidian, ...) are not knowledge-base pages
         if p.name in SKIP_NAMES or any(rel == e or rel.startswith(e.rstrip("/") + "/") for e in exclude):
             continue
         pages[rel] = p.read_text(encoding="utf-8", errors="replace")

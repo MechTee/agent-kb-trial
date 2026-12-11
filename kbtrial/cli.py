@@ -28,6 +28,8 @@ def main(argv=None) -> None:
     g.add_argument("--questions", type=int, default=300)
     g.add_argument("--checkpoints", default="4,12,26")
     g.add_argument("--render", choices=["template", "llm"], default="template")
+    g.add_argument("--difficulty", choices=["basic", "hard"], default="basic",
+                   help="hard: rumours, codenames, first names, relative dates, closures without ids, filler")
     g.add_argument("--force", action="store_true", help="delete an existing corpus in --out first")
 
     b = sub.add_parser("build", help="build one arm's store by weekly ingest")
@@ -38,6 +40,10 @@ def main(argv=None) -> None:
     b.add_argument("--weeks", type=int)
     b.add_argument("--checkpoints", default="4,12,26")
     b.add_argument("--timeout", type=int, default=3600)
+    b.add_argument("--model", help="model for the ingest agent (passed with the harness's model_flag)")
+    b.add_argument("--resume", action="store_true", help="continue a stopped build from its last good week")
+    b.add_argument("--retries", type=int, default=0, help="retry a failed week this many times")
+    b.add_argument("--retry-wait", type=int, default=900, help="seconds to wait before retrying after a usage limit")
 
     a = sub.add_parser("ask", help="query the checkpoint snapshots of a run")
     a.add_argument("--run-dir", type=Path, required=True)
@@ -46,6 +52,9 @@ def main(argv=None) -> None:
     a.add_argument("--jobs", type=int, default=1)
     a.add_argument("--timeout", type=int, default=900)
     a.add_argument("--limit", type=int)
+    a.add_argument("--model", help="model for the query agent")
+    a.add_argument("--retries", type=int, default=0, help="retry a failed question this many times")
+    a.add_argument("--retry-wait", type=int, default=900, help="seconds to wait before retrying after a usage limit")
 
     j = sub.add_parser("judge", help="grade a run's answers")
     j.add_argument("--run-dir", type=Path, required=True)
@@ -66,7 +75,7 @@ def main(argv=None) -> None:
             if not args.force:
                 raise SystemExit(f"{args.out} is not empty; use a new directory or --force to replace it")
             shutil.rmtree(args.out)
-        w = world.generate(args.seed, args.weeks, args.people, args.clients, args.projects)
+        w = world.generate(args.seed, args.weeks, args.people, args.clients, args.projects, args.difficulty)
         w.save(args.out)
         fb = render.render_all(w, args.out, args.render, Path(__file__).resolve().parent.parent / "prompts" / "render.md")
         qs = questions.generate(w, args.questions, _checkpoints(args.checkpoints))
@@ -78,9 +87,11 @@ def main(argv=None) -> None:
                           "by_type": by_type, "render_fallbacks": fb}))
     elif args.cmd == "build":
         print(runner.build(args.corpus, args.arm, args.harness, args.run_dir, args.weeks,
-                           _checkpoints(args.checkpoints), args.timeout))
+                           _checkpoints(args.checkpoints), args.timeout, args.resume, args.retries, args.retry_wait,
+                           args.model))
     elif args.cmd == "ask":
-        print(runner.ask(args.run_dir, args.questions, args.harness, args.jobs, args.timeout, args.limit))
+        print(runner.ask(args.run_dir, args.questions, args.harness, args.jobs, args.timeout, args.limit,
+                         args.retries, args.retry_wait, args.model))
     elif args.cmd == "judge":
         print(judge.judge(args.run_dir, args.questions, args.harness))
     elif args.cmd == "health":

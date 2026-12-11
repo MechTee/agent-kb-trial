@@ -105,7 +105,9 @@ def judge(run_dir: Path, qfile: Path, harness: str) -> Path:
                      "disagree": (l is not None and l != r),
                      "false_abstain": (not q.abstain) and (bool(a.get("abstain")) or ABSTAIN_TEXT in (a.get("answer") or "").lower()),
                      "citation_support": citation_support(run_dir, q, a),
-                     "parsed": a.get("parsed"), "seconds": a.get("seconds"), "usage": a.get("usage")})
+                     "parsed": a.get("parsed"), "query_model": a.get("query_model"),
+                     "ingest_model": a.get("ingest_model"), "error": bool(a.get("error")) or a.get("rc", 0) != 0,
+                     "seconds": a.get("seconds"), "usage": a.get("usage")})
     with open(out, "w", encoding="utf-8") as f:
         for r in rows:
             f.write(json.dumps(r) + "\n")

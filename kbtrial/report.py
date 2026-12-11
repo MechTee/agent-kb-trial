@@ -58,10 +58,17 @@ def mcnemar_exact(b: int, c: int) -> float:
 
 
 def report(run_dirs: List[Path], out: Path) -> Path:
-    rows = _load(run_dirs, "judged-*.jsonl")
+    all_rows = _load(run_dirs, "judged-*.jsonl")
+    rows = [r for r in all_rows if not r.get("error")]  # harness failures (usage limits, crashes) are not answers
+    errors = defaultdict(int)
+    for r in all_rows:
+        if r.get("error"):
+            errors[r["arm"]] += 1
     health = _load(run_dirs, "health.jsonl")
     arms = sorted({r["arm"] for r in rows})
-    lines = ["# Trial report", "", f"Runs: {len(run_dirs)}; judged answers: {len(rows)}", ""]
+    runs = sum(1 for d in run_dirs if (d / "run.json").exists())
+    lines = ["# Trial report", "", f"Runs: {runs}; judged answers: {len(rows)}; harness failures excluded: "
+             f"{sum(errors.values())}" + (f" ({', '.join(f'{a} {n}' for a, n in sorted(errors.items()))})" if errors else ""), ""]
 
     lines += ["## Accuracy by arm", "", "| Arm | n | Accuracy | 95% CI | False abstain | Citation support | $/question | s/question |",
               "| --- | --- | --- | --- | --- | --- | --- | --- |"]

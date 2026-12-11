@@ -34,6 +34,8 @@ TECH = ["Kotlin", "TypeScript", "Python", "Go", "Java", "Rust", "C#", "Scala"]
 CLOUD = ["AWS", "Azure", "GCP", "on-premises", "STACKIT", "IONOS"]
 ROLES = ["engineering lead", "product owner", "data architect", "delivery manager",
          "QA lead", "security officer", "UX lead", "consultant"]
+CODENAMES = ["Falcon", "Heron", "Lynx", "Otter", "Kestrel", "Marten", "Puffin", "Badger", "Osprey", "Wren",
+             "Bison", "Ibex", "Plover", "Stoat", "Tern", "Vole"]
 RISKS = ["vendor delay", "missing test data", "unclear scope", "budget overrun",
          "key person leaving", "licence audit", "performance issues", "legal review"]
 
@@ -63,7 +65,7 @@ class Source:
     project: Optional[str]
     people: List[str]
     facts: List[str]       # fact ids stated in this source
-    noise: List[str] = field(default_factory=list)  # fact ids mentioned misleadingly (rumours)
+    noise: List[Dict[str, str]] = field(default_factory=list)  # rumours: wrong {subject, attribute, value}
 
 
 @dataclass
@@ -76,6 +78,7 @@ class World:
     facts: List[Fact]
     sources: List[Source]
     never_stated: List[Dict[str, str]]  # (subject, attribute) pairs for abstention questions
+    difficulty: str = "basic"
 
     def to_json(self) -> dict:
         d = asdict(self)
@@ -102,8 +105,12 @@ def week_date(week: int, weekday: int = 0) -> dt.date:
 
 
 class _Builder:
-    def __init__(self, seed: int, weeks: int, n_people: int, n_clients: int, n_projects: int):
+    def __init__(self, seed: int, weeks: int, n_people: int, n_clients: int, n_projects: int,
+                 difficulty: str = "basic"):
         self.r = random.Random(seed)
+        # hard-mode extras draw from their own stream, so the basic facts are identical in both modes
+        self.difficulty = difficulty
+        self.h = random.Random(seed * 7919 + 13)
         self.seed, self.weeks = seed, weeks
         names = [f"{a} {b}" for a in FIRST for b in LAST]
         self.r.shuffle(names)
@@ -164,6 +171,8 @@ class _Builder:
             go = week_date(r.randint(14, 30), 4)
             self.fact(src, f"project:{p}", "go_live", go.isoformat(), aliases=[go.strftime("%d %B %Y").lstrip("0")])
             self.fact(src, f"project:{p}", "status", "active")
+            if self.difficulty == "hard":
+                self.fact(src, f"project:{p}", "codename", CODENAMES[i % len(CODENAMES)])
             self.projects[p]["members"] = ", ".join(members)
         for c in self.clients:
             src = self.source(1, "email", f"Introduction: {c}", None, self.team(2), weekday=r.randint(0, 4))
@@ -200,6 +209,8 @@ class _Builder:
                               if k[1] == "state" and f.value == "open" and self.current[(k[0], "project")].value == p]
                 for subj in r.sample(open_items, k=min(len(open_items), r.randint(0, 2))):
                     self.fact(src, subj, "state", "done")
+                if self.difficulty == "hard":
+                    self._rumour(src, p, attendees)
             # a few emails per week with person-level facts
             for _ in range(r.randint(2, 4)):
                 who = r.choice(list(self.people))
@@ -209,6 +220,8 @@ class _Builder:
                     self.fact(src, f"person:{who}", "role", r.choice(ROLES))
                 else:
                     self.fact(src, f"person:{who}", "location", r.choice(["Munich", "Hamburg", "Berlin", "Stuttgart", "remote", "Frankfurt"]))
+            if self.difficulty == "hard":
+                self._hard_week(week, projects)
             # occasional project close
             if week > self.weeks * 0.6 and r.random() < 0.15:
                 p = r.choice(projects)
@@ -219,11 +232,60 @@ class _Builder:
         never = [{"subject": f"client:{c}", "attribute": "budget"} for c in self.clients]
         never += [{"subject": f"project:{p}", "attribute": "sponsor"} for p in projects[:4]]
         return World(seed=self.seed, weeks=self.weeks, people=self.people, clients=self.clients,
-                     projects=self.projects, facts=self.facts, sources=self.sources, never_stated=never)
+                     projects=self.projects, facts=self.facts, sources=self.sources, never_stated=never,
+                     difficulty=self.difficulty)
+
+    # -- hard mode ----------------------------------------------------------
+    def _rumour(self, src: Source, p: str, attendees: List[str]) -> None:
+        """A wrong, hedged value in a meeting: true sources and decoys now share the same words."""
+        h = self.h
+        if h.random() >= 0.3:
+            return
+        changed = {self._attr(fid) for fid in src.facts}
+        attr = h.choice(["go_live", "owner", "cloud"])
+        if attr in changed:
+            return
+        cur = self.current[(f"project:{p}", attr)].value
+        if attr == "go_live":
+            wrong = week_date(src.week + h.randint(3, 14), 4).isoformat()
+        elif attr == "owner":
+            wrong = h.choice([a for a in attendees if a != cur] or [cur])
+        else:
+            wrong = h.choice([c for c in CLOUD if c != cur])
+        if wrong != cur:
+            src.noise.append({"subject": f"project:{p}", "attribute": attr, "value": wrong})
+
+    def _attr(self, fid: str) -> str:
+        return next(f.attribute for f in reversed(self.facts) if f.id == fid)
+
+    def _hard_week(self, week: int, projects: List[str]) -> None:
+        h = self.h
+        # more person-level notes, some carrying a rumour about someone else
+        for _ in range(h.randint(1, 3)):
+            who = h.choice(list(self.people))
+            src = self.source(week, h.choice(["email", "chat"]), f"Quick note from {who.split()[0]}", None,
+                              [who] + h.sample(list(self.people), 1), weekday=h.randint(0, 4))
+            if h.random() < 0.5:
+                self.fact(src, f"person:{who}", "location", h.choice(["Munich", "Hamburg", "Berlin", "Stuttgart", "remote", "Frankfurt"]))
+            else:
+                self.fact(src, f"person:{who}", "role", h.choice(ROLES))
+            if h.random() < 0.3:
+                other = h.choice([x for x in self.people if x != who])
+                cur = self.current.get((f"person:{other}", "role"))
+                wrong = h.choice([x for x in ROLES if not cur or x != cur.value])
+                src.noise.append({"subject": f"person:{other}", "attribute": "role", "value": wrong})
+        # filler: documents that name projects but state no facts
+        for _ in range(h.randint(1, 3)):
+            ps = h.sample(projects, k=min(2, len(projects)))
+            self.source(week, h.choice(["email", "doc"]), h.choice(["IT notice", "Office update", "All-hands notes",
+                        "Lunch and learn", "Team offsite planning"]), None, h.sample(list(self.people), 2),
+                        weekday=h.randint(0, 4)).noise.append({"subject": "filler", "attribute": "projects",
+                                                              "value": "|".join(ps)})
 
 
-def generate(seed: int = 1, weeks: int = 26, n_people: int = 40, n_clients: int = 6, n_projects: int = 12) -> World:
-    return _Builder(seed, weeks, n_people, n_clients, n_projects).build()
+def generate(seed: int = 1, weeks: int = 26, n_people: int = 40, n_clients: int = 6, n_projects: int = 12,
+             difficulty: str = "basic") -> World:
+    return _Builder(seed, weeks, n_people, n_clients, n_projects, difficulty).build()
 
 
 def value_at(world: World, subject: str, attribute: str, week: int) -> Optional[Fact]:

@@ -72,9 +72,14 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
     checkpoints = [c for c in checkpoints if c <= world.weeks] or [world.weeks]
     pools: Dict[str, List[Question]] = defaultdict(list)
 
+    hard = getattr(world, "difficulty", "basic") == "hard"
+
     def q(t, cp, text, gold, aliases=(), sources=(), abstain=False):
+        aliases = list(aliases)
+        if hard and gold in world.people:  # hard sources often use first names only; they are unique
+            aliases.append(gold.split()[0])
         pools[t].append(Question(id="", type=t, checkpoint=cp, text=text, gold=gold,
-                                 aliases=list(aliases), gold_sources=list(sources), abstain=abstain))
+                                 aliases=aliases, gold_sources=list(sources), abstain=abstain))
 
     for (subj, attr), h in hist.items():
         if attr not in ATTR_TEXT or _ambiguous(h):
