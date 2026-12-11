@@ -63,7 +63,8 @@ permission inside the store directory.
 - `curated-only`: as `tools`, with the arm's `curated_exclude` folders (its raw archive) removed from the snapshot.
   Shows what the curated layer answers alone. Arms without a curated layer (R0, R1) refuse it.
 - `full-context`: every file of the snapshot (AGENTS.md and hidden files left out) goes into the prompt on stdin,
-  and the agent gets no tools (the harness's `full_cmd`). On an R0 run this is all sources up to the checkpoint.
+  and the agent gets no tools (the harness's `full_cmd`; claude only). It runs only on raw-dump arms (R0), so the
+  prompt is all sources up to the checkpoint.
   The report's "Full-context baseline" section says per corpus whether it is at ceiling (accuracy >= 0.95); a corpus
   at ceiling is marked as not fit to rank arms.
 

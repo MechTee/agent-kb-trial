@@ -112,10 +112,8 @@ def run_agent(cmd: List[str], cwd: Path, timeout: int, path_prepend: Optional[Pa
         env["PATH"] = str(path_prepend) + os.pathsep + env.get("PATH", "")
     t0 = time.time()
     try:
-        if stdin is None:
-            p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
-        else:
-            p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, input=stdin)
+        feed = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}
+        p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, **feed)
         rc, out, err = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired as e:
         rc, out, err = -9, (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout"
@@ -349,6 +347,9 @@ def ask(run_dir: Path, qfile: Path, harness: str, jobs: int = 1, timeout: int = 
     out_path = run_dir / f"answers-{stem(harness, condition)}.jsonl"
     if condition == "curated-only" and not arm.get("curated_exclude"):
         raise SystemExit(f"arm {meta['arm']} has no curated layer (empty curated_exclude); curated-only does not apply")
+    if condition == "full-context" and arm.get("curated_exclude"):
+        raise SystemExit(f"full-context is the raw sources alone: run it on a raw-dump arm (R0), not {meta['arm']}, "
+                         f"whose curated pages would enter the prompt and the ceiling verdict")
     full = condition == "full-context"
     if full and "full_cmd" not in h:
         raise SystemExit(f"harness {harness} has no full_cmd in harnesses.json; full-context cannot run with it")
@@ -380,7 +381,7 @@ def ask(run_dir: Path, qfile: Path, harness: str, jobs: int = 1, timeout: int = 
                 shutil.rmtree(snaps[cp] / d, ignore_errors=True)
     contexts = {cp: full_context(s) for cp, s in snaps.items()} if full else {}
 
-    def call(q, prompt: str, work: Path) -> Dict[str, Any]:
+    def call(prompt: str, work: Path) -> Dict[str, Any]:
         if full:  # the prompt is too large for argv; the agent runs in an empty directory
             return run_agent(_cmd(h["full_cmd"], "", None, model, h.get("model_flag")), work, timeout, None, stdin=prompt)
         return run_agent(_cmd(h["query_cmd"], prompt, tools, model, h.get("model_flag")), work, timeout, tbin)
@@ -397,7 +398,7 @@ def ask(run_dir: Path, qfile: Path, harness: str, jobs: int = 1, timeout: int = 
         seconds = 0.0
         attempts = 0
         for n in range(retries + 1):
-            r = call(q, prompt, work)
+            r = call(prompt, work)
             attempts += 1
             usage = _add_usage(usage, r["usage"] or {})  # failed attempts cost tokens and time too
             seconds += r["seconds"]

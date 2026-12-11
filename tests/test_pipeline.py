@@ -729,6 +729,15 @@ class BaselinesTest(unittest.TestCase):
                 runner.ask(t / "R0", t / "c" / "questions.jsonl", "fake", condition="curated-only")
             self.assertIn("curated", str(e.exception))
 
+    def test_full_context_is_the_raw_sources_only(self):
+        from kbtrial import runner
+        with tempfile.TemporaryDirectory() as d:  # a curated store would mix its pages into the ceiling verdict
+            t = Path(d)
+            rd = self.make_store(t, "W2", {"_raw/_archived/S0001-email.md": "Falcon cloud: Azure\n"})
+            with self.assertRaises(SystemExit) as e:
+                runner.ask(rd, t / "c" / "questions.jsonl", "fake", condition="full-context")
+            self.assertIn("raw", str(e.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
