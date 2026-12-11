@@ -246,6 +246,22 @@ def _llm(draft: str, cmd: str, prompt_path: Path) -> str:
     return out.stdout
 
 
+def preserves_facts(draft: str, candidate: str, stated) -> bool:
+    """Accept an LLM rewrite only if every fact the draft states can be checked in it. A fact counts as
+    checkable when its canonical value appears literally in the draft (and must then appear in the
+    rewrite). A fact the draft words differently (a closure written as "closed" or as a paraphrase, a
+    relative date) cannot be checked by string match, so the draft is kept: losing a fact would leave a
+    gold answer the corpus no longer supports."""
+    if not candidate.strip():
+        return False
+    d, c = draft.lower(), candidate.lower()
+    for f in stated:
+        v = str(f.value).lower()
+        if v not in d or v not in c:
+            return False
+    return True
+
+
 def file_name(src: Source) -> str:
     return f"{src.date}-{src.id}-{src.kind}.md"
 
@@ -265,7 +281,7 @@ def render_all(world: World, out: Path, mode: str = "template", prompt_path: Pat
                 raise SystemExit("KBT_RENDER_CMD is not set; it must read a prompt on stdin and print markdown")
             try:
                 candidate = _llm(text, cmd, prompt_path)
-                if all(facts[i].value.lower() in candidate.lower() for i in src.facts if facts[i].value.lower() in text.lower()):
+                if preserves_facts(text, candidate, [facts[i] for i in src.facts]):
                     text = candidate
                 else:
                     fallbacks += 1
