@@ -38,7 +38,8 @@ Arms: `R0` raw dump, `R1` raw + qmd, `W1` obsidian-wiki defaults, `W2` agent-fir
 
 ## Quick start
 
-Python 3.9+, standard library only, plus `git` and `tar`.
+Python 3.9+, standard library only, plus `git` and `tar`. Packing release assets and running
+the full offline suite require POSIX file locking (`fcntl`).
 
 ```sh
 python3 -m kbtrial gen --out corpus/s1 --seed 1                 # 26 weeks, 300 questions
@@ -116,6 +117,8 @@ its known generator commit, not the current checkout's commit. Keep the corpus a
 the checkout; commit only the new entry in [`corpus-manifest.json`](corpus-manifest.json).
 Structural corpora must include their generated `rates.json`. A corpus generated before size
 rungs were introduced has `size_rung: null`; packing does not assign a rung retroactively.
+Packing uses a POSIX file lock to serialize updates to the manifest. Both `pack` and frozen
+builds need temporary space outside the corpus for a private copy. Keep `TMPDIR` outside it.
 
 ```sh
 repo=MechTee/agent-kb-trial
@@ -141,7 +144,16 @@ mkdir "$download/$name"
 tar -xf "$download/$name.tar" -C "$download/$name"
 ```
 
-Pass the extracted directory to `build --corpus`. Build verifies the directory contents against
-the asset checksum, even on `--resume` and even without the downloaded tarball. An unlisted corpus
-can still be built, but its report says **not frozen**. If it is later frozen, start a new run rather
-than resuming the earlier build.
+Pass the extracted directory to `build --corpus`. For a listed corpus, build verifies a private
+copy against the asset checksum and ingests from that copy, even on `--resume` and without the
+downloaded tarball. Keep the run directory and its store, logs and tools outside the corpus.
+Resuming an existing run requires its original Git store with a completed setup commit. If the
+store is missing or incomplete, use a new run directory. For an unlisted corpus, `--resume`
+can also initialize a fresh run.
+
+The report's verification applies to ingest only. Keep the extracted corpus unchanged: `ask`,
+`judge`, `audit` and `health` do not verify their question or ledger inputs against the manifest.
+An unlisted corpus can still be built, but its report says **not frozen**. If it is later frozen,
+start a new run rather than resuming the earlier build.
+Older checksummed runs verified the live directory before ingest, not a private snapshot.
+They remain reportable with that distinction, but cannot be resumed as snapshot-verified runs.

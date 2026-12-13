@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -62,7 +63,9 @@ def _tools_bin(run_dir: Path) -> Optional[Path]:
 def _git(store: Path, *args: str) -> str:
     env = dict(os.environ, GIT_AUTHOR_NAME="kbtrial", GIT_AUTHOR_EMAIL="kbtrial@localhost",
                GIT_COMMITTER_NAME="kbtrial", GIT_COMMITTER_EMAIL="kbtrial@localhost")
-    return subprocess.run(["git", *args], cwd=store, env=env, check=True, capture_output=True, text=True).stdout
+    # Never discover a parent checkout when a build is missing its own repository.
+    return subprocess.run(["git", "--git-dir=.git", *args], cwd=store, env=env,
+                          check=True, capture_output=True, text=True).stdout
 
 
 def find_usage(text: str) -> Dict[str, Any]:
@@ -125,6 +128,7 @@ def run_agent(cmd: List[str], cwd: Path, timeout: int, path_prepend: Optional[Pa
 
 # --------------------------------------------------------------------------- build
 LIMIT_RE = re.compile(r"usage limit|hit your [^\n]*limit|rate limit|out of usage credits|overloaded", re.I)
+BUILD_LOG_RE = re.compile(r"(?:setup|(?:ingest-w\d{2,}(?:-s\d+)?|post-w\d{2,})(?:-try\d+)?)\.json")
 
 
 def agent_failed(r: Dict[str, Any]) -> bool:
@@ -162,11 +166,31 @@ def _add_usage(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _last_week(store: Path) -> int:
-    for line in _git(store, "log", "--format=%s").splitlines():
-        m = re.fullmatch(r"week (\d+)", line.strip())
+    error = f"incomplete store at {store}; start a new run directory"
+    git_dir = store / ".git"
+    if git_dir.is_symlink() or not git_dir.is_dir():
+        raise SystemExit(error)
+    try:
+        root = Path(_git(store, "rev-parse", "--show-toplevel").rstrip("\n")).resolve()
+        if root != store.resolve():
+            raise SystemExit(error)
+        subjects = _git(store, "log", "--first-parent", "--format=%s").splitlines()
+    except subprocess.CalledProcessError as exc:
+        raise SystemExit(error) from exc
+    if not subjects or subjects[-1] != "setup":
+        raise SystemExit(error)
+    for line in subjects:
+        m = re.fullmatch(r"week (\d+)", line)
         if m:
             return int(m.group(1))
     return 0
+
+
+def _reset_store(store: Path) -> int:
+    last_week = _last_week(store)
+    _git(store, "reset", "-q", "--hard")
+    _git(store, "clean", "-q", "-fd")
+    return last_week
 
 
 def build(corpus: Path, arm_id: str, harness: str, run_dir: Path, weeks: Optional[int] = None,
@@ -176,37 +200,72 @@ def build(corpus: Path, arm_id: str, harness: str, run_dir: Path, weeks: Optiona
     store is reset to the last good week and, after `retries` attempts (waiting `retry_wait` seconds when
     the harness reports a usage limit), the build stops. `resume` continues a stopped build."""
     corpus = corpus.resolve()
-    corpus_sha256 = manifest.verify(corpus)
+    entry = manifest.frozen_entry(corpus)
+    store = run_dir / "store"
+    logs = run_dir / "logs"
+    metadata = run_dir / "run.json"
+    if entry is not None:
+        for path in (run_dir, store, logs, run_dir / "tools"):
+            if path.resolve().is_relative_to(corpus):
+                raise SystemExit(f"{path} is inside frozen corpus {corpus.name!r}; use a run directory outside it")
+    if os.path.lexists(store):
+        if not resume:
+            raise SystemExit(f"{store} exists; use a new run directory or --resume")
+        if not store.is_dir() or not metadata.is_file():
+            raise SystemExit(f"cannot resume {run_dir}: incomplete store or missing run.json; start a new run directory")
+    else:
+        earlier_run = (os.path.lexists(metadata) or any(BUILD_LOG_RE.fullmatch(p.name) for p in logs.glob("*.json"))
+                       or any(p.name == "health.jsonl" or p.name.startswith(("answers-", "judged-", "audit-"))
+                              for p in run_dir.glob("*.jsonl")))
+        if resume and (entry is not None or earlier_run):
+            raise SystemExit(f"cannot resume {run_dir}: store is missing at {store}; use a new run directory")
+        if earlier_run:
+            raise SystemExit(f"{run_dir} holds earlier run metadata or results; use a new run directory")
+        resume = False
+
+    with ExitStack() as stack:
+        inputs, corpus_sha256 = corpus, None
+        if entry is not None:
+            # Verify the exact tree used for ingest, not the live directory it was copied from.
+            inputs = stack.enter_context(manifest.snapshot(corpus))
+            corpus_sha256 = manifest.verify(inputs, entry)
+        return _build(inputs, corpus, corpus_sha256, arm_id, harness, run_dir, weeks, checkpoints,
+                      timeout, resume, retries, retry_wait, model)
+
+
+def _build(corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], arm_id: str, harness: str,
+           run_dir: Path, weeks: Optional[int], checkpoints, timeout: int, resume: bool, retries: int,
+           retry_wait: int, model: Optional[str]) -> Path:
     arm = load_arm(arm_id)
     h = load_harness(harness)
     world = json.loads((corpus / "world.json").read_text(encoding="utf-8"))
     weeks = weeks or world["weeks"]
     store = run_dir / "store"
     logs = run_dir / "logs"
-    if store.exists() and not resume:
-        raise SystemExit(f"{store} exists; use a new run directory or --resume")
-    if resume and store.exists():
+    if resume:
         meta = json.loads((run_dir / "run.json").read_text())
         if (meta["arm"], meta["harness"], meta.get("ingest_model")) != (arm_id, harness, model):
             raise SystemExit(f"{run_dir} was built with {meta['arm']}/{meta['harness']}/{meta.get('ingest_model')}")
         same = (meta["corpus_id"] == corpus_id(corpus)) if meta.get("corpus_id") \
-            else Path(meta["corpus"]).resolve() == corpus  # runs from before corpus_id was recorded
+            else Path(meta["corpus"]).resolve() == original_corpus  # runs from before corpus_id was recorded
         if not same:
             raise SystemExit(f"{run_dir} was built from a different corpus ({meta['corpus']}); "
                              f"resume it with the same, unchanged corpus or start a new run directory")
         if meta.get("corpus_sha256") != corpus_sha256:
             raise SystemExit(f"{run_dir} was built with a different corpus freeze status or checksum; "
                              "start a new run directory")
-        _git(store, "reset", "-q", "--hard")
-        _git(store, "clean", "-q", "-fd")
-        first = _last_week(store) + 1
+        if corpus_sha256 is not None and meta.get("snapshot_verified") is not True:
+            raise SystemExit(f"{run_dir} was not built from a verified corpus snapshot; start a new run directory")
+        first = _reset_store(store) + 1
     else:
         shutil.copytree(arm["dir"] / "template", store)
         logs.mkdir(parents=True, exist_ok=True)
-        (run_dir / "run.json").write_text(json.dumps({"arm": arm_id, "harness": harness, "corpus": str(corpus),
-                                                       "corpus_id": corpus_id(corpus), "corpus_sha256": corpus_sha256,
-                                                       "weeks": weeks, "checkpoints": list(checkpoints),
-                                                       "ingest_model": model}, indent=1))
+        meta = {"arm": arm_id, "harness": harness, "corpus": str(original_corpus),
+                "corpus_id": corpus_id(corpus), "corpus_sha256": corpus_sha256, "weeks": weeks,
+                "checkpoints": list(checkpoints), "ingest_model": model}
+        if corpus_sha256 is not None:
+            meta["snapshot_verified"] = True
+        (run_dir / "run.json").write_text(json.dumps(meta, indent=1))
         _git(store, "init", "-q", "-b", "main")
         if arm.get("setup"):
             r = run_agent(arm["setup"], store, timeout)
@@ -253,8 +312,7 @@ def build(corpus: Path, arm_id: str, harness: str, run_dir: Path, weeks: Optiona
             fail = attempt(week, n)
             if fail is None:
                 break
-            _git(store, "reset", "-q", "--hard")  # drop the failed week's partial edits and inbox copy
-            _git(store, "clean", "-q", "-fd")
+            _reset_store(store)  # drop the failed week's partial edits and inbox copy
             if n < retries:
                 time.sleep(retry_wait if _limited(fail) else 5)
         else:
