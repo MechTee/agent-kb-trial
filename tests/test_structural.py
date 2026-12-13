@@ -1,5 +1,6 @@
 """Offline corpus and CLI contracts for structural generation."""
 
+import datetime as dt
 import hashlib
 import json
 import os
@@ -79,6 +80,39 @@ class LegacyCorpusTest(unittest.TestCase):
 
 
 class StructuralCorpusTest(unittest.TestCase):
+    def test_arrival_rate_moves_files_and_knowledge_not_events(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rates = root / "rates.json"
+            for rate in (0, 1):
+                rates.write_text(json.dumps({"late_arrival": rate}), encoding="utf-8")
+                corpus = root / str(rate)
+                gen(corpus, "structural", "--rates", rates)
+                sources = load_meta(corpus)["sources"]
+                facts = {f["id"]: f for f in rows(corpus / "ledger.jsonl")}
+                delays = set()
+                for src in sources:
+                    event = dt.date.fromisoformat(src["date"])
+                    week = (event - dt.date(2026, 1, 5)).days // 7 + 1
+                    delay = src["week"] - week
+                    kickoff = src["kind"] == "doc" or src["title"].startswith("Introduction:")
+                    if rate and not kickoff and week < 12:
+                        self.assertIn(delay, range(1, min(3, 12 - week) + 1))
+                        delays.add(delay)
+                    else:
+                        self.assertEqual(delay, 0)
+                    self.assertIn(f"Date: {src['date']}", source_text(corpus, src).splitlines()[2])
+                    for fid in src["facts"]:
+                        f = facts[fid]
+                        self.assertEqual((f["date"], f["week"]), (src["date"], src["week"]))
+                        if f["supersedes"]:
+                            self.assertLessEqual(facts[f["supersedes"]]["date"], f["date"])
+                self.assertEqual(len(list((corpus / "sources").rglob("*.md"))), len(sources))
+                if rate:
+                    self.assertTrue(delays & {2, 3})
+            self.assertEqual([{**f, "week": None} for f in rows(root / "0" / "ledger.jsonl")],
+                             [{**f, "week": None} for f in rows(root / "1" / "ledger.jsonl")])
+
     def test_scenes_record_and_render_split_fact_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             corpus = Path(tmp)
@@ -182,6 +216,8 @@ class StructuralCorpusTest(unittest.TestCase):
                     else:
                         implicit += 1
                         self.assertEqual(matches, [subj], f"id-less closure was ambiguous in {src['id']}")
+                        self.assertLessEqual(ledger[f["supersedes"]]["week"], src["week"],
+                                             "id-less closure arrived before its opening")
                         self.assertIn(descriptions[subj], implicit_text)
                         self.assertNotRegex(text, rf"\b{action_id}\b")
                 for f in done:
@@ -209,7 +245,7 @@ class StructuralCorpusTest(unittest.TestCase):
             corpus, regenerated, minimal = (root / name for name in ("all", "again", "minimal"))
             gen(corpus, "structural", "--rates", rates)
             saved = corpus / "rates.json"
-            self.assertEqual(json.loads(saved.read_text(encoding="utf-8")), {"split_facts": 1})
+            self.assertEqual(json.loads(saved.read_text(encoding="utf-8")), {"split_facts": 1, "late_arrival": 0.2})
             gen(regenerated, "structural", "--rates", saved)
             self.assertEqual(corpus_files(corpus), corpus_files(regenerated))
 
@@ -230,6 +266,66 @@ class StructuralCorpusTest(unittest.TestCase):
             self.assertEqual(split_ids, {f["id"] for f in ledger if f["attribute"] == "go_live"})
             self.assertEqual(sum(t["kind"] == "decision" for turns in load_meta(minimal)["scenes"].values()
                                  for t in turns), 1)
+
+    def test_late_handover_changes_owner_and_multi_hop_only_from_arrival(self):
+        facts = [
+            world.Fact("F1", 1, "2026-01-05", "project:billing", "client", "Quill Media", "S1"),
+            world.Fact("F2", 1, "2026-01-05", "project:billing", "owner", "Anna Brandt", "S1"),
+            world.Fact("F3", 5, "2026-01-12", "project:billing", "owner", "Ben Fuchs", "S2"),
+            world.Fact("F4", 5, "2026-01-19", "project:billing", "owner", "Clara Graf", "S3"),
+        ]
+        w = world.World(seed=1, weeks=6, people={}, clients={}, projects={"billing": {}},
+                        facts=facts, sources=[], never_stated=[], difficulty="structural")
+        qs = questions.generate(w, checkpoints=(4, 5, 6))
+        owners = [(q.checkpoint, q.gold) for q in qs
+                  if q.type in ("single", "update") and q.text.startswith("Who owns")]
+        self.assertEqual(owners, [(4, "Anna Brandt"), (5, "Clara Graf"), (6, "Clara Graf")])
+        hops = [(q.checkpoint, set(q.gold_sources)) for q in qs if q.type == "multi_hop"]
+        self.assertEqual(hops, [(4, {"S1"}), (5, {"S3", "S1"}), (6, {"S3", "S1"})])
+
+    def test_late_minutes_revise_the_past_without_overriding_a_newer_event(self):
+        # The Jan 12 minutes arrive with the Jan 22 update, then Jan 19 arrives last.
+        facts = [
+            world.Fact("F1", 1, "2026-01-05", "project:billing", "cloud", "AWS", "S1"),
+            world.Fact("F2", 4, "2026-01-12", "project:billing", "cloud", "GCP", "S2"),
+            world.Fact("F3", 5, "2026-01-19", "project:billing", "cloud", "IONOS", "S3"),
+            world.Fact("F4", 4, "2026-01-22", "project:billing", "cloud", "Azure", "S4"),
+        ]
+        w = world.World(seed=1, weeks=5, people={}, clients={}, projects={}, facts=facts,
+                        sources=[], never_stated=[], difficulty="structural")
+        qs = questions.generate(w, checkpoints=(3, 4, 5))
+        current = [(q.checkpoint, q.gold, q.gold_sources) for q in qs if q.type in ("single", "update")]
+        self.assertEqual(current, [(3, "AWS", ["S1"]), (4, "Azure", ["S4"]), (5, "Azure", ["S4"])])
+        past = [(q.checkpoint, q.gold, q.gold_sources) for q in qs if "as of 2026-01-21?" in q.text]
+        self.assertEqual(past, [(4, "GCP", ["S2"]), (5, "IONOS", ["S3"])])
+
+    def test_every_gold_uses_only_arrived_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp)
+            gen(corpus, "structural", "--questions", 300)
+            qs = questions.load(corpus / "questions.jsonl")
+            self.assertEqual({q.type for q in qs}, set(questions.TYPES))
+            sources = {s["id"]: s for s in load_meta(corpus)["sources"]}
+            facts = rows(corpus / "ledger.jsonl")
+            for cp in (4, 12):
+                arrived = {sid for sid, s in sources.items() if s["week"] <= cp}
+                known = [f for f in facts if f["source"] in arrived]
+                done = {f["subject"] for f in known if f["attribute"] == "state" and f["value"] == "done"}
+                for q in qs:
+                    if q.checkpoint != cp:
+                        continue
+                    self.assertLessEqual(set(q.gold_sources), arrived, q)
+                    if q.type == "aggregation":
+                        project = q.text.removeprefix("How many action items are open on the ").removesuffix(" project?")
+                        count = sum(f["attribute"] == "project" and f["value"] == project and f["subject"] not in done
+                                    for f in known)
+                        self.assertEqual(q.gold, str(count), q)
+                    elif q.type == "abstention":
+                        self.assertTrue(q.abstain)
+                    elif q.type == "provenance":
+                        self.assertIn(q.gold, arrived)
+                    else:
+                        self.assertTrue(any(f["value"] == q.gold and f["source"] in q.gold_sources for f in known), q)
 
     def test_future_changes_do_not_disqualify_a_single_at_the_checkpoint(self):
         facts = [
@@ -320,6 +416,9 @@ class StructuralCorpusTest(unittest.TestCase):
                 ('{"split_facts": NaN}', "must be a number"),
                 ('{"split_facts": 0}', "greater than 0"),
                 ('{"split_facts": 1.1}', "at most 1"),
+                ('{"late_arrival": -0.1}', "between 0 and 1"),
+                ('{"late_arrival": 1.1}', "between 0 and 1"),
+                ('{"late_arrival": true}', "must be a number"),
             ):
                 with self.subTest(content=content):
                     rates.write_text(content, encoding="utf-8")

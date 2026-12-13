@@ -1,8 +1,8 @@
 """Generate questions with gold answers from the ledger only.
 
 Each question is tied to a checkpoint week: it is asked against the store
-snapshot taken at the end of that week, and its gold answer is the truth at
-that point.
+snapshot taken at the end of that week. Only arrived facts are known;
+their event dates determine what was true on the date in question.
 """
 
 from __future__ import annotations
@@ -92,9 +92,10 @@ def _history(world: World) -> Dict[tuple, List[Fact]]:
     return h
 
 
-def _ambiguous(hist: List[Fact]) -> bool:
-    weeks = Counter(f.week for f in hist)
-    return any(c > 1 for c in weeks.values())
+def _ambiguous(hist: List[Fact], structural: bool) -> bool:
+    # Two events delivered together can still be ordered by their dates.
+    times = Counter(f.date if structural else f.week for f in hist)
+    return any(c > 1 for c in times.values())
 
 
 def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0) -> List[Question]:
@@ -130,13 +131,13 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                                  aliases=aliases, gold_sources=list(sources), abstain=abstain))
 
     for (subj, attr), h in hist.items():
-        if attr not in ATTR_TEXT or (not structural and _ambiguous(h)):
+        if attr not in ATTR_TEXT or (not structural and _ambiguous(h, structural)):
             continue
         name = subj.split(":", 1)[1]
         for cp in checkpoints:
             known = [f for f in h if f.week <= cp]
             # A later change must not disqualify an unambiguous single at this checkpoint.
-            if not known or (structural and _ambiguous(known)):
+            if not known or (structural and _ambiguous(known, structural)):
                 continue
             cur = known[-1]
             text = ATTR_TEXT[attr].format(name=name)
@@ -146,13 +147,15 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                 q("update", cp, text + " (current value)", cur.value, cur.aliases, [cur.source])
                 # Preserve a historical split before sampling discards all but one past date.
                 split_history = [f for f in known[:-1] if f.id in split_options] if attr == "go_live" and split_options else []
-                old = r.choice(split_history) if split_history else known[r.randrange(len(known) - 1)]
-                nxt = known[known.index(old) + 1]
-                # ask about a date strictly between old and its successor
-                asked = old.date if old.date < nxt.date else None
-                if asked:
-                    q("temporal", cp, f"{ATTR_TEXT[attr].format(name=name)[:-1]} as of {asked}?",
-                      old.value, old.aliases, [old.source])
+                if structural:
+                    # Ask just before the change, so late minutes can revise the same past answer.
+                    old = r.choice(split_history) if split_history else known[-2]
+                    nxt = known[known.index(old) + 1]
+                    asked = (dt.date.fromisoformat(nxt.date) - dt.timedelta(days=1)).isoformat()
+                else:
+                    old = known[r.randrange(len(known) - 1)]
+                    asked = old.date
+                q("temporal", cp, f"{text[:-1]} as of {asked}?", old.value, old.aliases, [old.source])
             # provenance: which document first stated the current value
             first = next(f for f in known if f.value == cur.value)
             q("provenance", cp, f"Which source document first recorded that the answer to \"{text}\" is {cur.value}? Give its id or file.",
@@ -167,7 +170,10 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                 continue
             owners = [value_at(world, f"project:{pp}", "owner", cp) for pp in world.projects]
             owned = [x for x in owners if x and x.value == o.value]
-            if c and len(owned) == 1 and not _ambiguous(hist[(f"project:{p}", "owner")]):
+            history = hist[(f"project:{p}", "owner")]
+            if structural:
+                history = [f for f in history if f.week <= cp]
+            if c and len(owned) == 1 and not _ambiguous(history, structural):
                 q("multi_hop", cp, f"Which client is the project owned by {o.value} for?", c.value, [], [o.source, c.source])
             lead = value_at(world, f"client:{c.value}", "account_lead", cp) if c else None
             if lead:
