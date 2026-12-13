@@ -171,6 +171,29 @@ class StructuralCorpusTest(unittest.TestCase):
                                    "not in the knowledge base", abstain=True, abstention_kind="never_mentioned")
         self.assertFalse(judge.rule_correct(never, {"answer": "Not decided."}))
 
+    def test_undecided_grading_respects_negation_and_quoted_suggestions(self):
+        q = questions.Question("Q1", "abstention", 4, "What day is the design review for billing?",
+                               "not in the knowledge base", abstain=True, abstention_kind="undecided",
+                               proposed_values=["Friday"])
+        for answer in ("They have not decided on Friday.", "They have not confirmed Friday.",
+                       "No one decided on a review day.", "They haven't decided yet.",
+                       "They have not decided yet.", "They didn’t decide.", "They did not decide.",
+                       "No decision was made. Anna asked, 'How about Friday for the design review?'",
+                       "No decision. 'Could we do the design review for billing on Friday?'",
+                       "No decision. 'Friday would suit me for the design review. What does everyone think?'",
+                       "No decision. 'I'd prefer Friday for the design review, if that works for the team.'",
+                       "The design review is undecided. Monday is for the security review.",
+                       "Monday was set for the security review, but nothing was decided for the design review."):
+            for flag in (False, True):
+                with self.subTest(answer=answer, abstain=flag):
+                    self.assertTrue(judge.rule_correct(q, {"answer": answer, "abstain": flag}))
+        for answer in ("The review will be on the proposed day, Friday.", "The review is on the proposed Friday.",
+                       "The design review is undecided. Monday is for the design review.",
+                       "The security review is undecided. Monday is for the design review.",
+                       "Monday is for the security review.", "Friday was suggested. The review will be on Friday."):
+            with self.subTest(answer=answer):
+                self.assertFalse(judge.rule_correct(q, {"answer": answer}))
+
     def test_authority_rule_is_delivered_even_without_conflicts_or_corrections(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

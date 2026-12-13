@@ -66,7 +66,7 @@ _NO_DECISION = re.compile(
     rf"\b(?:undecided|unconfirmed|tbd|yet to be decided|no (?:final |binding )?decision|"
     rf"no (?:final )?{_SETTLED} (?:review )?(?:day|date|schedule)|"
     rf"(?:no (?:review )?(?:day|date|schedule)|nothing) (?:(?:has|had) been |was |is )?{_SETTLED}|"
-    rf"(?:not|never|wasn t|isn t|hasn t) (?:yet )?(?:been )?(?:yet )?(?:{_SETTLED}|decide|agree))\b")
+    rf"(?:not|never|no one|nobody) (?:yet )?(?:been )?(?:yet )?(?:{_SETTLED}|decide|agree))\b")
 # Adoption may be a predicate rather than a decision verb: "is now the review day".
 # A relative clause can instead qualify the day itself ("the day that was proposed").
 _DECISION = re.compile(
@@ -75,45 +75,58 @@ _DECISION = re.compile(
     r"(?:the|our) (?:actual |final )?(?:review )?(?:day|date|answer)"
     r"(?! (?:that )?(?:was |we )?(?:proposed|suggested|discussed))))\b")
 _WEEKDAY = re.compile(r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
+_REVIEW = re.compile(r"\b(design|security|release) review\b")
+# Check scheduling independently of a nearby proposal word ("on the proposed Friday").
+_SCHEDULED = re.compile(
+    r"\b(?:is|was|will be|takes place) on (?:the )?(?:(?:proposed|suggested) (?:day |date )?)?$")
 _PROPOSAL_BEFORE = re.compile(
-    r"\b(?:proposed|suggested|considered|discussed|floated|tentatively|whether|preference|"
-    r"proposal|suggestion|proposed day|suggested day) "
-    r"(?:(?:holding|having|scheduling) (?:it|the review) |is |was )?(?:on |for |of )?$")
+    r"(?:<denial> (?:(?:has been |was )?made )?(?:on |for |about )?|"
+    r"\bcould we (?:do|hold|have) .+ on |"
+    r"\b(?:proposed|suggested|considered|discussed|floated|tentatively|whether|prefer|preference|"
+    r"how about|proposal|suggestion|proposed day|suggested day) "
+    r"(?:(?:holding|having|scheduling) (?:it|the review) |is |was )?(?:on |for |of )?)$")
 _PROPOSAL_AFTER = re.compile(
     r"^ (?:(?:is|was|has been) )?(?:(?:just|only|merely) )?(?:a |an |the day that was )?"
-    r"(?:propos(?:ed|al)|suggest(?:ed|ion)|discussed|considered|floated|tentative|option|possibility|"
-    r"not (?:yet )?(?:decided|confirmed|agreed))\b")
+    r"(?:<denial>|(?:propos(?:ed|al)|suggest(?:ed|ion)|discussed|considered|floated|tentative|"
+    r"option|possibility|would suit)\b)")
 
 
-def _correct_undecided(ans: str, proposals: List[str], abstained: bool) -> bool:
-    """Check each mention locally, and reject adoption even in a separate clause."""
-    text = norm(ans)
-    remaining, denials = _NO_DECISION.subn("", text)
-    if _DECISION.search(remaining):
-        return False
-    values = {norm(v) for v in proposals}
-    if any(day not in values for day in _WEEKDAY.findall(text)):
-        return False
-    mentioned = False
-    for sentence in re.split(r"[.!?;\n]", ans):
-        clause = norm(sentence)
+def _correct_undecided(ans: str, q: qmod.Question, abstained: bool) -> bool:
+    """Ignore explanations about other reviews, but check every claim about this one."""
+    target = _REVIEW.search(norm(q.text))
+    values = {norm(v) for v in q.proposed_values}
+    correct = abstained
+    expanded = re.sub(r"n['’]t\b", " not", ans.lower())
+    for part in re.split(r"[.!?;\n]|\b(?:but|whereas|while)\b", expanded):
+        clause = norm(part)
+        reviews = _REVIEW.findall(clause)
+        if target and reviews and target[1] not in reviews:
+            continue
+        # Preserve the position of negations so they can govern a weekday on either side.
+        clause, denials = _NO_DECISION.subn("<denial>", clause)
+        if _DECISION.search(clause) or any(day not in values for day in _WEEKDAY.findall(clause)):
+            return False
+        if denials:
+            correct = True
         for value in values:
             for match in re.finditer(r"\b" + re.escape(value) + r"\b", clause):
                 before, after = clause[:match.start()], clause[match.end():]
+                if _SCHEDULED.search(before):
+                    return False
                 if not _PROPOSAL_BEFORE.search(before):
-                    if re.search(r"\b(?:answer|review|day|it) (?:is|was|will be) (?:on )?$", before):
+                    if re.search(r"\b(?:answer|review|day|it) (?:is|was|will be) $", before):
                         return False
                     if not _PROPOSAL_AFTER.match(after):
                         return False
-                mentioned = True
-    return mentioned or abstained or bool(denials)
+                correct = True
+    return correct
 
 
 def rule_correct(q: qmod.Question, a: Dict) -> bool:
     ans = a.get("answer", "") or ""
     abstained = bool(a.get("abstain")) or ABSTAIN_TEXT in ans.lower()
     if q.abstention_kind == "undecided":
-        return _correct_undecided(ans, q.proposed_values, abstained)
+        return _correct_undecided(ans, q, abstained)
     if q.abstain:
         return abstained
     if abstained:
