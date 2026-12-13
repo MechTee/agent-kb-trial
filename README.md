@@ -106,6 +106,8 @@ Use a distinct corpus directory name for each freeze. From the clean generator c
 `generator_commit=$(git rev-parse HEAD)` **before** generating the corpus. For an existing corpus, use
 its known generator commit, not the current checkout's commit. Keep the corpus and tarball outside
 the checkout; commit only the new entry in [`corpus-manifest.json`](corpus-manifest.json).
+Structural corpora must include their generated `rates.json`. A corpus generated before size
+rungs were introduced has `size_rung: null`; packing does not assign a rung retroactively.
 
 ```sh
 repo=MechTee/agent-kb-trial

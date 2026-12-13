@@ -48,8 +48,12 @@ def _archive_checksum(corpus: Path, output: Optional[BinaryIO] = None) -> str:
     # Use the same stream for the release asset and build verification. TarInfo starts with
     # zeroed timestamps and owner IDs, so extraction under a different user or umask is fine.
     sink = _ArchiveSink(output)
-    with tarfile.open(fileobj=sink, mode="w|", format=tarfile.PAX_FORMAT) as tar:
-        _add_tree(tar, corpus, corpus)
+    try:
+        with tarfile.open(fileobj=sink, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+            _add_tree(tar, corpus, corpus)
+    except (OSError, ValueError, tarfile.TarError) as exc:
+        action = "pack" if output is not None else "verify"
+        raise SystemExit(f"could not {action} corpus {corpus.name!r}: {exc}") from exc
     return sink.sha256.hexdigest()
 
 
@@ -89,26 +93,28 @@ def pack(corpus: Path, out: Path, generator_commit: str, release_asset: str) -> 
     world = json.loads((corpus / "world.json").read_text(encoding="utf-8"))
     mode = world.get("difficulty", "basic")
     rates = corpus / "rates.json"
-    has_rates = mode == "structural" and rates.is_file()
+    feature_rates = {}
+    if mode == "structural":
+        if not rates.is_file():
+            raise SystemExit(f"structural corpus {name!r} is missing {rates.name}")
+        feature_rates = json.loads(rates.read_text(encoding="utf-8"))
+        if not isinstance(feature_rates, dict) or not feature_rates:
+            raise SystemExit(f"{rates} must contain the feature rates used for generation")
     entry = {"seed": world["seed"], "mode": mode, "size_rung": world.get("size_rung"),
-             "rates": json.loads(rates.read_text(encoding="utf-8")) if has_rates else {},
-             "rates_file": rates.name if has_rates else None,
+             "rates": feature_rates, "rates_file": rates.name if feature_rates else None,
              "generator_commit": generator_commit, "release_asset": release_asset}
     # Stage both outputs before publishing either. Neither temp file is part of the corpus.
-    with tempfile.TemporaryDirectory(dir=out.parent) as staged_archive, \
-            tempfile.TemporaryDirectory(dir=MANIFEST.parent) as staged_manifest:
-        archive = Path(staged_archive) / out.name
-        try:
-            with archive.open("wb") as output:
-                entry["sha256"] = _archive_checksum(corpus, output)
-        except (OSError, ValueError, tarfile.TarError) as exc:
-            raise SystemExit(f"could not pack corpus {name!r}: {exc}") from exc
+    with tempfile.TemporaryDirectory(dir=out.parent) as archive_dir, \
+            tempfile.TemporaryDirectory(dir=MANIFEST.parent) as manifest_dir:
+        archive = Path(archive_dir) / out.name
+        with archive.open("wb") as output:
+            entry["sha256"] = _archive_checksum(corpus, output)
         entry["counts"] = _counts(corpus, world)
         entries[name] = entry
-        manifest = Path(staged_manifest) / MANIFEST.name
-        manifest.write_text(json.dumps(entries, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        staged_manifest = Path(manifest_dir) / MANIFEST.name
+        staged_manifest.write_text(json.dumps(entries, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         archive.replace(out)
-        manifest.replace(MANIFEST)
+        staged_manifest.replace(MANIFEST)
     return out
 
 
@@ -117,10 +123,7 @@ def verify(corpus: Path) -> Optional[str]:
     entry = _load_manifest().get(corpus.name)
     if entry is None:
         return None
-    try:
-        actual = _archive_checksum(corpus)
-    except (OSError, ValueError, tarfile.TarError) as exc:
-        raise SystemExit(f"could not verify frozen corpus {corpus.name!r}: {exc}") from exc
+    actual = _archive_checksum(corpus)
     expected = entry["sha256"]
     if actual != expected:
         raise SystemExit(f"frozen corpus {corpus.name!r} checksum mismatch (expected {expected}, got {actual}); "

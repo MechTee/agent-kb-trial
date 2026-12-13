@@ -43,9 +43,9 @@ class CorpusManifestTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
         return result
 
-    def pack(self, corpus, archive):
+    def pack(self, corpus, archive, check=True):
         return self.command("pack", "--corpus", corpus, "--out", archive,
-                            "--generator-commit", GENERATOR_COMMIT, "--release-asset", ASSET)
+                            "--generator-commit", GENERATOR_COMMIT, "--release-asset", ASSET, check=check)
 
     def build(self, corpus, run, *args, check=True):
         return self.command("build", "--corpus", corpus, "--arm", "R0", "--harness", "fake",
@@ -120,6 +120,11 @@ class CorpusManifestTest(unittest.TestCase):
         world.update(difficulty="structural", size_rung="S")
         world_path.write_text(json.dumps(world), encoding="utf-8")
         rates_path = self.corpus / "rates.json"
+        missing = self.pack(self.corpus, self.archive, check=False)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("missing rates.json", missing.stderr)
+        self.assertFalse(self.archive.exists())
+        self.assertEqual(json.loads(self.manifest.read_text(encoding="utf-8")), {})
         rates_path.write_text('{"split_facts": 0.3, "late_arrival": 0.05}\n', encoding="utf-8")
         self.pack(self.corpus, self.archive)
         manifest = self.manifest.read_text(encoding="utf-8")
@@ -129,8 +134,7 @@ class CorpusManifestTest(unittest.TestCase):
 
         rates_path.write_text('{"split_facts": 0.31, "late_arrival": 0.05}\n', encoding="utf-8")
         new_archive = self.root / "new.tar"
-        result = self.command("pack", "--corpus", self.corpus, "--out", new_archive,
-                              "--generator-commit", GENERATOR_COMMIT, "--release-asset", ASSET, check=False)
+        result = self.pack(self.corpus, new_archive, check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("already frozen", result.stderr)
         self.assertFalse(new_archive.exists())

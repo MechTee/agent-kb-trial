@@ -7,8 +7,7 @@ import json
 import shutil
 from pathlib import Path
 
-from . import audit, health, judge, questions, render, report, runner, world
-from . import manifest
+from . import audit, health, judge, manifest, questions, render, report, runner, world
 
 
 def _checkpoints(s: str):
