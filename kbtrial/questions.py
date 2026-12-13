@@ -145,13 +145,36 @@ def _prefer(picked, by_cp, matches, protect=None):
     return True
 
 
+def _reword(world: World, questions: List[Question], seed: int) -> None:
+    """Use arrived charter names after sampling, without changing question ids or golds."""
+    rate = world.rates.get("reworded_questions", 0)
+    if not rate:
+        return
+    codes = {f.subject.split(":", 1)[1]: f for f in world.facts if f.attribute == "codename"}
+    rng = random.Random(f"{world.seed}:{seed}:reworded_questions")
+    eligible = []
+    for q in questions:
+        for project, code in codes.items():
+            if code.week <= q.checkpoint and project in q.text:
+                eligible.append((rng.random(), q, project, code))
+                break
+    if not eligible:
+        return
+    cutoff = min(draw for draw, *_ in eligible)
+    for draw, q, project, code in eligible:
+        if draw < rate or draw == cutoff:
+            q.text = q.text.replace(project, code.value)
+            if q.type in VALUE_TYPES and code.source not in q.gold_sources:
+                q.gold_sources.append(code.source)
+
+
 def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0) -> List[Question]:
     r = random.Random(world.seed * 1000 + seed)
     hist = _history(world)
     checkpoints = [c for c in checkpoints if c <= world.weeks] or [world.weeks]
     pools: Dict[str, List[Question]] = defaultdict(list)
 
-    hard = world.difficulty == "hard"
+    first_names = Counter(p.split()[0] for p in world.people) if world.difficulty == "hard" else None
     structural = world.difficulty == "structural"
     split_options = {fid: turn.options for turns in world.scenes.values() for turn in turns
                      if turn.kind == "proposal" and turn.options for fid in turn.fact_ids}
@@ -199,8 +222,10 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
 
     def q(t, cp, text, gold, aliases=(), sources=(), abstain=False, kind="", proposals=()):
         aliases = list(aliases)
-        if hard and gold in world.people:  # hard sources often use first names only; they are unique
-            aliases.append(gold.split()[0])
+        if first_names and gold in world.people:
+            first = gold.split()[0]
+            if first_names[first] == 1:
+                aliases.append(first)
         pools[t].append(Question(id="", type=t, checkpoint=cp, text=text, gold=gold,
                                  aliases=aliases, gold_sources=list(sources), abstain=abstain,
                                  abstention_kind=kind, proposed_values=list(proposals)))
@@ -319,13 +344,16 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             _prefer(picked, by_cp, lambda x: not undecided(x), protect=undecided)
         out.extend(picked)
     r.shuffle(out)
-    for i, x in enumerate(sorted(out, key=lambda x: (x.checkpoint, x.type, x.text))):
+    out.sort(key=lambda x: (x.checkpoint, x.type, x.text))
+    if structural:
+        _reword(world, out, seed)
+    for i, x in enumerate(out):
         x.id = f"Q{i + 1:04d}"
         if structural and x.type in VALUE_TYPES:
             x.copy_sources = [s.id for sid in x.gold_sources for s in copies.get(sid, ()) if s.week <= x.checkpoint]
     # A rejected option competes across the attribute, but never enters the ledger.
     alternatives = ({"attribute": attr, "value": v} for attr, values in rejected.items() for v in values)
-    return add_distractors(sorted(out, key=lambda x: x.id), chain(world.facts, alternatives))
+    return add_distractors(out, chain(world.facts, alternatives))
 
 
 def save(qs: List[Question], path: Path) -> None:

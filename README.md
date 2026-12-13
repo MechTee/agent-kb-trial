@@ -76,6 +76,14 @@ Pass `--rates FILE` to change the defaults, e.g. `{"split_facts": 0.5, "late_arr
     an option from the earlier message. The two arrive together.
   - Per client introduction, a forward and a near-duplicate repeat the account lead without adding
     ledger entries. Provenance asks for the original introduction, not a copy.
+- `shared_names` defaults to `0.20` per disjoint pair of people. Structural mode adds one contact per
+  client to the `--people` consultancy staff. Sources use a shared first name alone only when exactly
+  one participant has it. Questions always name people in full. Charters define what CR means on each
+  project and name the client contact in that role.
+- `reworded_questions` defaults to `0.20` per sampled question naming a project. Selected questions
+  use the project's week-one charter codename instead of its name. For value questions the charter
+  counts as supporting evidence. Both rates accept `0` (off) through `1` (all eligible cases).
+  Positive rates cover at least two name pairs and one reworded question, respectively, where possible.
 
 Value questions include the charter or earlier message needed to interpret a linked source in
 `gold_sources`. For structural value questions, raw citations must match those sources or their

@@ -55,6 +55,15 @@ def source_text(corpus, source):
     return path.read_text(encoding="utf-8")
 
 
+def resolve_codenames(q, facts):
+    text = q.text
+    for f in facts:
+        if f["attribute"] == "codename" and f["week"] <= q.checkpoint:
+            text = text.replace(f["value"] + " project", f["subject"].split(":")[1] + " project")
+            text = text.replace("review for " + f["value"], "review for " + f["subject"].split(":")[1])
+    return text
+
+
 def corpus_files(path):
     return {f.relative_to(path): f.read_bytes() for f in path.rglob("*") if f.is_file()}
 
@@ -80,6 +89,122 @@ class LegacyCorpusTest(unittest.TestCase):
 
 
 class StructuralCorpusTest(unittest.TestCase):
+    def test_shared_first_names_resolve_to_one_participant_in_the_rendered_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rate in (0, 1e-12, 1):
+                rates = root / "requested.json"
+                rates.write_text(json.dumps({"shared_names": rate}))
+                corpus = root / str(rate)
+                gen(corpus, "structural", "--rates", rates, "--questions", 2000)
+                meta = load_meta(corpus)
+                people = meta["people"]
+                self.assertEqual(len(people), 12 + len(meta["clients"]))
+                by_first = {}
+                for person in people:
+                    by_first.setdefault(person.split()[0], []).append(person)
+                shared = {name: pair for name, pair in by_first.items() if len(pair) > 1}
+                self.assertEqual(len(shared), {0: 0, 1e-12: 2, 1: 8}[rate])
+                if not rate:
+                    continue
+
+                def short_names(text):
+                    for full in people:
+                        text = text.replace(full, "")
+                    return set(re.findall(r"\b\w+\b", text)) & by_first.keys()
+
+                used = set()
+                for src in meta["sources"]:
+                    body = source_text(corpus, src)
+                    for name in short_names(body) & shared.keys():
+                        matches = [p for p in shared[name] if p in src["people"]]
+                        self.assertEqual(len(matches), 1, (src["id"], body))
+                        self.assertIn(matches[0], body)
+                        used.add(name)
+                self.assertTrue(used)
+                named = []
+                for q in questions.load(corpus / "questions.jsonl"):
+                    self.assertFalse(short_names(q.text), q)
+                    if q.gold in people and q.gold.split()[0] in shared:
+                        named.append(q)
+                        self.assertTrue(judge.rule_correct(q, {"answer": q.gold}))
+                        self.assertFalse(judge.rule_correct(q, {"answer": q.gold.split()[0]}))
+                self.assertTrue(named)
+
+    def test_hard_first_name_credit_requires_a_unique_person(self):
+        people = {"Anna Graf": {}, "Anna Lange": {}, "Ben Graf": {}}
+        facts = [world.Fact("F1", 1, "2026-01-05", "project:billing", "owner", "Anna Graf", "S1"),
+                 world.Fact("F2", 1, "2026-01-05", "project:portal", "owner", "Ben Graf", "S2")]
+        w = world.World(1, 1, people, {}, {}, facts, [], [], difficulty="hard")
+        owners = {q.gold: q for q in questions.generate(w) if q.type == "single"}
+        self.assertFalse(judge.rule_correct(owners["Anna Graf"], {"answer": "Anna"}))
+        self.assertTrue(judge.rule_correct(owners["Anna Graf"], {"answer": "Anna Graf"}))
+        self.assertTrue(judge.rule_correct(owners["Ben Graf"], {"answer": "Ben"}))
+
+    def test_client_contacts_and_project_specific_acronyms_are_visible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp)
+            gen(corpus)
+            meta = load_meta(corpus)
+            facts = rows(corpus / "ledger.jsonl")
+            contacts = {f["subject"].split(":")[1]: f["value"] for f in facts if f["attribute"] == "contact"}
+            self.assertEqual(set(contacts), set(meta["clients"]))
+            self.assertTrue(set(contacts.values()).isdisjoint(
+                f["value"] for f in facts if f["attribute"] in ("owner", "account_lead")))
+            meanings = set()
+            for src in meta["sources"]:
+                if src["kind"] != "doc" or not src["project"]:
+                    continue
+                client = meta["projects"][src["project"]]["client"]
+                body = source_text(corpus, src)
+                self.assertIn(contacts[client], body)
+                self.assertIn(contacts[client], src["people"])
+                meanings.add(re.search(r"CR means ([^.]+)\.", body)[1])
+                self.assertIn("our CR", body)
+            self.assertGreaterEqual(len(meanings), 2)
+
+    def test_codenames_change_only_wording_and_required_charter_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rate in (0, 1e-12, 1):
+                rates = root / "requested.json"
+                rates.write_text(json.dumps({"reworded_questions": rate}))
+                corpus = root / str(rate)
+                gen(corpus, "structural", "--rates", rates, "--questions", 2000)
+                qs = questions.load(corpus / "questions.jsonl")
+                if not rate:
+                    plain = qs
+                    continue
+                meta = load_meta(corpus)
+                sources = {s["id"]: s for s in meta["sources"]}
+                codes = {f["subject"].split(":")[1]: f for f in rows(corpus / "ledger.jsonl")
+                         if f["attribute"] == "codename"}
+                self.assertEqual(set(codes), set(meta["projects"]))
+                self.assertEqual(len({f["value"] for f in codes.values()}), len(codes))
+                self.assertEqual(len(qs), len(plain))
+                changed = 0
+                for before, after in zip(plain, qs):
+                    self.assertEqual((before.id, before.gold, before.checkpoint),
+                                     (after.id, after.gold, after.checkpoint))
+                    project = next((p for p in codes if p in before.text), None)
+                    if not project or (rate < 1 and before.text == after.text):
+                        self.assertEqual(before, after)
+                        continue
+                    changed += 1
+                    code = codes[project]
+                    charter = sources[code["source"]]
+                    self.assertEqual(charter["project"], project)
+                    self.assertLessEqual(charter["week"], after.checkpoint)
+                    self.assertIn(code["value"], source_text(corpus, charter))
+                    self.assertEqual(after.text, before.text.replace(project, code["value"]))
+                    expected = list(before.gold_sources)
+                    if after.type in questions.VALUE_TYPES and charter["id"] not in expected:
+                        expected.append(charter["id"])
+                    self.assertEqual(after.gold_sources, expected)
+                self.assertGreater(changed, 0)
+                if rate < 1:
+                    self.assertEqual(changed, 1)
+
     def test_unnamed_signed_terms_match_exactly_one_charter(self):
         with tempfile.TemporaryDirectory() as tmp:
             rates = Path(tmp) / "requested.json"
@@ -224,7 +349,7 @@ class StructuralCorpusTest(unittest.TestCase):
             ledger = rows(corpus / "ledger.jsonl")
             texts = {sid: source_text(corpus, s) for sid, s in sources.items()}
             for client in meta["clients"]:
-                fact, = [f for f in ledger if f["subject"] == "client:" + client]
+                fact, = [f for f in ledger if f["subject"] == "client:" + client and f["attribute"] == "account_lead"]
                 original = sources[fact["source"]]
                 copies = [sources[sid] for sid, body in texts.items() if sid != original["id"]
                           and client in body and fact["value"] in body and "account lead" in body]
@@ -236,7 +361,7 @@ class StructuralCorpusTest(unittest.TestCase):
                     turn, = meta["scenes"][copy["id"]]
                     self.assertEqual(turn["referents"]["source"], original["id"])
                     if copy["kind"] == "forwarded_email":
-                        line = source_text(corpus, original).splitlines()[-1]
+                        line, = [line for line in texts[original["id"]].splitlines() if "account lead" in line]
                         self.assertIn("> " + line, source_text(corpus, copy))
                 asked = [q for q in qs if q.type == "provenance" and f"account lead for {client}?" in q.text
                          and q.checkpoint >= max(s["week"] for s in copies)]
@@ -339,7 +464,7 @@ class StructuralCorpusTest(unittest.TestCase):
                 self.assertEqual({q.abstention_kind for q in abstentions}, kinds)
                 for q in abstentions:
                     self.assertEqual(q.type, "abstention")
-                    name = q.text.removeprefix("What day is the ").removesuffix("?")
+                    name = resolve_codenames(q, ledger).removeprefix("What day is the ").removesuffix("?")
                     self.assertNotIn(("review:" + name, "review_day"), decided)
                     if q.abstention_kind == "undecided":
                         sid, week, value = proposals[name]
@@ -536,8 +661,9 @@ class StructuralCorpusTest(unittest.TestCase):
     def test_rejected_chat_term_competes_across_projects(self):
         w = world.generate(seed=8, weeks=2, n_projects=2, difficulty="structural",
                            rates={"conflicts": 1, "late_arrival": 0})
+        contract = next(s for s in w.sources if s.project == "fraud scoring" and s.kind == "contract")
         q = next(q for q in questions.generate(w, checkpoints=(2,)) if q.type == "single"
-                 and "support window for the fraud scoring project" in q.text)
+                 and "support window" in q.text and q.gold_sources[0] == contract.id)
         self.assertEqual(q.gold, "weekends only")
         self.assertNotIn("business hours", {f.value for f in w.facts})
         other = next(s for s in w.sources if s.project == "supply forecast" and s.kind == "chat")
@@ -759,8 +885,9 @@ class StructuralCorpusTest(unittest.TestCase):
             # At week 9 both items look open; the earlier closure arrives in week 10.
             facts = rows(corpus / "ledger.jsonl")
             items = [f for f in facts if f["subject"] in ("action:A010", "action:A017")]
-            self.assertEqual([f["value"] for f in items if f["attribute"] == "item"],
-                             ["Ulrich Imhof to draft the cutover plan"] * 2)
+            first, second = [f["value"] for f in items if f["attribute"] == "item"]
+            self.assertEqual(first, second)
+            self.assertTrue(first.endswith(" to draft the cutover plan"))
             self.assertEqual([f["week"] for f in items if f["attribute"] == "state"], [6, 10, 8, 9])
             closing = next(s for s in load_meta(corpus)["sources"] if s["id"] == items[-1]["source"])
             self.assertIn("Action item A017 is done.", source_text(corpus, closing))
@@ -771,7 +898,9 @@ class StructuralCorpusTest(unittest.TestCase):
             cli("gen", "--difficulty", "structural", "--seed", 3, "--out", corpus)
             source = next(s for s in load_meta(corpus)["sources"] if s["id"] == "S0068")
             text = source_text(corpus, source)
-            self.assertIn("Action item A032: Hanna Quast to review the contract", text)
+            items = {f["subject"]: f["value"] for f in rows(corpus / "ledger.jsonl") if f["attribute"] == "item"}
+            self.assertEqual(items["action:A006"], items["action:A032"])
+            self.assertIn("Action item A032: " + items["action:A032"], text)
             self.assertIn("Action item A006 is done.", text)
 
     def test_saved_rates_regenerate_the_same_corpus_and_change_splits(self):
@@ -785,7 +914,7 @@ class StructuralCorpusTest(unittest.TestCase):
             self.assertEqual(json.loads(saved.read_text(encoding="utf-8")),
                              {"split_facts": 1, "late_arrival": 0.2, "conflicts": 0.2, "corrections": 0.2,
                               "tentative_statements": 0.2, "implicit_linking": 0.2, "multi_project_meetings": 0.2,
-                              "threads": 0.2, "duplicates": 0.2})
+                              "threads": 0.2, "duplicates": 0.2, "shared_names": 0.2, "reworded_questions": 0.2})
             gen(regenerated, "structural", "--rates", saved)
             self.assertEqual(corpus_files(corpus), corpus_files(regenerated))
 
@@ -861,8 +990,9 @@ class StructuralCorpusTest(unittest.TestCase):
                     if q.checkpoint != cp:
                         continue
                     self.assertLessEqual(set(q.gold_sources), arrived, q)
+                    text = resolve_codenames(q, known)
                     if q.type == "aggregation":
-                        project = q.text.removeprefix("How many action items are open on the ").removesuffix(" project?")
+                        project = text.removeprefix("How many action items are open on the ").removesuffix(" project?")
                         count = sum(f["attribute"] == "project" and f["value"] == project and f["subject"] not in done
                                     for f in known)
                         self.assertEqual(q.gold, str(count), q)
@@ -871,7 +1001,7 @@ class StructuralCorpusTest(unittest.TestCase):
                     elif q.type == "provenance":
                         subject, attr = next((subject, attr) for subject, attr in current
                                              if attr in questions.ATTR_TEXT and questions.ATTR_TEXT[attr].format(
-                                                 name=subject.split(":", 1)[1]) in q.text)
+                                                 name=subject.split(":", 1)[1]) in text)
                         value = current[subject, attr]["value"]
                         self.assertIn(f"is {value}?", q.text)
                         recordings = [f for f in known if f["subject"] == subject and f["attribute"] == attr
@@ -884,7 +1014,7 @@ class StructuralCorpusTest(unittest.TestCase):
                             first, second = owner, current[owner["subject"], "client"]
                         else:
                             first, = [f for (subj, attr), f in current.items()
-                                      if attr == "client" and f"behind the {subj.split(':')[1]} project?" in q.text]
+                                      if attr == "client" and f"behind the {subj.split(':')[1]} project?" in text]
                             second = current["client:" + first["value"], "account_lead"]
                         self.assertEqual(q.gold, second["value"])
                         self.assertEqual(set(q.gold_sources), {first["source"], second["source"]})
@@ -1001,6 +1131,8 @@ class StructuralCorpusTest(unittest.TestCase):
                 ('{"late_arrival": true}', "must be a number"),
                 ('{"conflicts": 1.1}', "between 0 and 1"),
                 ('{"corrections": -0.1}', "between 0 and 1"),
+                ('{"shared_names": -0.1}', "between 0 and 1"),
+                ('{"reworded_questions": 1.1}', "between 0 and 1"),
             ):
                 with self.subTest(content=content):
                     rates.write_text(content, encoding="utf-8")
