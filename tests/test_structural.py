@@ -116,6 +116,7 @@ class StructuralCorpusTest(unittest.TestCase):
                 risks = [ledger[fid] for fid in src["facts"] if ledger[fid]["attribute"] == "top_risk"]
                 if len(risks) < 2:
                     continue
+                self.assertIsNone(src["project"])
                 pairs.append({risk["subject"] for risk in risks})
                 self.assertEqual(len(pairs[-1]), 2)
                 for risk in risks:
@@ -123,6 +124,30 @@ class StructuralCorpusTest(unittest.TestCase):
                     self.assertIn(f"risk on {project} right now is {risk['value']}.", source_text(corpus, src))
                     self.assertEqual((risk["source"], risk["authority"]), (src["id"], "confirmed_minutes"))
             self.assertEqual(len(pairs), len(meta["projects"]) // 2)
+
+    def test_week_one_evidence_is_available_by_the_friday_query(self):
+        w = world.generate(seed=2, weeks=1, n_projects=12, difficulty="structural",
+                           rates={"multi_project_meetings": 1, "duplicates": 1})
+        cutoff = world.week_date(1, 4).isoformat()
+        sources = {s.id: s for s in w.sources}
+        for s in sources.values():
+            self.assertLessEqual(s.date, cutoff, s)
+            for turn in w.scenes[s.id]:
+                if turn.kind in ("forward", "near_duplicate"):
+                    self.assertLess(sources[turn.referents["source"]].date, s.date)
+        risks = [(f.subject, f.date) for f in w.facts if f.attribute == "top_risk"]
+        self.assertEqual(len(risks), len(set(risks)))
+
+    def test_calibrating_joint_minutes_preserves_charter_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def charters(rate):
+                w = world.generate(seed=1, weeks=4, difficulty="structural", rates={"multi_project_meetings": rate})
+                out = Path(tmp) / str(rate)
+                render.render_all(w, out)
+                return {s.project: (out / "sources" / "week-01" / render.file_name(s)).read_text()
+                        for s in w.sources if s.kind == "doc" and s.project}
+
+            self.assertEqual(charters(0), charters(1))
 
     def test_calibrating_joint_minutes_does_not_reschedule_unrelated_sources(self):
         def arrivals(rate):
@@ -175,6 +200,10 @@ class StructuralCorpusTest(unittest.TestCase):
                 sid = q.gold_sources[0]
                 self.assertEqual(q.gold_sources, [sid, replies[sid]])
                 self.assertLessEqual(sources[sid]["week"], q.checkpoint)
+            provenance = next(q for q in qs if q.type == "provenance" and q.gold in replies)
+            request_id = replies[provenance.gold]
+            self.assertFalse(judge.rule_correct(provenance, {"answer": request_id,
+                                                             "citations": [request_id, provenance.gold]}))
             q = linked[0]
             cli("build", "--corpus", corpus, "--arm", "R0", "--harness", "fake", "--run-dir", run,
                 "--checkpoints", q.checkpoint)
@@ -216,6 +245,47 @@ class StructuralCorpusTest(unittest.TestCase):
                     self.assertEqual((q.gold, q.gold_sources), (original["id"], [original["id"]]))
                     for copy in copies:
                         self.assertFalse(judge.rule_correct(q, {"answer": copy["id"]}))
+                        self.assertFalse(judge.rule_correct(q, {"answer": copy["id"],
+                                                                "citations": [copy["id"], original["id"]]}))
+                        self.assertTrue(judge.rule_correct(q, {"answer": original["id"], "citations": [copy["id"]]}))
+
+    def test_raw_citations_distinguish_same_values_and_credit_only_arrived_copies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rates = root / "requested.json"
+            rates.write_text('{"threads": 1, "implicit_linking": 1, "duplicates": 1, "late_arrival": 0}')
+            corpus, run = root / "out", root / "run"
+            gen(corpus, "structural", "--rates", rates, "--checkpoints", "1,12", "--questions", 5000)
+            cli("build", "--corpus", corpus, "--arm", "R0", "--harness", "fake", "--run-dir", run,
+                "--checkpoints", "1,12")
+            qs = questions.load(corpus / "questions.jsonl")
+            paths = {p.name.split("-")[3]: p.relative_to(corpus).as_posix()
+                     for p in (corpus / "sources").rglob("*.md")}
+
+            def score(q, sid):
+                return judge.citation_support(run, q, {"citations": [paths[sid]]})
+
+            terms = [q for q in qs if q.type == "single" and "support window" in q.text and q.checkpoint == 12]
+            first, other = next((a, b) for a in terms for b in terms if a != b and a.gold == b.gold)
+            self.assertEqual(score(first, first.gold_sources[0]), 1)
+            self.assertEqual(score(first, other.gold_sources[0]), 0)
+
+            scenes = load_meta(corpus)["scenes"]
+            replies = [q for q in qs if q.type in questions.VALUE_TYPES and q.checkpoint == 12
+                       and scenes[q.gold_sources[0]][0]["kind"] == "reply"]
+            value, wrong = next((a, b) for a in replies for b in replies if a.gold != b.gold
+                                and a.gold in scenes[b.gold_sources[1]][0]["options"])
+            self.assertEqual(score(value, wrong.gold_sources[1]), 0)
+            for sid, turns in scenes.items():
+                if turns[0]["kind"] not in ("forward", "near_duplicate"):
+                    continue
+                original = turns[0]["referents"]["source"]
+                early, late = [q for q in qs if q.type == "single" and q.gold_sources == [original]]
+                self.assertNotIn(sid, early.copy_sources)
+                self.assertIn(sid, late.copy_sources)
+                self.assertEqual(score(late, sid), 1)
+                provenance = next(q for q in qs if q.type == "provenance" and q.checkpoint == 12 and q.gold == original)
+                self.assertEqual(score(provenance, sid), 0)
 
     def test_link_rates_can_be_disabled_or_cover_each_eligible_feature(self):
         for rate in (0, 1e-12):
@@ -563,7 +633,10 @@ class StructuralCorpusTest(unittest.TestCase):
             split = {}
             for source in meta["sources"]:
                 if source["kind"] == "meeting":
-                    self.assertLess(charter_dates[source["project"]], source["date"])
+                    projects = {source["project"]} if source["project"] else {
+                        ledger[fid]["subject"].removeprefix("project:") for fid in source["facts"]}
+                    for project in projects:
+                        self.assertLess(charter_dates[project], source["date"])
                 elif source["kind"] in ("email", "chat"):
                     self.assertNotIn(source["people"][0], source["people"][1:])
                 sid = source["id"]

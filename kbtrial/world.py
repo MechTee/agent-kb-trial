@@ -278,8 +278,10 @@ class _Builder:
             if self.difficulty == "hard":
                 self.fact(src, f"project:{p}", "codename", CODENAMES[i % len(CODENAMES)])
             self.projects[p]["members"] = ", ".join(members)
+        # A one-week trial needs Thursday and Friday for follow-ups before the query.
+        last_intro = 2 if structural and self.weeks == 1 else 4
         for c in self.clients:
-            src = self.source(1, "email", f"Introduction: {c}", None, self.team(2), weekday=r.randint(0, 4))
+            src = self.source(1, "email", f"Introduction: {c}", None, self.team(2), weekday=min(r.randint(0, 4), last_intro))
             contact = r.choice(list(self.people))
             self.fact(src, f"client:{c}", "account_lead", contact)
 
@@ -466,14 +468,19 @@ class _Builder:
         rng.shuffle(projects)
         pairs = list(zip(projects[::2], projects[1::2]))
         selected = self._selected(rng, "multi_project_meetings", pairs)
+        # Each project has at most one sync in week one. Leave its date clear
+        # so the portfolio review can never create a same-day risk tie.
+        friday = week_date(1, 4).isoformat()
+        syncs = {s.project: s.date for s in self.sources if s.kind == "meeting" and s.date <= friday}
         for pair in pairs:
             if pair not in selected:
                 continue
             attendees = list(dict.fromkeys(person for p in pair for person in self.projects[p]["members"].split(", ")))
-            # Saturday follows all the regular syncs, so no two risk updates share an event date.
+            busy = {syncs.get(p) for p in pair}
+            day = next(d for d in range(4, 0, -1) if week_date(1, d).isoformat() not in busy)
             # Key optional sources by identity, not by position in the arrival stream.
             pair_rng = random.Random(f"{self.seed}:minutes:{pair}")
-            src = self.source(1, "meeting", "Confirmed minutes: portfolio risk review", pair[0], attendees, 5,
+            src = self.source(1, "meeting", "Confirmed minutes: portfolio risk review", None, attendees, day,
                               arrival=self._arrival(1, pair_rng))
             for project, risk in zip(pair, pair_rng.sample(RISKS, 2)):
                 self.fact(src, f"project:{project}", "top_risk", risk)
@@ -519,8 +526,7 @@ class _Builder:
                 continue
             sender, recipient = original.people
             colleague = rng.choice([p for p in self.people if p not in original.people])
-            # Follow up next week, or over the weekend after the last possible introduction.
-            week, day = (2, 0) if self.weeks > 1 else (1, 5)
+            week, day = (2, 0) if self.weeks > 1 else (1, 3)
             arrivals = random.Random(f"{self.seed}:copies:{sid}")
             forward = self.source(week, "forwarded_email", "Fwd: " + original.title, None, [recipient, colleague],
                                   day, arrival=self._arrival(week, arrivals))

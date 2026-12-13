@@ -78,7 +78,10 @@ Pass `--rates FILE` to change the defaults, e.g. `{"split_facts": 0.5, "late_arr
     ledger entries. Provenance asks for the original introduction, not a copy.
 
 Value questions include the charter or earlier message needed to interpret a linked source in
-`gold_sources`. Provenance questions still list only the source that first established the answer.
+`gold_sources`. For structural value questions, raw citations must match those sources or their
+arrived copies (`copy_sources`); curated pages still use text matching. Provenance questions list
+only the source that first established the answer. Naming a different source in the answer cannot
+be rescued by citing the original.
 
 Structural abstentions distinguish `never_mentioned` from `undecided`. The latter keep the proposed
 values in the question file and audit sheet, not the ledger. The rule judge accepts abstention, an

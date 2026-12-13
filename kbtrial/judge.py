@@ -20,6 +20,8 @@ from . import questions as qmod
 
 ROOT = Path(__file__).resolve().parent.parent
 ABSTAIN_TEXT = "not in the knowledge base"
+_SOURCE_ID = re.compile(r"(?<![a-z0-9])S\d+(?![a-z0-9])", re.I)
+_RAW_SOURCE = re.compile(r"(?:\d{4}-\d\d-\d\d-)?(S\d+)-\w+\.md")
 
 
 def norm(s: str) -> str:
@@ -139,8 +141,11 @@ def rule_correct(q: qmod.Question, a: Dict) -> bool:
     if abstained:
         return False
     if q.type == "provenance":
-        hay = " ".join([ans] + [str(c) for c in a.get("citations", [])])
-        return q.gold in hay
+        # An explicit answer outranks the references offered to support it.
+        asserted = _SOURCE_ID.findall(ans)
+        if asserted:
+            return all(sid.upper() == q.gold for sid in asserted)
+        return any(sid.upper() == q.gold for c in a.get("citations", []) for sid in _SOURCE_ID.findall(str(c)))
     if q.type == "aggregation" and q.gold.isdigit():
         # the answer's own count decides; the gold number in a later remark ("3 open; 1 is ambiguous") does not
         return leading_count(ans) == int(q.gold)
@@ -179,12 +184,15 @@ def citation_support(run_dir: Path, q: qmod.Question, a: Dict) -> Optional[float
         except subprocess.CalledProcessError:
             continue
         needles = q.gold_sources if q.type == "provenance" else [q.gold] + q.aliases
-        # A linked reply may state only "the second one". Its prompt, a
-        # charter and the authority rule can also support a gold without naming it.
-        linked = (q.type in ("single", "update", "temporal") and len(q.gold_sources) > 1
-                  and any(c.endswith(f"-{sid}-{kind}.md") for sid in q.gold_sources
-                          for kind in ("doc", "email", "chat")))
-        if linked or any(n and (n.lower() in body.lower() or n in c) for n in needles):
+        # Raw structural evidence has an identity. A rejected option or another
+        # project's identical value isn't evidence, even when it matches literally.
+        raw = _RAW_SOURCE.fullmatch(Path(c).name)
+        if raw and (q.copy_sources is not None or q.type == "provenance"):
+            ok += raw[1] in q.gold_sources or raw[1] in (q.copy_sources or ())
+            continue
+        # Curated pages and older question files retain text-based scoring.
+        rule = q.type == "single" and len(q.gold_sources) == 2 and c.endswith(f"-{q.gold_sources[1]}-doc.md")
+        if rule or any(n and (n.lower() in body.lower() or n in c) for n in needles):
             ok += 1
     return ok / len(cites)
 

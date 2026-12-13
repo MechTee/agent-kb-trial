@@ -55,7 +55,7 @@ def _say(f: Fact, world: World) -> str:
         if a == "top_risk":
             return f"The biggest risk on {name} right now is {v}."
     if kind == "review":
-        return random.Random(f"{world.seed}:{f.id}").choice([
+        return random.Random(f"{world.seed}:{f.subject}").choice([
             f"The {name} is on {v}.",
             f"{v} works for everyone. That's our agreed day for the {name}.",
             f"We settled on {v} for the {name}.",
