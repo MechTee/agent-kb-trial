@@ -137,9 +137,9 @@ class _Builder:
         # Keep hard-mode extras and structural scene choices off the world stream.
         self.difficulty = difficulty
         self.h = random.Random(seed * 7919 + 13) if difficulty == "hard" else None
-        self.s = random.Random(seed * 104729 + 17) if difficulty == "structural" else None
+        self.scene_rng = random.Random(seed * 104729 + 17) if difficulty == "structural" else None
         self.rates = rates
-        self.implicit_closures: Dict[str, Fact] = {}  # closure fact id -> original item description
+        self.implicit_closures: Dict[str, Fact] = {}  # closure fact id -> original item fact
         self.seed, self.weeks = seed, weeks
         names = [f"{a} {b}" for a in FIRST for b in LAST]
         self.r.shuffle(names)
@@ -189,11 +189,12 @@ class _Builder:
     def build(self) -> World:
         r = self.r
         projects = list(self.projects)
+        structural = self.difficulty == "structural"
         # Week 1: kickoff docs establish stable facts for every project.
         for i, p in enumerate(projects):
             members = self.team(4)
             # Structural syncs come after their charters, including in the first week.
-            week, weekday = (1, 0) if self.s is not None else (1 + i % 2, i % 5)
+            week, weekday = (1, 0) if structural else (1 + i % 2, i % 5)
             src = self.source(week, "doc", f"Project charter: {p}", p, members, weekday=weekday)
             self.fact(src, f"project:{p}", "client", self.projects[p]["client"])
             self.fact(src, f"project:{p}", "owner", members[0])
@@ -217,10 +218,10 @@ class _Builder:
                 owner = self.current[(f"project:{p}", "owner")].value
                 if owner not in attendees:
                     attendees[0] = owner
-                elif self.s is not None:
+                elif structural:
                     attendees.remove(owner)
                     attendees.insert(0, owner)
-                weekday = r.randint(1 if self.s is not None else 0, 4)
+                weekday = r.randint(1 if structural else 0, 4)
                 src = self.source(week, "meeting", f"{p} weekly sync", p, attendees, weekday=weekday)
                 roll = r.random()
                 if roll < 0.18 and week > 3:
@@ -233,18 +234,18 @@ class _Builder:
                 elif roll < 0.48 and week > 4:
                     self.fact(src, f"project:{p}", "cloud", r.choice(CLOUD))
                 # In structural mode only items that predate the meeting can be closed.
-                if self.s is not None:
+                if structural:
                     self._close_actions(src)
                 for _ in range(r.randint(0, 2)):
                     action_counter += 1
                     aid = f"action:A{action_counter:03d}"
                     who = r.choice(attendees)
-                    if self.s is None:
+                    if not structural:
                         who = who.split()[0]
                     self.fact(src, aid, "item", f"{who} to {r.choice(_ACTION_TASKS)}")
                     self.fact(src, aid, "project", p)
                     self.fact(src, aid, "state", "open")
-                if self.s is None:
+                if not structural:
                     self._close_actions(src)
                 if self.difficulty == "hard":
                     self._rumour(src, p, attendees)
@@ -252,7 +253,7 @@ class _Builder:
             for _ in range(r.randint(2, 4)):
                 who = r.choice(list(self.people))
                 kind = r.choice(["email", "chat"])
-                recipient = self.team(1) if self.s is None else [r.choice([p for p in self.people if p != who])]
+                recipient = [r.choice([p for p in self.people if p != who])] if structural else self.team(1)
                 src = self.source(week, kind, f"Note about {who.split()[0]}", None, [who] + recipient,
                                   weekday=r.randint(0, 4))
                 attr = r.choice(["role", "location", "role"])
@@ -274,32 +275,32 @@ class _Builder:
         return World(seed=self.seed, weeks=self.weeks, people=self.people, clients=self.clients,
                      projects=self.projects, facts=self.facts, sources=self.sources, never_stated=never,
                      difficulty=self.difficulty, rates=self.rates,
-                     scenes=self._scenes() if self.s is not None else {})
+                     scenes=self._scenes() if structural else {})
 
     def _close_actions(self, src: Source) -> None:
         open_items = [subj for (subj, attr), f in self.current.items()
                       if attr == "state" and f.value == "open" and self.current[(subj, "project")].value == src.project]
         picked = self.r.sample(open_items, k=min(len(open_items), self.r.randint(0, 2)))
         # Count before any closures in this source, including items with an identical owner and task.
-        if self.s is not None and picked:
+        if not picked:
+            return
+        if self.difficulty == "structural":
             descriptions = Counter(self.current[(subj, "item")].value for subj in open_items)
         for subj in picked:
             done = self.fact(src, subj, "state", "done")
-            if self.s is not None:
+            if self.difficulty == "structural":
                 item = self.current[(subj, "item")]
-                if descriptions[item.value] == 1 and self.s.random() < 0.5:
+                if descriptions[item.value] == 1 and self.scene_rng.random() < 0.5:
                     self.implicit_closures[done.id] = item
 
     # -- structural mode ----------------------------------------------------
     def _scenes(self) -> Dict[str, List[Turn]]:
-        split = set()
         rate = self.rates["split_facts"]
-        if rate:
-            candidates = [f for f in self.facts if f.attribute == "go_live"]
-            split = {f.id for f in candidates if self.s.random() < rate}
-            if candidates and not split:
-                # The feature must still occur on a small corpus at a positive rate.
-                split.add(candidates[0].id)
+        candidates = [f for f in self.facts if f.attribute == "go_live"]
+        split = {f.id for f in candidates if self.scene_rng.random() < rate}
+        if not split:
+            # Even a one-project corpus must have a split fact.
+            split.add(candidates[0].id)
         facts = {f.id: f for f in self.facts}
         scenes = {}
         for src in self.sources:
@@ -309,7 +310,7 @@ class _Builder:
                 f = facts[fid]
                 if fid in split:
                     date = dt.date.fromisoformat(f.value)
-                    other_date = date + dt.timedelta(weeks=self.s.choice((-1, 1)))
+                    other_date = date + dt.timedelta(weeks=self.scene_rng.choice((-1, 1)))
                     options = sorted([f.value, other_date.isoformat()])
                     index = len(turns)
                     turns.extend([
@@ -389,8 +390,8 @@ def generate(seed: int = 1, weeks: int = 26, n_people: int = 40, n_clients: int 
         for name, rate in (rates or {}).items():
             if name not in effective:
                 raise ValueError(f"unknown feature rate: {name}")
-            if type(rate) not in (int, float) or not 0 <= rate <= 1:
-                raise ValueError(f"rate {name} must be a number from 0 to 1")
+            if type(rate) not in (int, float) or not 0 < rate <= 1:
+                raise ValueError(f"rate {name} must be a number greater than 0 and at most 1")
             effective[name] = float(rate)
     elif rates is not None:
         raise ValueError("feature rates require structural mode")

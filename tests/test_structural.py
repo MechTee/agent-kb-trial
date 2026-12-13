@@ -10,9 +10,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kbtrial import judge, questions, render, world
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from kbtrial import judge, questions, render, world  # noqa: E402
+
 # Captured by running gen at the unmodified base 44be00b, not from structural code.
 LEGACY_HASHES = {
     "basic": (
@@ -193,7 +195,7 @@ class StructuralCorpusTest(unittest.TestCase):
             root = Path(tmp)
             rates = root / "requested.json"
             rates.write_text('{"split_facts": 1}', encoding="utf-8")
-            corpus, regenerated, disabled = (root / name for name in ("all", "again", "none"))
+            corpus, regenerated, minimal = (root / name for name in ("all", "again", "minimal"))
             gen(corpus, "structural", "--rates", rates)
             saved = corpus / "rates.json"
             self.assertEqual(json.loads(saved.read_text(encoding="utf-8")), {"split_facts": 1})
@@ -208,15 +210,26 @@ class StructuralCorpusTest(unittest.TestCase):
                              {p: b for p, b in corpus_files(regenerated).items() if p.name != "questions.jsonl"})
             self.assertEqual(corpus_files(corpus), corpus_files(regenerated))
 
-            rates.write_text('{"split_facts": 0}', encoding="utf-8")
-            gen(disabled, "structural", "--rates", rates)
+            rates.write_text('{"split_facts": 1e-12}', encoding="utf-8")
+            gen(minimal, "structural", "--rates", rates)
             ledger = rows(corpus / "ledger.jsonl")
-            self.assertEqual(ledger, rows(disabled / "ledger.jsonl"))
+            self.assertEqual(ledger, rows(minimal / "ledger.jsonl"))
             split_ids = {fid for turns in load_meta(corpus)["scenes"].values() for t in turns
                          if t["kind"] == "decision" for fid in t["fact_ids"]}
             self.assertEqual(split_ids, {f["id"] for f in ledger if f["attribute"] == "go_live"})
-            self.assertFalse(any(t["kind"] == "decision" for turns in load_meta(disabled)["scenes"].values()
-                                 for t in turns))
+            self.assertEqual(sum(t["kind"] == "decision" for turns in load_meta(minimal)["scenes"].values()
+                                 for t in turns), 1)
+
+    def test_future_changes_do_not_disqualify_a_single_at_the_checkpoint(self):
+        facts = [
+            world.Fact("F1", 1, "2026-01-05", "person:Anna Brandt", "location", "Berlin", "S1"),
+            world.Fact("F2", 5, "2026-02-02", "person:Anna Brandt", "location", "Munich", "S2"),
+            world.Fact("F3", 5, "2026-02-03", "person:Anna Brandt", "location", "Hamburg", "S3"),
+        ]
+        w = world.World(seed=1, weeks=5, people={"Anna Brandt": {}}, clients={}, projects={},
+                        facts=facts, sources=[], never_stated=[], difficulty="structural")
+        singles = [q for q in questions.generate(w, checkpoints=(4, 5)) if q.type == "single"]
+        self.assertEqual([(q.checkpoint, q.gold, q.gold_sources) for q in singles], [(4, "Berlin", ["S1"])])
 
     def test_positive_rate_can_split_the_only_go_live(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -242,9 +255,10 @@ class StructuralCorpusTest(unittest.TestCase):
             for content, message in (
                 ("null", "JSON object"),
                 ('{"unknown": 0.1}', "unknown feature rate"),
-                ('{"split_facts": true}', "must be a number from 0 to 1"),
-                ('{"split_facts": NaN}', "must be a number from 0 to 1"),
-                ('{"split_facts": 1.1}', "must be a number from 0 to 1"),
+                ('{"split_facts": true}', "must be a number"),
+                ('{"split_facts": NaN}', "must be a number"),
+                ('{"split_facts": 0}', "greater than 0"),
+                ('{"split_facts": 1.1}', "at most 1"),
             ):
                 with self.subTest(content=content):
                     rates.write_text(content, encoding="utf-8")

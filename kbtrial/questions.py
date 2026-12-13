@@ -102,7 +102,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
     checkpoints = [c for c in checkpoints if c <= world.weeks] or [world.weeks]
     pools: Dict[str, List[Question]] = defaultdict(list)
 
-    hard = getattr(world, "difficulty", "basic") == "hard"
+    hard = world.difficulty == "hard"
     structural = world.difficulty == "structural"
 
     def q(t, cp, text, gold, aliases=(), sources=(), abstain=False):
@@ -113,12 +113,13 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                                  aliases=aliases, gold_sources=list(sources), abstain=abstain))
 
     for (subj, attr), h in hist.items():
-        if attr not in ATTR_TEXT or _ambiguous(h):
+        if attr not in ATTR_TEXT or (not structural and _ambiguous(h)):
             continue
         name = subj.split(":", 1)[1]
         for cp in checkpoints:
             known = [f for f in h if f.week <= cp]
-            if not known:
+            # A later change must not disqualify an unambiguous single at this checkpoint.
+            if not known or (structural and _ambiguous(known)):
                 continue
             cur = known[-1]
             text = ATTR_TEXT[attr].format(name=name)
@@ -184,6 +185,8 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
     def uses_split(x):
         return any((sid, x.gold) in split_evidence for sid in x.gold_sources)
 
+    need_split = bool(split_evidence)
+
     total = sum(TYPES.values())
     out: List[Question] = []
     for t, share in TYPES.items():
@@ -199,15 +202,14 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             for cp in checkpoints:
                 if by_cp[cp] and len(picked) < want:
                     picked.append(by_cp[cp].pop())
-        if split_evidence and t in VALUE_TYPES:
-            if any(uses_split(x) for x in picked):
-                split_evidence.clear()
-            else:
+        if need_split and t in VALUE_TYPES:
+            need_split = not any(uses_split(x) for x in picked)
+            if need_split:
                 for i, x in enumerate(picked):
                     candidate = next((y for y in by_cp[x.checkpoint] if uses_split(y)), None)
                     if candidate is not None:
                         picked[i] = candidate
-                        split_evidence.clear()
+                        need_split = False
                         break
         out.extend(picked)
     r.shuffle(out)
