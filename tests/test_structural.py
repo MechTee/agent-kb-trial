@@ -80,6 +80,136 @@ class LegacyCorpusTest(unittest.TestCase):
 
 
 class StructuralCorpusTest(unittest.TestCase):
+    def test_signed_terms_link_to_one_kickoff_and_joint_minutes_attribute_both_risks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rates = Path(tmp) / "requested.json"
+            rates.write_text('{"implicit_linking": 1, "multi_project_meetings": 1}', encoding="utf-8")
+            corpus = Path(tmp) / "out"
+            gen(corpus, "structural", "--rates", rates)
+            meta = load_meta(corpus)
+            ledger = {f["id"]: f for f in rows(corpus / "ledger.jsonl")}
+            charters = [s for s in meta["sources"] if s["kind"] == "doc" and s["project"]]
+            contracts = [s for s in meta["sources"] if s["kind"] == "contract"]
+            self.assertEqual(len(contracts), len(meta["projects"]))
+            for src in contracts:
+                body = source_text(corpus, src)
+                self.assertNotIn(src["project"], body)
+                slot = re.search(r"\d\d:\d\d kickoff", body)[0]
+                charter, = [s for s in charters if slot in source_text(corpus, s)]
+                term, = [ledger[fid] for fid in src["facts"]]
+                self.assertEqual(term["subject"], "project:" + charter["project"])
+                self.assertIn(term["value"], body)
+                self.assertLessEqual(charter["week"], src["week"])
+            pairs = []
+            for src in meta["sources"]:
+                if src["kind"] != "meeting":
+                    continue
+                risks = [ledger[fid] for fid in src["facts"] if ledger[fid]["attribute"] == "top_risk"]
+                if len(risks) < 2:
+                    continue
+                pairs.append({risk["subject"] for risk in risks})
+                self.assertEqual(len(pairs[-1]), 2)
+                for risk in risks:
+                    project = risk["subject"].removeprefix("project:")
+                    self.assertIn(f"risk on {project} right now is {risk['value']}.", source_text(corpus, src))
+                    self.assertEqual((risk["source"], risk["authority"]), (src["id"], "confirmed_minutes"))
+            self.assertEqual(len(pairs), len(charters) // 2)
+
+    def test_directory_replies_need_the_earlier_message_in_both_channels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rates = root / "requested.json"
+            rates.write_text('{"threads": 1, "late_arrival": 1}', encoding="utf-8")
+            corpus, run = root / "out", root / "run"
+            gen(corpus, "structural", "--rates", rates, "--questions", 2000)
+            meta = load_meta(corpus)
+            sources = {s["id"]: s for s in meta["sources"]}
+            qs = questions.load(corpus / "questions.jsonl")
+            replies = {}
+            for f in rows(corpus / "ledger.jsonl"):
+                if not f["subject"].startswith("person:"):
+                    continue
+                reply = sources[f["source"]]
+                turn, = meta["scenes"][reply["id"]]
+                request = sources[turn["referents"]["source"]]
+                self.assertEqual(request["kind"], reply["kind"])
+                self.assertLessEqual(request["week"], reply["week"])
+                self.assertLess((request["date"], request["id"]), (reply["date"], reply["id"]))
+                self.assertEqual(request["people"], reply["people"][::-1])
+                self.assertEqual(f["subject"], "person:" + reply["people"][0])
+                prompt, answer = source_text(corpus, request), source_text(corpus, reply)
+                self.assertIn(request["id"], answer)
+                quote = re.search(r"^> (.+)$", answer, re.M)[1]
+                self.assertIn(quote, prompt)
+                self.assertIn(f["attribute"], prompt)
+                choices = re.search(r"Options: (.+?) or (.+?)\?", prompt).groups()
+                self.assertNotEqual(*choices)
+                self.assertNotIn(f["value"], answer)
+                choice = re.search(r"the (first|second) one", answer)[1]
+                self.assertEqual(choices[choice == "second"], f["value"])
+                replies[reply["id"]] = request["id"]
+            self.assertEqual({sources[sid]["kind"] for sid in replies}, {"email", "chat"})
+            linked = [q for q in qs if q.type in questions.VALUE_TYPES and q.gold_sources[0] in replies]
+            self.assertTrue(linked)
+            for q in linked:
+                sid = q.gold_sources[0]
+                self.assertEqual(q.gold_sources, [sid, replies[sid]])
+                self.assertLessEqual(sources[sid]["week"], q.checkpoint)
+            q = linked[0]
+            cli("build", "--corpus", corpus, "--arm", "R0", "--harness", "fake", "--run-dir", run,
+                "--checkpoints", q.checkpoint)
+            paths = [next((corpus / "sources").rglob(f"*-{sid}-*.md")).relative_to(corpus).as_posix()
+                     for sid in q.gold_sources]
+            self.assertEqual(judge.citation_support(run, q, {"citations": paths}), 1)
+
+    def test_forwards_and_near_duplicates_keep_the_original_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rates = root / "requested.json"
+            rates.write_text('{"duplicates": 1, "late_arrival": 1}', encoding="utf-8")
+            corpus = root / "out"
+            gen(corpus, "structural", "--rates", rates, "--questions", 2000)
+            meta = load_meta(corpus)
+            sources = {s["id"]: s for s in meta["sources"]}
+            qs = questions.load(corpus / "questions.jsonl")
+            ledger = rows(corpus / "ledger.jsonl")
+            texts = {sid: source_text(corpus, s) for sid, s in sources.items()}
+            for client in meta["clients"]:
+                fact, = [f for f in ledger if f["subject"] == "client:" + client]
+                original = sources[fact["source"]]
+                copies = [sources[sid] for sid, body in texts.items() if sid != original["id"]
+                          and client in body and fact["value"] in body and "account lead" in body]
+                self.assertEqual({s["kind"] for s in copies}, {"email", "forwarded_email"})
+                for copy in copies:
+                    self.assertLess(original["date"], copy["date"])
+                    self.assertLessEqual(original["week"], copy["week"])
+                    self.assertFalse(copy["facts"])
+                    turn, = meta["scenes"][copy["id"]]
+                    self.assertEqual(turn["referents"]["source"], original["id"])
+                    if copy["kind"] == "forwarded_email":
+                        line = source_text(corpus, original).splitlines()[-1]
+                        self.assertIn("> " + line, source_text(corpus, copy))
+                asked = [q for q in qs if q.type == "provenance" and f"account lead for {client}?" in q.text
+                         and q.checkpoint >= max(s["week"] for s in copies)]
+                self.assertTrue(asked)
+                for q in asked:
+                    self.assertEqual((q.gold, q.gold_sources), (original["id"], [original["id"]]))
+                    for copy in copies:
+                        self.assertFalse(judge.rule_correct(q, {"answer": copy["id"]}))
+
+    def test_link_rates_can_be_disabled_or_cover_each_eligible_feature(self):
+        for rate in (0, 1e-12):
+            rates = dict.fromkeys(("implicit_linking", "multi_project_meetings", "threads", "duplicates"), rate)
+            w = world.generate(seed=2, weeks=4, n_projects=4, difficulty="structural", rates=rates)
+            kinds = {t.kind for turns in w.scenes.values() for t in turns}
+            for kind in ("terms", "reply", "forward", "near_duplicate"):
+                self.assertEqual(kind in kinds, bool(rate), kind)
+            risks = {f.id for f in w.facts if f.attribute == "top_risk"}
+            self.assertEqual(any(len(risks.intersection(s.facts)) == 2 for s in w.sources), bool(rate))
+            originals = {t.referents["source"] for turns in w.scenes.values() for t in turns if t.kind == "forward"}
+            self.assertEqual(any(q.type == "provenance" and q.gold in originals
+                                 for q in questions.generate(w, n=50)), bool(rate))
+
     def test_tentative_days_are_discussed_but_never_enter_the_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -340,6 +470,7 @@ class StructuralCorpusTest(unittest.TestCase):
             sources = load_meta(corpus)["sources"]
             rule = next(s["id"] for s in sources if s["title"] == "How we work")
             contract = next(s["id"] for s in sources if s["kind"] == "contract")
+            charter = next(s["id"] for s in sources if s["kind"] == "doc" and s["project"])
             intro = next(s["id"] for s in sources if s["title"].startswith("Introduction:"))
 
             def cite(sid):
@@ -347,7 +478,8 @@ class StructuralCorpusTest(unittest.TestCase):
 
             qs = questions.load(corpus / "questions.jsonl")
             term, = [q for q in qs if q.type == "single" and "support window" in q.text]
-            self.assertEqual(term.gold_sources, [contract, rule])
+            self.assertEqual(term.gold_sources, [contract, rule, charter])
+            self.assertEqual(judge.citation_support(run, term, {"citations": [cite(charter)]}), 1)
             self.assertEqual(judge.citation_support(run, term, {"citations": [cite(contract), cite(rule)]}), 1)
             self.assertEqual(judge.citation_support(run, term, {"citations": [cite(contract), cite(intro)]}), 0.5)
             early, late = [q for q in qs if q.type == "single" and "programming language" in q.text]
@@ -559,7 +691,8 @@ class StructuralCorpusTest(unittest.TestCase):
             saved = corpus / "rates.json"
             self.assertEqual(json.loads(saved.read_text(encoding="utf-8")),
                              {"split_facts": 1, "late_arrival": 0.2, "conflicts": 0.2, "corrections": 0.2,
-                              "tentative_statements": 0.2})
+                              "tentative_statements": 0.2, "implicit_linking": 0.2, "multi_project_meetings": 0.2,
+                              "threads": 0.2, "duplicates": 0.2})
             gen(regenerated, "structural", "--rates", saved)
             self.assertEqual(corpus_files(corpus), corpus_files(regenerated))
 

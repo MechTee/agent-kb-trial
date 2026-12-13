@@ -154,6 +154,8 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                      if turn.kind == "proposal" and turn.options for fid in turn.fact_ids}
     split_evidence = set()
     conflict_week = {}
+    context = {}
+    repeated_from = {}
     rejected = defaultdict(set)
     rule_source = None
     tentative = []
@@ -167,6 +169,13 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                     rejected[f.attribute].update((option, date_alias(dt.date.fromisoformat(option))))
         for src in world.sources:
             for t in world.scenes[src.id]:
+                if t.kind in ("forward", "near_duplicate"):
+                    original = t.referents["source"]
+                    repeated_from[original] = min(src.week, repeated_from.get(original, src.week))
+                if t.kind in ("terms", "reply"):
+                    context[t.fact_ids[0]] = t.referents["source"]
+                if t.kind == "request":
+                    rejected[t.referents["attribute"]].update(t.options)
                 if t.kind == "authority_rule":
                     rule_source = src.id
                 if t.kind == "tentative":
@@ -179,6 +188,12 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                     conflict_week[f.id] = src.week
                 if t.options[0] != f.value:
                     rejected[f.attribute].add(t.options[0])
+
+    def evidence(f):
+        sources = [f.source]
+        if f.id in context:
+            sources.append(context[f.id])
+        return sources
 
     def q(t, cp, text, gold, aliases=(), sources=(), abstain=False, kind="", proposals=()):
         aliases = list(aliases)
@@ -199,12 +214,12 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             cur = known[-1]
             text = ATTR_TEXT[attr].format(name=name)
             if len(known) == 1 and (structural or len(h) == 1):
-                sources = [cur.source]
+                sources = evidence(cur)
                 if cur.id in conflict_week and conflict_week[cur.id] <= cp:
-                    sources.append(rule_source)
+                    sources.insert(1, rule_source)
                 q("single", cp, text, cur.value, cur.aliases, sources)
             elif len(known) >= 2:
-                q("update", cp, text + " (current value)", cur.value, cur.aliases, [cur.source])
+                q("update", cp, text + " (current value)", cur.value, cur.aliases, evidence(cur))
                 # Preserve a historical split before sampling discards all but one past date.
                 split_history = [f for f in known[:-1] if f.id in split_options] if attr == "go_live" and split_options else []
                 old = r.choice(split_history) if split_history else known[r.randrange(len(known) - 1)]
@@ -213,7 +228,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                     # Ask just before the change, so late minutes can revise the same past answer.
                     nxt = known[known.index(old) + 1]
                     asked = (dt.date.fromisoformat(nxt.date) - dt.timedelta(days=1)).isoformat()
-                q("temporal", cp, f"{text[:-1]} as of {asked}?", old.value, old.aliases, [old.source])
+                q("temporal", cp, f"{text[:-1]} as of {asked}?", old.value, old.aliases, evidence(old))
             # provenance: which document first stated the current value
             first = next(f for f in known if f.value == cur.value)
             q("provenance", cp, f"Which source document first recorded that the answer to \"{text}\" is {cur.value}? Give its id or file.",
@@ -292,6 +307,8 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             need_split = not _prefer(picked, by_cp, uses_split)
         if t == "single" and conflict_week:
             _prefer(picked, by_cp, lambda x: rule_source in x.gold_sources, protect=uses_split)
+        if t == "provenance" and repeated_from:
+            _prefer(picked, by_cp, lambda x: x.gold in repeated_from and repeated_from[x.gold] <= x.checkpoint)
         if t == "abstention" and tentative:
             def undecided(x):
                 return x.abstention_kind == "undecided"

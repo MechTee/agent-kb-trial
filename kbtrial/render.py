@@ -185,7 +185,7 @@ def _scene(src: Source, world: World, facts: Dict[str, Fact]) -> str:
         lines.extend([f"Attendees: {', '.join(src.people)}", "", "## Transcript"])
     elif src.kind == "contract":
         lines.extend([f"Signed by: {', '.join(src.people)}", "", "## Service terms"])
-    elif src.kind in ("email", "chat"):
+    elif src.kind in ("email", "chat", "forwarded_email"):
         lines.extend([f"From: {src.people[0]}  ", f"To: {', '.join(src.people[1:])}"])
     else:
         lines.extend([f"Authors: {', '.join(src.people)}", "", "## Discussion and agreements"])
@@ -196,6 +196,29 @@ def _scene(src: Source, world: World, facts: Dict[str, Fact]) -> str:
             text = ("A decision binds only in a decision record or confirmed minutes. "
                     "A signed contract beats chat. A later correction replaces the earlier statement. "
                     "If we reverse a correction, the original value stands.")
+        elif t.kind == "kickoff":
+            text = f"These are the decisions from our {t.referents['time']} kickoff."
+        elif t.kind == "terms":
+            text = (f"For the project from the {t.referents['time']} kickoff on {t.referents['date']}, "
+                    f"the support window is {facts[t.fact_ids[0]].value}.")
+        elif t.kind in ("request", "reply"):
+            request = t if t.kind == "request" else world.scenes[t.referents["source"]][0]
+            question = f"Which entry should I use for your new {request.referents['attribute']}?"
+            if t.kind == "request":
+                text = f"{question} Options: {t.options[0]} or {t.options[1]}?"
+            else:
+                choice = ("first", "second")[request.options.index(facts[t.fact_ids[0]].value)]
+                lines.extend([f"In reply to {t.referents['source']}:", f"> {question}", ""])
+                text = f"Use the {choice} one."
+        elif t.kind in ("forward", "near_duplicate"):
+            original = facts[t.referents["original"]]
+            statement = _say(original, world)
+            if t.kind == "forward":
+                sender = world.scenes[t.referents["source"]][0].speaker
+                text = (f"Passing this along for the account handover.\n\n"
+                        f"Forwarded message from {sender} on {original.date}:\n> {sender}: {statement}")
+            else:
+                text = f"Adding the handover team to the original note. {statement}"
         elif t.kind in ("claim", "conflict"):
             attr = facts[t.referents["fact"]].attribute
             label = {"support_window": "support window", "tech_stack": "language", "cloud": "hosting"}[attr]

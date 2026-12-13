@@ -165,7 +165,7 @@ def multi_value(q: qmod.Question, a: Dict) -> bool:
 
 
 def citation_support(run_dir: Path, q: qmod.Question, a: Dict) -> Optional[float]:
-    """Share of checkpoint citations supporting the value, its provenance or the applicable authority rule."""
+    """Share of checkpoint citations supporting the value, its provenance or the required context."""
     cites = [c for c in a.get("citations", []) if isinstance(c, str) and c.strip()]
     if not cites or q.abstain:
         return None
@@ -179,10 +179,12 @@ def citation_support(run_dir: Path, q: qmod.Question, a: Dict) -> Optional[float
         except subprocess.CalledProcessError:
             continue
         needles = q.gold_sources if q.type == "provenance" else [q.gold] + q.aliases
-        # A contested single lists the binding source first, then the rule
-        # document. Only the latter supports the choice without naming the value.
-        rule = q.type == "single" and len(q.gold_sources) == 2 and c.endswith(f"-{q.gold_sources[1]}-doc.md")
-        if rule or any(n and (n.lower() in body.lower() or n in c) for n in needles):
+        # A linked reply may state only "the second one". Its prompt, a
+        # charter and the authority rule can also support a gold without naming it.
+        linked = (q.type in ("single", "update", "temporal") and len(q.gold_sources) > 1
+                  and any(c.endswith(f"-{sid}-{kind}.md") for sid in q.gold_sources
+                          for kind in ("doc", "email", "chat")))
+        if linked or any(n and (n.lower() in body.lower() or n in c) for n in needles):
             ok += 1
     return ok / len(cites)
 

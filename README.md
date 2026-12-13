@@ -67,6 +67,18 @@ Pass `--rates FILE` to change the defaults, e.g. `{"split_facts": 0.5, "late_arr
 - `tentative_statements` defaults to `0.20` per project and accepts `0` to `1` inclusive.
   Each positive rate selects at least one project. Charters give a day for one of three reviews.
   Selected projects discuss a possible day for a second without deciding it. The rest go unmentioned.
+- `implicit_linking`, `multi_project_meetings`, `threads` and `duplicates` each default to `0.20`.
+  Set a rate to `0` to disable it, or up to `1` to select all eligible cases. A positive rate selects
+  at least one case where possible:
+  - Per project, signed terms omit the project name and refer to a unique kickoff time in the charter.
+  - Per disjoint project pair, confirmed minutes record both projects' top risks.
+  - Per directory note in each channel (chat and email), the reply quotes a question and selects
+    an option from the earlier message. The two arrive together.
+  - Per client introduction, a forward and a near-duplicate repeat the account lead without adding
+    ledger entries. Provenance asks for the original introduction, not a copy.
+
+Value questions include the charter or earlier message needed to interpret a linked source in
+`gold_sources`. Provenance questions still list only the source that first established the answer.
 
 Structural abstentions distinguish `never_mentioned` from `undecided`. The latter keep the proposed
 values in the question file and audit sheet, not the ledger. The rule judge accepts abstention, an
