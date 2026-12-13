@@ -44,7 +44,8 @@ START = dt.date(2026, 1, 5)  # a Monday
 
 _ACTION_TASKS = ["send the estimate", "update the test plan", "book the workshop", "review the contract",
                  "fix the build", "draft the cutover plan", "clarify the data model"]
-_DEFAULT_RATES = {"split_facts": 0.35, "late_arrival": 0.20, "conflicts": 0.20, "corrections": 0.20}
+_DEFAULT_RATES = {"split_facts": 0.35, "late_arrival": 0.20, "conflicts": 0.20, "corrections": 0.20,
+                  "tentative_statements": 0.20}
 _SUPPORT_WINDOWS = ["weekday mornings", "weekends only", "business hours", "around the clock"]
 _AUTHORITY = {"doc": "decision_record", "decision": "decision_record", "meeting": "confirmed_minutes",
               "contract": "signed_contract"}
@@ -342,13 +343,14 @@ class _Builder:
 
         if structural:
             self._authority_sources()
+            never = self._review_days()
             # Person notes within a week are not necessarily generated in event order.
             self.current.clear()
             for f in sorted(self.facts, key=lambda f: (f.date, f.id)):
                 self._record(f)
-
-        never = [{"subject": f"client:{c}", "attribute": "budget"} for c in self.clients]
-        never += [{"subject": f"project:{p}", "attribute": "sponsor"} for p in projects[:4]]
+        else:
+            never = [{"subject": f"client:{c}", "attribute": "budget"} for c in self.clients]
+            never += [{"subject": f"project:{p}", "attribute": "sponsor"} for p in projects[:4]]
         return World(seed=self.seed, weeks=self.weeks, people=self.people, clients=self.clients,
                      projects=self.projects, facts=self.facts, sources=self.sources, never_stated=never,
                      difficulty=self.difficulty, rates=self.rates,
@@ -431,6 +433,25 @@ class _Builder:
             self._statement(chat, "support_window", alternative)
             meeting = self.source(week, "discussion", f"Unconfirmed meeting notes: {p}", p, people, weekday=3)
             self._statement(meeting, "tech_stack", other)
+
+    def _review_days(self) -> List[Dict[str, str]]:
+        """Vary which reviews have a decision, a suggestion or no day mentioned at all."""
+        rng = random.Random(self.seed * 65551 + 37)
+        tentative = self._selected(rng, "tentative_statements")
+        never = []
+        for src in self.sources:
+            if src.kind != "doc" or not src.project:
+                continue
+            reviews = [f"review:{topic} review for {src.project}" for topic in ("design", "security", "release")]
+            rng.shuffle(reviews)
+            day, suggestion = rng.sample(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], 2)
+            self.fact(src, reviews.pop(), "review_day", day)
+            if src.project in tentative:
+                ref = {"subject": reviews.pop(), "attribute": "review_day"}
+                self.statements.setdefault(src.id, []).append(
+                    Turn(src.people[1], "tentative", referents=ref, options=[suggestion]))
+            never.extend({"subject": review, "attribute": "review_day"} for review in reviews)
+        return never
 
     def _scenes(self) -> Dict[str, List[Turn]]:
         rate = self.rates["split_facts"]

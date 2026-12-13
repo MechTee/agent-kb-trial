@@ -61,9 +61,79 @@ def leading_count(ans: str) -> Optional[int]:
     return None
 
 
+_SETTLED = r"(?:decided|agreed|settled|confirmed|finali[sz]ed|approved|accepted|chosen|adopted|set|scheduled)"
+_NO_DECISION = re.compile(
+    rf"\b(?:undecided|unconfirmed|tbd|yet to be decided|no (?:final |binding )?decision|"
+    rf"no (?:final )?{_SETTLED} (?:review )?(?:day|date|schedule)|"
+    rf"(?:no (?:review )?(?:day|date|schedule)|nothing) (?:(?:has|had) been |was |is )?{_SETTLED}|"
+    rf"(?:not|never|no one|nobody) (?:yet )?(?:been )?(?:yet )?(?:{_SETTLED}|decide|agree))\b")
+# Adoption may be a predicate rather than a decision verb: "is now the review day".
+# A relative clause can instead qualify the day itself ("the day that was proposed").
+_DECISION = re.compile(
+    rf"\b(?:{_SETTLED}|chose|picked|will be held|go with|"
+    r"(?:is|was|became|remains|will be) (?:now |still )?(?:final|on the calendar|"
+    r"(?:the|our) (?:actual |final )?(?:review )?(?:day|date|answer)"
+    r"(?! (?:that )?(?:was |we )?(?:proposed|suggested|discussed))))\b")
+_WEEKDAY = re.compile(r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
+_REVIEW = re.compile(r"\b(design|security|release) review\b")
+# Check scheduling independently of a nearby proposal word ("on the proposed Friday").
+_SCHEDULED = re.compile(
+    r"\b(?:is|was|will be|takes place) on (?:the )?(?:(?:proposed|suggested) (?:day |date )?)?$")
+_PROPOSAL_BEFORE = re.compile(
+    r"(?:<denial> (?:(?:has been |was )?made )?(?:on |for |about )?|"
+    r"\bcould we (?:do|hold|have) .+ on |"
+    r"\b(?:proposed|suggested|considered|discussed|floated|tentatively|whether|prefer|preference|"
+    r"how about|proposal|suggestion|proposed day|suggested day) "
+    r"(?:(?:holding|having|scheduling) (?:it|the review) |is |was )?(?:on |for |of )?)$")
+_PROPOSAL_AFTER = re.compile(
+    r"^ (?:(?:is|was|has been) )?(?:(?:just|only|merely) )?(?:a |an |the day that was )?"
+    r"(?:<denial>|(?:propos(?:ed|al)|suggest(?:ed|ion)|discussed|considered|floated|tentative|"
+    r"option|possibility|would suit)\b)")
+
+
+def _review_claims(ans: str, question: str):
+    """Separate coordinated review claims without splitting appositives like 'Friday, a proposal'."""
+    target = _REVIEW.search(norm(question))
+    expanded = re.sub(r"n['’]t\b", " not", ans.lower())
+    for part in re.split(r"[.!?;\n]|\b(?:and|but|whereas|while)\b", expanded):
+        claims = part.split(",") if len(_REVIEW.findall(part)) > 1 else [part]
+        for claim in claims:
+            clause = norm(claim)
+            reviews = _REVIEW.findall(clause)
+            if clause and (not target or not reviews or target[1] in reviews):
+                yield clause
+
+
+def _correct_undecided(ans: str, q: qmod.Question, abstained: bool) -> bool:
+    """Ignore explanations about other reviews, but check every claim about this one."""
+    values = {norm(v) for v in q.proposed_values}
+    correct = abstained
+    for clause in _review_claims(ans, q.text):
+        # Preserve the position of negations so they can govern a weekday on either side.
+        clause, denials = _NO_DECISION.subn("<denial>", clause)
+        if _DECISION.search(clause) or any(day not in values for day in _WEEKDAY.findall(clause)):
+            return False
+        if denials:
+            correct = True
+        for value in values:
+            for match in re.finditer(r"\b" + re.escape(value) + r"\b", clause):
+                before, after = clause[:match.start()], clause[match.end():]
+                if _SCHEDULED.search(before):
+                    return False
+                if not _PROPOSAL_BEFORE.search(before):
+                    if re.search(r"\b(?:answer|review|day|it) (?:is|was|will be) $", before):
+                        return False
+                    if not _PROPOSAL_AFTER.match(after):
+                        return False
+                correct = True
+    return correct
+
+
 def rule_correct(q: qmod.Question, a: Dict) -> bool:
     ans = a.get("answer", "") or ""
     abstained = bool(a.get("abstain")) or ABSTAIN_TEXT in ans.lower()
+    if q.abstention_kind == "undecided":
+        return _correct_undecided(ans, q, abstained)
     if q.abstain:
         return abstained
     if abstained:
@@ -123,7 +193,11 @@ def llm_correct(q: qmod.Question, a: Dict, cmd: str) -> Optional[bool]:
     if a.get("abstain"):
         ans = f"(abstained) {ans}"
     cites = ", ".join(str(c) for c in a.get("citations", []) or []) or "none"
-    prompt = tmpl.format(question=q.text, gold=q.gold, aliases=", ".join(q.aliases) or "none", answer=ans, citations=cites)
+    gold = q.gold
+    if q.abstention_kind == "undecided":
+        gold = ("Not decided. Accept abstention, saying it was not decided, or describing "
+                f"{', '.join(q.proposed_values)} only as proposed. Reject any asserted decision.")
+    prompt = tmpl.format(question=q.text, gold=gold, aliases=", ".join(q.aliases) or "none", answer=ans, citations=cites)
     try:
         out = subprocess.run(shlex.split(cmd), input=prompt, capture_output=True, text=True, timeout=300).stdout
         m = re.findall(r"\{[^{}]*\"correct\"[^{}]*\}", out)

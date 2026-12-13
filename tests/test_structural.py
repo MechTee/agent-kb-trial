@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from kbtrial import judge, questions, render, world  # noqa: E402
+from kbtrial import audit, judge, questions, render, world  # noqa: E402
 
 # Captured by running gen at the unmodified base 44be00b, not from structural code.
 LEGACY_HASHES = {
@@ -80,6 +80,126 @@ class LegacyCorpusTest(unittest.TestCase):
 
 
 class StructuralCorpusTest(unittest.TestCase):
+    def test_tentative_days_are_discussed_but_never_enter_the_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rates = root / "requested.json"
+            ledgers = []
+            for rate in (0, 1):
+                rates.write_text(json.dumps({"tentative_statements": rate}), encoding="utf-8")
+                corpus = root / str(rate)
+                gen(corpus, "structural", "--rates", rates, "--questions", 500)
+                meta = load_meta(corpus)
+                ledger = rows(corpus / "ledger.jsonl")
+                ledgers.append(ledger)
+                decided = {(f["subject"], f["attribute"]) for f in ledger}
+                proposals = {}
+                wordings = set()
+                for source in meta["sources"]:
+                    sid = source["id"]
+                    for turn in meta["scenes"][sid]:
+                        if turn["kind"] != "tentative":
+                            continue
+                        ref = turn["referents"]
+                        subject = ref["subject"]
+                        self.assertNotIn((subject, ref["attribute"]), decided)
+                        self.assertFalse(turn["fact_ids"])
+                        name = subject.split(":", 1)[1]
+                        value, = turn["options"]
+                        line, = [line for line in source_text(corpus, source).splitlines() if name in line]
+                        self.assertIn(value, line)
+                        self.assertNotRegex(line.lower(), "rumour:|i heard|someone floated|not official yet")
+                        wordings.add(line.partition(": ")[2].replace(name, "_").replace(value, "_"))
+                        proposals[name] = (sid, source["week"], value)
+                self.assertEqual(len(proposals), rate * len(meta["projects"]))
+                if rate:
+                    self.assertGreater(len(wordings), 1)
+                abstentions = [q for q in questions.load(corpus / "questions.jsonl") if q.abstain]
+                kinds = {"never_mentioned", "undecided"} if rate else {"never_mentioned"}
+                self.assertEqual({q.abstention_kind for q in abstentions}, kinds)
+                for q in abstentions:
+                    self.assertEqual(q.type, "abstention")
+                    name = q.text.removeprefix("What day is the ").removesuffix("?")
+                    self.assertNotIn(("review:" + name, "review_day"), decided)
+                    if q.abstention_kind == "undecided":
+                        sid, week, value = proposals[name]
+                        self.assertLessEqual(week, q.checkpoint)
+                        self.assertEqual((q.gold_sources, q.proposed_values), ([sid], [value]))
+                    else:
+                        self.assertNotIn(name, proposals)
+                        self.assertFalse(q.proposed_values)
+                        self.assertTrue(any(f["attribute"] == "review_day" and f["week"] <= q.checkpoint
+                                            for f in ledger))
+            self.assertEqual(*ledgers)
+
+    def test_undecided_grading_distinguishes_a_tentative_statement_from_an_answer(self):
+        q = questions.Question("Q1", "abstention", 4, "What day is the design review?", "not in the knowledge base",
+                               abstain=True, abstention_kind="undecided", proposed_values=["Friday"])
+        for answer in ("Not in the knowledge base", "Not decided.", "Nothing has been decided yet.",
+                       "No final decision was made.", "The day is still undecided.", "Friday was proposed.",
+                       "The proposal was Friday, but nothing was agreed.", "Friday is only a suggestion.",
+                       "No decision yet; they suggested Friday.", "Friday (tentative)",
+                       "They proposed holding it on Friday, but nothing was decided.",
+                       "No day has been set; Anna asked whether Friday would work.",
+                       "The day has not been scheduled yet.", "It wasn't decided.", "It was never decided.",
+                       "TBD - only a preference for Friday was voiced.", "No day has been decided.",
+                       "The day is yet to be decided.", "They did not decide on a day.",
+                       "Friday is the day that was proposed, not agreed.", "The proposed day is Friday."):
+            with self.subTest(answer=answer):
+                self.assertTrue(judge.rule_correct(q, {"answer": answer}))
+        self.assertTrue(judge.rule_correct(q, {"abstain": True, "answer": ""}))
+        for answer in ("No review day has been set.", "There is no confirmed date.",
+                       "No agreed review day.", "A date hasn't been set yet."):
+            for flag in (False, True):
+                with self.subTest(answer=answer, abstain=flag):
+                    self.assertTrue(judge.rule_correct(q, {"answer": answer, "abstain": flag}))
+        for answer in ("Friday", "The review is on Friday.", "It was decided.", "Friday was approved.",
+                       "Not decided. The answer is Friday.", "Friday was proposed. We chose Friday.",
+                       "They proposed Friday and then approved it.", "Not in the knowledge base; Friday.",
+                       "Friday was proposed and accepted.", "Anna suggested Friday, and it was approved.",
+                       "Friday was proposed and the team agreed.", "Friday was suggested and confirmed at kickoff.",
+                       "The review is on Friday, proposed by Anna.", "Friday, an option the team accepted.",
+                       "No decision. The answer is Monday.", "Friday was proposed, but it is on Monday.",
+                       "Thursday, not yet confirmed.", "They approved the proposed Friday.",
+                       "No review day had been set, but the proposed Friday was approved.",
+                       "Friday was proposed and is now the review day.", "The proposed Friday is the review day.",
+                       "They suggested Friday. It became our review date.", "Friday was proposed and is final."):
+            with self.subTest(answer=answer):
+                self.assertFalse(judge.rule_correct(q, {"answer": answer}))
+        self.assertFalse(judge.rule_correct(q, {"answer": "Friday", "abstain": True}))
+        never = questions.Question("Q2", "abstention", 4, "What day is the release review?",
+                                   "not in the knowledge base", abstain=True, abstention_kind="never_mentioned")
+        self.assertFalse(judge.rule_correct(never, {"answer": "Not decided."}))
+
+    def test_undecided_grading_respects_negation_and_quoted_suggestions(self):
+        q = questions.Question("Q1", "abstention", 4, "What day is the design review for billing?",
+                               "not in the knowledge base", abstain=True, abstention_kind="undecided",
+                               proposed_values=["Friday"])
+        for answer in ("They have not decided on Friday.", "They have not confirmed Friday.",
+                       "No one decided on a review day.", "They haven't decided yet.",
+                       "They have not decided yet.", "They didn’t decide.", "They did not decide.",
+                       "No decision was made. Anna asked, 'How about Friday for the design review?'",
+                       "No decision. 'Could we do the design review for billing on Friday?'",
+                       "No decision. 'Friday would suit me for the design review. What does everyone think?'",
+                       "No decision. 'I'd prefer Friday for the design review, if that works for the team.'",
+                       "The design review is undecided. Monday is for the security review.",
+                       "The design review is undecided and the security review is on Monday.",
+                       "The security review is on Monday and the design review is undecided.",
+                       "The design review is undecided, Monday is for the security review.",
+                       "Monday was set for the security review, but nothing was decided for the design review."):
+            for flag in (False, True):
+                with self.subTest(answer=answer, abstain=flag):
+                    self.assertTrue(judge.rule_correct(q, {"answer": answer, "abstain": flag}))
+        for answer in ("The review will be on the proposed day, Friday.", "The review is on the proposed Friday.",
+                       "The design review is undecided. Monday is for the design review.",
+                       "The security review is undecided. Monday is for the design review.",
+                       "The security review is undecided and the design review is on Monday.",
+                       "The design review is undecided and the design review is on Monday.",
+                       "The security review is on Monday and the release review is undecided.",
+                       "Monday is for the security review.", "Friday was suggested. The review will be on Friday."):
+            with self.subTest(answer=answer):
+                self.assertFalse(judge.rule_correct(q, {"answer": answer}))
+
     def test_authority_rule_is_delivered_even_without_conflicts_or_corrections(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -438,7 +558,8 @@ class StructuralCorpusTest(unittest.TestCase):
             gen(corpus, "structural", "--rates", rates)
             saved = corpus / "rates.json"
             self.assertEqual(json.loads(saved.read_text(encoding="utf-8")),
-                             {"split_facts": 1, "late_arrival": 0.2, "conflicts": 0.2, "corrections": 0.2})
+                             {"split_facts": 1, "late_arrival": 0.2, "conflicts": 0.2, "corrections": 0.2,
+                              "tentative_statements": 0.2})
             gen(regenerated, "structural", "--rates", saved)
             self.assertEqual(corpus_files(corpus), corpus_files(regenerated))
 
@@ -714,6 +835,11 @@ class StructuralCorpusTest(unittest.TestCase):
             checked = rows(run_dir / "audit-fake.jsonl")
             self.assertTrue(checked)
             self.assertLessEqual({r["qid"] for r in checked}, {r["qid"] for r in answered})
+            undecided, = [q for q in questions.load(qfile) if q.abstention_kind == "undecided"]
+            sheet = rows(audit.write_sheet(run_dir, qfile, "fake", fraction=1))
+            row, = [r for r in sheet if r["qid"] == undecided.id]
+            self.assertEqual(row["abstention_kind"], "undecided")
+            self.assertEqual(row["proposed_values"], undecided.proposed_values)
             (health,) = rows(run_dir / "health.jsonl")
             self.assertEqual(health["week"], 4)
             self.assertGreater(health["fact_recall_all"], 0)
