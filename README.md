@@ -72,7 +72,7 @@ Pass `--rates FILE` to change the defaults, e.g. `{"split_facts": 0.5, "late_arr
   at least one case where possible:
   - Per project, signed terms omit the project name and refer to a unique kickoff time in the charter.
   - Per disjoint project pair, confirmed minutes record both projects' top risks.
-  - Per directory note in each channel (chat and email), the reply quotes a question and selects
+  - Per directory update in each channel (chat and email), the reply quotes a question and selects
     an option from the earlier message. The two arrive together.
   - Per client introduction, a forward and a near-duplicate repeat the account lead without adding
     ledger entries. Provenance asks for the original introduction, not a copy.

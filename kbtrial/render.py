@@ -199,7 +199,7 @@ def _scene(src: Source, world: World, facts: Dict[str, Fact]) -> str:
         elif t.kind == "kickoff":
             text = f"These are the decisions from our {t.referents['time']} kickoff."
         elif t.kind == "terms":
-            text = (f"For the project from the {t.referents['time']} kickoff on {t.referents['date']}, "
+            text = (f"For the project we kicked off at {t.referents['time']} on {t.referents['date']}, "
                     f"the support window is {facts[t.fact_ids[0]].value}.")
         elif t.kind in ("request", "reply"):
             request = t if t.kind == "request" else world.scenes[t.referents["source"]][0]
@@ -211,7 +211,7 @@ def _scene(src: Source, world: World, facts: Dict[str, Fact]) -> str:
                 lines.extend([f"In reply to {t.referents['source']}:", f"> {question}", ""])
                 text = f"Use the {choice} one."
         elif t.kind in ("forward", "near_duplicate"):
-            original = facts[t.referents["original"]]
+            original = facts[t.referents["original_fact"]]
             statement = _say(original, world)
             if t.kind == "forward":
                 sender = world.scenes[t.referents["source"]][0].speaker

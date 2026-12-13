@@ -154,7 +154,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                      if turn.kind == "proposal" and turn.options for fid in turn.fact_ids}
     split_evidence = set()
     conflict_week = {}
-    context = {}
+    context_by_fact = {}
     repeated_from = {}
     rejected = defaultdict(set)
     rule_source = None
@@ -173,7 +173,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                     original = t.referents["source"]
                     repeated_from[original] = min(src.week, repeated_from.get(original, src.week))
                 if t.kind in ("terms", "reply"):
-                    context[t.fact_ids[0]] = t.referents["source"]
+                    context_by_fact[t.fact_ids[0]] = t.referents["source"]
                 if t.kind == "request":
                     rejected[t.referents["attribute"]].update(t.options)
                 if t.kind == "authority_rule":
@@ -191,8 +191,8 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
 
     def evidence(f):
         sources = [f.source]
-        if f.id in context:
-            sources.append(context[f.id])
+        if f.id in context_by_fact:
+            sources.append(context_by_fact[f.id])
         return sources
 
     def q(t, cp, text, gold, aliases=(), sources=(), abstain=False, kind="", proposals=()):

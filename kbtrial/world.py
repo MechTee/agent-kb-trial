@@ -200,17 +200,21 @@ class _Builder:
         self.statements: Dict[str, List[Turn]] = {}
 
     # -- primitives -------------------------------------------------------
+    def _arrival(self, week: int, rng: Optional[random.Random]) -> int:
+        if rng is None or week == self.weeks:
+            return week
+        # Always draw both so raising the rate doesn't reschedule existing late sources.
+        late = rng.random() < self.rates["late_arrival"]
+        lag = rng.randint(1, 3)
+        return min(week + lag, self.weeks) if late else week
+
     def source(self, week: int, kind: str, title: str, project: Optional[str], people: List[str], weekday: int,
                *, arrival: Optional[int] = None) -> Source:
         self.n_src += 1
         d = week_date(week, weekday).isoformat()
-        if self.arrival_rng and arrival is None and week < self.weeks:
-            # Always draw both so raising the rate doesn't reschedule existing late sources.
-            late = self.arrival_rng.random() < self.rates["late_arrival"]
-            lag = self.arrival_rng.randint(1, 3)
-            if late:
-                arrival = min(week + lag, self.weeks)
-        s = Source(id=f"S{self.n_src:04d}", week=arrival or week, date=d, kind=kind, title=title,
+        if arrival is None:
+            arrival = self._arrival(week, self.arrival_rng)
+        s = Source(id=f"S{self.n_src:04d}", week=arrival, date=d, kind=kind, title=title,
                    project=project, people=people, facts=[])
         self.sources.append(s)
         return s
@@ -384,8 +388,8 @@ class _Builder:
     # -- structural mode ----------------------------------------------------
     def _selected(self, rng: random.Random, feature: str, candidates=None) -> set:
         rate = self.rates[feature]
-        draws = {p: rng.random() for p in (self.projects if candidates is None else candidates)}
-        selected = {p for p, draw in draws.items() if draw < rate}
+        draws = {key: rng.random() for key in (self.projects if candidates is None else candidates)}
+        selected = {key for key, draw in draws.items() if draw < rate}
         if draws and rate and not selected:
             selected.add(min(draws, key=draws.get))
         return selected
@@ -467,24 +471,27 @@ class _Builder:
                 continue
             attendees = list(dict.fromkeys(person for p in pair for person in self.projects[p]["members"].split(", ")))
             # Saturday follows all the regular syncs, so no two risk updates share an event date.
-            src = self.source(1, "meeting", "Confirmed minutes: portfolio risk review", pair[0], attendees, 5)
-            for project, risk in zip(pair, rng.sample(RISKS, 2)):
+            # Key optional sources by identity, not by position in the arrival stream.
+            pair_rng = random.Random(f"{self.seed}:minutes:{pair}")
+            src = self.source(1, "meeting", "Confirmed minutes: portfolio risk review", pair[0], attendees, 5,
+                              arrival=self._arrival(1, pair_rng))
+            for project, risk in zip(pair, pair_rng.sample(RISKS, 2)):
                 self.fact(src, f"project:{project}", "top_risk", risk)
 
     def _threads(self) -> None:
-        """Split directory notes into a question and its reply, delivered together."""
-        notes = {s.id: s for s in self.sources if s.kind in ("email", "chat")}
+        """Split directory updates into a question and its reply, delivered together."""
+        messages = {s.id: s for s in self.sources if s.kind in ("email", "chat")}
         channels = {"email": [], "chat": []}
         for f in self.facts:
             if f.subject.startswith("person:"):
-                channels[notes[f.source].kind].append(f)
+                channels[messages[f.source].kind].append(f)
         for kind, facts in channels.items():
             rng = random.Random(f"{self.seed}:threads:{kind}")
             selected = self._selected(rng, "threads", (f.id for f in facts))
             for f in facts:
                 if f.id not in selected:
                     continue
-                request = notes[f.source]
+                request = messages[f.source]
                 event = dt.date.fromisoformat(request.date)
                 week = (event - START).days // 7 + 1
                 request.title = "Directory update (09:00)"
@@ -514,9 +521,12 @@ class _Builder:
             colleague = rng.choice([p for p in self.people if p not in original.people])
             # Follow up next week, or over the weekend after the last possible introduction.
             week, day = (2, 0) if self.weeks > 1 else (1, 5)
-            forward = self.source(week, "forwarded_email", "Fwd: " + original.title, None, [recipient, colleague], day)
-            reminder = self.source(week, "email", "Re: " + original.title, None, [sender, recipient, colleague], day + 1)
-            ref = {"source": sid, "original": original.facts[0]}
+            arrivals = random.Random(f"{self.seed}:copies:{sid}")
+            forward = self.source(week, "forwarded_email", "Fwd: " + original.title, None, [recipient, colleague],
+                                  day, arrival=self._arrival(week, arrivals))
+            reminder = self.source(week, "email", "Re: " + original.title, None, [sender, recipient, colleague],
+                                   day + 1, arrival=self._arrival(week, arrivals))
+            ref = {"source": sid, "original_fact": original.facts[0]}
             self.statements[forward.id] = [Turn(recipient, "forward", referents=ref)]
             self.statements[reminder.id] = [Turn(sender, "near_duplicate", referents=ref)]
 

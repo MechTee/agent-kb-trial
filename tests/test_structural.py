@@ -80,10 +80,10 @@ class LegacyCorpusTest(unittest.TestCase):
 
 
 class StructuralCorpusTest(unittest.TestCase):
-    def test_signed_terms_link_to_one_kickoff_and_joint_minutes_attribute_both_risks(self):
+    def test_unnamed_signed_terms_match_exactly_one_charter(self):
         with tempfile.TemporaryDirectory() as tmp:
             rates = Path(tmp) / "requested.json"
-            rates.write_text('{"implicit_linking": 1, "multi_project_meetings": 1}', encoding="utf-8")
+            rates.write_text('{"implicit_linking": 1}', encoding="utf-8")
             corpus = Path(tmp) / "out"
             gen(corpus, "structural", "--rates", rates)
             meta = load_meta(corpus)
@@ -94,12 +94,21 @@ class StructuralCorpusTest(unittest.TestCase):
             for src in contracts:
                 body = source_text(corpus, src)
                 self.assertNotIn(src["project"], body)
-                slot = re.search(r"\d\d:\d\d kickoff", body)[0]
-                charter, = [s for s in charters if slot in source_text(corpus, s)]
+                slot = re.search(r"\d\d:\d\d", body)[0]
+                charter, = [s for s in charters if f"{slot} kickoff" in source_text(corpus, s)]
                 term, = [ledger[fid] for fid in src["facts"]]
                 self.assertEqual(term["subject"], "project:" + charter["project"])
                 self.assertIn(term["value"], body)
                 self.assertLessEqual(charter["week"], src["week"])
+
+    def test_joint_minutes_attribute_each_risk_to_the_right_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rates = Path(tmp) / "requested.json"
+            rates.write_text('{"multi_project_meetings": 1}', encoding="utf-8")
+            corpus = Path(tmp) / "out"
+            gen(corpus, "structural", "--rates", rates)
+            meta = load_meta(corpus)
+            ledger = {f["id"]: f for f in rows(corpus / "ledger.jsonl")}
             pairs = []
             for src in meta["sources"]:
                 if src["kind"] != "meeting":
@@ -113,7 +122,17 @@ class StructuralCorpusTest(unittest.TestCase):
                     project = risk["subject"].removeprefix("project:")
                     self.assertIn(f"risk on {project} right now is {risk['value']}.", source_text(corpus, src))
                     self.assertEqual((risk["source"], risk["authority"]), (src["id"], "confirmed_minutes"))
-            self.assertEqual(len(pairs), len(charters) // 2)
+            self.assertEqual(len(pairs), len(meta["projects"]) // 2)
+
+    def test_calibrating_joint_minutes_does_not_reschedule_unrelated_sources(self):
+        def arrivals(rate):
+            w = world.generate(seed=1, difficulty="structural",
+                               rates={"multi_project_meetings": rate, "duplicates": 1, "conflicts": 1})
+            return {(s.project, s.title): s.week for s in w.sources
+                    if s.kind in ("contract", "discussion", "forwarded_email")
+                    or s.title.startswith(("Support rota:", "Re: Introduction:"))}
+
+        self.assertEqual(arrivals(0), arrivals(1))
 
     def test_directory_replies_need_the_earlier_message_in_both_channels(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -135,7 +154,8 @@ class StructuralCorpusTest(unittest.TestCase):
                 self.assertEqual(request["kind"], reply["kind"])
                 self.assertLessEqual(request["week"], reply["week"])
                 self.assertLess((request["date"], request["id"]), (reply["date"], reply["id"]))
-                self.assertEqual(request["people"], reply["people"][::-1])
+                self.assertIn(reply["people"][0], request["people"][1:])
+                self.assertIn(request["people"][0], reply["people"][1:])
                 self.assertEqual(f["subject"], "person:" + reply["people"][0])
                 prompt, answer = source_text(corpus, request), source_text(corpus, reply)
                 self.assertIn(request["id"], answer)
@@ -457,7 +477,7 @@ class StructuralCorpusTest(unittest.TestCase):
         self.assertTrue(judge.multi_value(q, hedge))
         self.assertFalse(judge.multi_value(q, {"answer": q.gold}))
 
-    def test_authority_rule_supports_only_visible_conflicts_at_the_checkpoint(self):
+    def test_citations_credit_the_linked_charter_and_only_visible_authority_conflicts(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             corpus, run = root / "corpus", root / "run"
