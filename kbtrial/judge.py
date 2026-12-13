@@ -131,6 +131,34 @@ def _correct_undecided(ans: str, q: qmod.Question, abstained: bool) -> bool:
     return correct
 
 
+# A contrast may precede the ID ("not S0020") or follow it ("S0020 was a copy").
+_SECONDARY = r"(?:copy|forward(?:ed (?:email|message))?|(?:near[- ]?)?duplicate|request|reminder)"
+_SOURCE_BEFORE = re.compile(
+    rf"\b(?:not|rather than|instead of|(?:repeated|forwarded|quoted|copied) in|"
+    rf"(?:later |earlier )?{_SECONDARY}(?: is| was)?)$")
+_SOURCE_AFTER = re.compile(
+    rf"^(?:(?:is|was) )?(?:(?:not|never) (?:the )?(?:first|original|source)|"
+    rf"(?:(?:only|just|merely) )?(?:(?:a|an|the) )?(?:(?:later|earlier) )?{_SECONDARY})\b")
+
+
+def _provenance_correct(gold: str, answer: str, citations: List[str]) -> bool:
+    """Only fall back to citations when the answer itself names no source."""
+    text = re.sub(r"n['’]t\b", " not", answer.lower())
+    mentioned = asserted = False
+    for clause in re.split(r"[.;!?\n]|\b(?:but|whereas|while)\b", text):
+        for match in _SOURCE_ID.finditer(clause):
+            mentioned = True
+            before, after = norm(clause[:match.start()]), norm(clause[match.end():])
+            if _SOURCE_BEFORE.search(before) or _SOURCE_AFTER.match(after):
+                continue
+            if match[0].upper() != gold:
+                return False
+            asserted = True
+    if mentioned:
+        return asserted
+    return any(sid.upper() == gold for c in citations for sid in _SOURCE_ID.findall(str(c)))
+
+
 def rule_correct(q: qmod.Question, a: Dict) -> bool:
     ans = a.get("answer", "") or ""
     abstained = bool(a.get("abstain")) or ABSTAIN_TEXT in ans.lower()
@@ -141,11 +169,7 @@ def rule_correct(q: qmod.Question, a: Dict) -> bool:
     if abstained:
         return False
     if q.type == "provenance":
-        # An explicit answer outranks the references offered to support it.
-        asserted = _SOURCE_ID.findall(ans)
-        if asserted:
-            return all(sid.upper() == q.gold for sid in asserted)
-        return any(sid.upper() == q.gold for c in a.get("citations", []) for sid in _SOURCE_ID.findall(str(c)))
+        return _provenance_correct(q.gold, ans, a.get("citations", []))
     if q.type == "aggregation" and q.gold.isdigit():
         # the answer's own count decides; the gold number in a later remark ("3 open; 1 is ambiguous") does not
         return leading_count(ans) == int(q.gold)
