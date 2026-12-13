@@ -103,6 +103,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
     pools: Dict[str, List[Question]] = defaultdict(list)
 
     hard = getattr(world, "difficulty", "basic") == "hard"
+    structural = world.difficulty == "structural"
 
     def q(t, cp, text, gold, aliases=(), sources=(), abstain=False):
         aliases = list(aliases)
@@ -121,7 +122,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                 continue
             cur = known[-1]
             text = ATTR_TEXT[attr].format(name=name)
-            if len(known) == 1 and len(h) == 1:
+            if len(known) == 1 and (structural or len(h) == 1):
                 q("single", cp, text, cur.value, cur.aliases, [cur.source])
             elif len(known) >= 2:
                 q("update", cp, text + " (current value)", cur.value, cur.aliases, [cur.source])
@@ -174,6 +175,15 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             label = "budget" if ns["attribute"] == "budget" else "executive sponsor"
             q("abstention", cp, f"What is the {label} of {name}?", "not in the knowledge base", abstain=True)
 
+    # Prefer one question about a split fact without changing the mix or checkpoint counts.
+    # The scene identifies coverage; the pool and all golds still come from the ledger.
+    split_ids = {fid for turns in world.scenes.values() for turn in turns if turn.kind == "decision"
+                 for fid in turn.fact_ids} if structural else set()
+    split_evidence = {(f.source, f.value) for f in world.facts if f.id in split_ids} if split_ids else set()
+
+    def uses_split(x):
+        return any((sid, x.gold) in split_evidence for sid in x.gold_sources)
+
     total = sum(TYPES.values())
     out: List[Question] = []
     for t, share in TYPES.items():
@@ -189,6 +199,16 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             for cp in checkpoints:
                 if by_cp[cp] and len(picked) < want:
                     picked.append(by_cp[cp].pop())
+        if split_evidence and t in VALUE_TYPES:
+            if any(uses_split(x) for x in picked):
+                split_evidence.clear()
+            else:
+                for i, x in enumerate(picked):
+                    candidate = next((y for y in by_cp[x.checkpoint] if uses_split(y)), None)
+                    if candidate is not None:
+                        picked[i] = candidate
+                        split_evidence.clear()
+                        break
         out.extend(picked)
     r.shuffle(out)
     for i, x in enumerate(sorted(out, key=lambda x: (x.checkpoint, x.type, x.text))):

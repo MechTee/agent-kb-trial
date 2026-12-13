@@ -51,6 +51,13 @@ python3 -m kbtrial report runs/* --out report.md
 python3 -m unittest discover -s tests                         # offline, uses the fake agent
 ```
 
+For a structural corpus, add `--difficulty structural` to `gen`. Structural mode uses template rendering:
+some go-live dates are established across several turns, and the scenes are saved in `world.json`.
+To change how often dates are split, pass `--rates FILE`, a JSON object such as `{"split_facts": 0.5}`.
+The rate defaults to `0.35`; use `0` to disable splits or `1` to split every eligible date. A positive rate
+produces at least one split even on a small corpus. Generation saves the effective `rates.json` beside
+`world.json`; pass it back as `--rates` with the same seed and generation options to reproduce the corpus byte for byte.
+
 Run real-agent builds inside an isolated box (for example `o-mac-y box`): ingest runs agents with file-write
 permission inside the store directory.
 

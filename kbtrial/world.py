@@ -13,9 +13,10 @@ from __future__ import annotations
 import datetime as dt
 import json
 import random
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Union
 
 FIRST = ["Anna", "Ben", "Clara", "David", "Elif", "Felix", "Greta", "Hannes", "Ines", "Jonas",
          "Katrin", "Lukas", "Mara", "Nils", "Olga", "Paul", "Quentin", "Rosa", "Sven", "Tara",
@@ -40,6 +41,10 @@ RISKS = ["vendor delay", "missing test data", "unclear scope", "budget overrun",
          "key person leaving", "licence audit", "performance issues", "legal review"]
 
 START = dt.date(2026, 1, 5)  # a Monday
+
+_ACTION_TASKS = ["send the estimate", "update the test plan", "book the workshop", "review the contract",
+                 "fix the build", "draft the cutover plan", "clarify the data model"]
+_DEFAULT_RATES = {"split_facts": 0.35}
 
 
 @dataclass
@@ -69,6 +74,16 @@ class Source:
 
 
 @dataclass
+class Turn:
+    speaker: str
+    kind: str
+    fact_ids: List[str] = field(default_factory=list)
+    referents: Dict[str, Union[str, int]] = field(default_factory=dict)  # turn indices are zero-based
+    language: str = "en"
+    options: List[str] = field(default_factory=list)
+
+
+@dataclass
 class World:
     seed: int
     weeks: int
@@ -79,9 +94,13 @@ class World:
     sources: List[Source]
     never_stated: List[Dict[str, str]]  # (subject, attribute) pairs for abstention questions
     difficulty: str = "basic"
+    scenes: Dict[str, List[Turn]] = field(default_factory=dict)  # keyed by source id
+    rates: Dict[str, float] = field(default_factory=dict)
 
     def to_json(self) -> dict:
         d = asdict(self)
+        if self.difficulty != "structural":
+            del d["scenes"], d["rates"]
         return d
 
     def save(self, out: Path) -> None:
@@ -89,7 +108,11 @@ class World:
         with open(out / "ledger.jsonl", "w", encoding="utf-8") as f:
             for fact in self.facts:
                 f.write(json.dumps(asdict(fact), ensure_ascii=True) + "\n")
-        meta = {k: v for k, v in self.to_json().items() if k not in ("facts",)}
+        meta = self.to_json()
+        del meta["facts"]
+        if self.difficulty == "structural":
+            rates = meta.pop("rates")
+            (out / "rates.json").write_text(json.dumps(rates, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         (out / "world.json").write_text(json.dumps(meta, indent=1, ensure_ascii=True), encoding="utf-8")
 
     @staticmethod
@@ -97,6 +120,9 @@ class World:
         meta = json.loads((path / "world.json").read_text(encoding="utf-8"))
         facts = [Fact(**json.loads(line)) for line in (path / "ledger.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
         sources = [Source(**s) for s in meta.pop("sources")]
+        if meta.get("difficulty") == "structural":
+            meta["scenes"] = {sid: [Turn(**t) for t in turns] for sid, turns in meta["scenes"].items()}
+            meta["rates"] = json.loads((path / "rates.json").read_text(encoding="utf-8"))
         return World(facts=facts, sources=sources, **meta)
 
 
@@ -106,11 +132,14 @@ def week_date(week: int, weekday: int = 0) -> dt.date:
 
 class _Builder:
     def __init__(self, seed: int, weeks: int, n_people: int, n_clients: int, n_projects: int,
-                 difficulty: str = "basic"):
+                 difficulty: str, rates: Dict[str, float]):
         self.r = random.Random(seed)
-        # hard-mode extras draw from their own stream, so the basic facts are identical in both modes
+        # Keep hard-mode extras and structural scene choices off the world stream.
         self.difficulty = difficulty
-        self.h = random.Random(seed * 7919 + 13)
+        self.h = random.Random(seed * 7919 + 13) if difficulty == "hard" else None
+        self.s = random.Random(seed * 104729 + 17) if difficulty == "structural" else None
+        self.rates = rates
+        self.implicit_closures: Dict[str, Fact] = {}  # closure fact id -> original item description
         self.seed, self.weeks = seed, weeks
         names = [f"{a} {b}" for a in FIRST for b in LAST]
         self.r.shuffle(names)
@@ -163,7 +192,9 @@ class _Builder:
         # Week 1: kickoff docs establish stable facts for every project.
         for i, p in enumerate(projects):
             members = self.team(4)
-            src = self.source(1 + i % 2, "doc", f"Project charter: {p}", p, members, weekday=i % 5)
+            # Structural syncs come after their charters, including in the first week.
+            week, weekday = (1, 0) if self.s is not None else (1 + i % 2, i % 5)
+            src = self.source(week, "doc", f"Project charter: {p}", p, members, weekday=weekday)
             self.fact(src, f"project:{p}", "client", self.projects[p]["client"])
             self.fact(src, f"project:{p}", "owner", members[0])
             self.fact(src, f"project:{p}", "tech_stack", r.choice(TECH))
@@ -186,7 +217,11 @@ class _Builder:
                 owner = self.current[(f"project:{p}", "owner")].value
                 if owner not in attendees:
                     attendees[0] = owner
-                src = self.source(week, "meeting", f"{p} weekly sync", p, attendees, weekday=r.randint(0, 4))
+                elif self.s is not None:
+                    attendees.remove(owner)
+                    attendees.insert(0, owner)
+                weekday = r.randint(1 if self.s is not None else 0, 4)
+                src = self.source(week, "meeting", f"{p} weekly sync", p, attendees, weekday=weekday)
                 roll = r.random()
                 if roll < 0.18 and week > 3:
                     go = week_date(min(self.weeks + 8, week + r.randint(6, 20)), 4)
@@ -197,24 +232,29 @@ class _Builder:
                     self.fact(src, f"project:{p}", "top_risk", r.choice(RISKS))
                 elif roll < 0.48 and week > 4:
                     self.fact(src, f"project:{p}", "cloud", r.choice(CLOUD))
-                # action items: open some, close some
+                # In structural mode only items that predate the meeting can be closed.
+                if self.s is not None:
+                    self._close_actions(src)
                 for _ in range(r.randint(0, 2)):
                     action_counter += 1
-                    aid = f"A{action_counter:03d}"
+                    aid = f"action:A{action_counter:03d}"
                     who = r.choice(attendees)
-                    self.fact(src, f"action:{aid}", "item", f"{who.split()[0]} to {r.choice(['send the estimate', 'update the test plan', 'book the workshop', 'review the contract', 'fix the build', 'draft the cutover plan', 'clarify the data model'])}")
-                    self.fact(src, f"action:{aid}", "project", p)
-                    self.fact(src, f"action:{aid}", "state", "open")
-                open_items = [k[0] for k, f in self.current.items()
-                              if k[1] == "state" and f.value == "open" and self.current[(k[0], "project")].value == p]
-                for subj in r.sample(open_items, k=min(len(open_items), r.randint(0, 2))):
-                    self.fact(src, subj, "state", "done")
+                    if self.s is None:
+                        who = who.split()[0]
+                    self.fact(src, aid, "item", f"{who} to {r.choice(_ACTION_TASKS)}")
+                    self.fact(src, aid, "project", p)
+                    self.fact(src, aid, "state", "open")
+                if self.s is None:
+                    self._close_actions(src)
                 if self.difficulty == "hard":
                     self._rumour(src, p, attendees)
             # a few emails per week with person-level facts
             for _ in range(r.randint(2, 4)):
                 who = r.choice(list(self.people))
-                src = self.source(week, r.choice(["email", "chat"]), f"Note about {who.split()[0]}", None, [who] + self.team(1), weekday=r.randint(0, 4))
+                kind = r.choice(["email", "chat"])
+                recipient = self.team(1) if self.s is None else [r.choice([p for p in self.people if p != who])]
+                src = self.source(week, kind, f"Note about {who.split()[0]}", None, [who] + recipient,
+                                  weekday=r.randint(0, 4))
                 attr = r.choice(["role", "location", "role"])
                 if attr == "role":
                     self.fact(src, f"person:{who}", "role", r.choice(ROLES))
@@ -233,7 +273,63 @@ class _Builder:
         never += [{"subject": f"project:{p}", "attribute": "sponsor"} for p in projects[:4]]
         return World(seed=self.seed, weeks=self.weeks, people=self.people, clients=self.clients,
                      projects=self.projects, facts=self.facts, sources=self.sources, never_stated=never,
-                     difficulty=self.difficulty)
+                     difficulty=self.difficulty, rates=self.rates,
+                     scenes=self._scenes() if self.s is not None else {})
+
+    def _close_actions(self, src: Source) -> None:
+        open_items = [subj for (subj, attr), f in self.current.items()
+                      if attr == "state" and f.value == "open" and self.current[(subj, "project")].value == src.project]
+        picked = self.r.sample(open_items, k=min(len(open_items), self.r.randint(0, 2)))
+        # Count before any closures in this source, including items with an identical owner and task.
+        if self.s is not None and picked:
+            descriptions = Counter(self.current[(subj, "item")].value for subj in open_items)
+        for subj in picked:
+            done = self.fact(src, subj, "state", "done")
+            if self.s is not None:
+                item = self.current[(subj, "item")]
+                if descriptions[item.value] == 1 and self.s.random() < 0.5:
+                    self.implicit_closures[done.id] = item
+
+    # -- structural mode ----------------------------------------------------
+    def _scenes(self) -> Dict[str, List[Turn]]:
+        split = set()
+        rate = self.rates["split_facts"]
+        if rate:
+            candidates = [f for f in self.facts if f.attribute == "go_live"]
+            split = {f.id for f in candidates if self.s.random() < rate}
+            if candidates and not split:
+                # The feature must still occur on a small corpus at a positive rate.
+                split.add(candidates[0].id)
+        facts = {f.id: f for f in self.facts}
+        scenes = {}
+        for src in self.sources:
+            speaker = src.people[0]
+            turns = []
+            for fid in src.facts:
+                f = facts[fid]
+                if fid in split:
+                    date = dt.date.fromisoformat(f.value)
+                    other_date = date + dt.timedelta(weeks=self.s.choice((-1, 1)))
+                    options = sorted([f.value, other_date.isoformat()])
+                    index = len(turns)
+                    turns.extend([
+                        Turn(speaker, "topic", [fid], {"subject": f.subject}),
+                        Turn(src.people[1], "proposal", [fid], {"turn": index}, options=options),
+                        Turn(speaker, "decision", [fid], {"turn": index + 1}),
+                    ])
+                elif f.subject.startswith("action:") and f.attribute == "state" and f.value == "done":
+                    referents = {"subject": f.subject, "source": facts[f.supersedes].source}
+                    reporter = speaker
+                    if fid in self.implicit_closures:
+                        item = self.implicit_closures[fid]
+                        owner = item.value.partition(" to ")[0]
+                        reporter = next(p for p in src.people if p != owner)
+                        referents["item"] = item.id
+                    turns.append(Turn(reporter, "closes_item", [fid], referents))
+                else:
+                    turns.append(Turn(speaker, "fact", [fid]))
+            scenes[src.id] = turns or [Turn(speaker, "context")]
+        return scenes
 
     # -- hard mode ----------------------------------------------------------
     def _rumour(self, src: Source, p: str, attendees: List[str]) -> None:
@@ -284,8 +380,21 @@ class _Builder:
 
 
 def generate(seed: int = 1, weeks: int = 26, n_people: int = 40, n_clients: int = 6, n_projects: int = 12,
-             difficulty: str = "basic") -> World:
-    return _Builder(seed, weeks, n_people, n_clients, n_projects, difficulty).build()
+             difficulty: str = "basic", rates: Optional[Dict[str, float]] = None) -> World:
+    effective = {}
+    if difficulty == "structural":
+        if weeks < 1 or n_projects < 1:
+            raise ValueError("structural mode needs at least one week and one project")
+        effective.update(_DEFAULT_RATES)
+        for name, rate in (rates or {}).items():
+            if name not in effective:
+                raise ValueError(f"unknown feature rate: {name}")
+            if type(rate) not in (int, float) or not 0 <= rate <= 1:
+                raise ValueError(f"rate {name} must be a number from 0 to 1")
+            effective[name] = float(rate)
+    elif rates is not None:
+        raise ValueError("feature rates require structural mode")
+    return _Builder(seed, weeks, n_people, n_clients, n_projects, difficulty, effective).build()
 
 
 def value_at(world: World, subject: str, attribute: str, week: int) -> Optional[Fact]:
