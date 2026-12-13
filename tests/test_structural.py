@@ -93,7 +93,7 @@ class StructuralCorpusTest(unittest.TestCase):
                 delays = set()
                 for src in sources:
                     event = dt.date.fromisoformat(src["date"])
-                    week = (event - dt.date(2026, 1, 5)).days // 7 + 1
+                    week = (event - world.START).days // 7 + 1
                     delay = src["week"] - week
                     kickoff = src["kind"] == "doc" or src["title"].startswith("Introduction:")
                     if rate and not kickoff and week < 12:
@@ -293,11 +293,12 @@ class StructuralCorpusTest(unittest.TestCase):
         ]
         w = world.World(seed=1, weeks=5, people={}, clients={}, projects={}, facts=facts,
                         sources=[], never_stated=[], difficulty="structural")
-        qs = questions.generate(w, checkpoints=(3, 4, 5))
-        current = [(q.checkpoint, q.gold, q.gold_sources) for q in qs if q.type in ("single", "update")]
-        self.assertEqual(current, [(3, "AWS", ["S1"]), (4, "Azure", ["S4"]), (5, "Azure", ["S4"])])
-        past = [(q.checkpoint, q.gold, q.gold_sources) for q in qs if "as of 2026-01-21?" in q.text]
-        self.assertEqual(past, [(4, "GCP", ["S2"]), (5, "IONOS", ["S3"])])
+        # Each draw samples one past change per checkpoint.
+        qs = [q for seed in range(12) for q in questions.generate(w, checkpoints=(3, 4, 5), seed=seed)]
+        current = {(q.checkpoint, q.gold) for q in qs if q.type in ("single", "update")}
+        self.assertEqual(current, {(3, "AWS"), (4, "Azure"), (5, "Azure")})
+        past = {(q.checkpoint, q.gold) for q in qs if "as of 2026-01-21?" in q.text}
+        self.assertEqual(past, {(4, "GCP"), (5, "IONOS")})
 
     def test_every_gold_uses_only_arrived_sources(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -324,8 +325,14 @@ class StructuralCorpusTest(unittest.TestCase):
                         self.assertTrue(q.abstain)
                     elif q.type == "provenance":
                         self.assertIn(q.gold, arrived)
-                    else:
+                    elif q.type == "multi_hop":
                         self.assertTrue(any(f["value"] == q.gold and f["source"] in q.gold_sources for f in known), q)
+                    else:
+                        evidence = next(f for f in known if f["value"] == q.gold and f["source"] in q.gold_sources)
+                        cutoff = q.text.split(" as of ")[1].rstrip("?") if q.type == "temporal" else None
+                        history = [f for f in known if f["subject"] == evidence["subject"]
+                                   and f["attribute"] == evidence["attribute"] and (not cutoff or f["date"] <= cutoff)]
+                        self.assertEqual(evidence, max(history, key=lambda f: f["date"]), q)
 
     def test_future_changes_do_not_disqualify_a_single_at_the_checkpoint(self):
         facts = [

@@ -165,7 +165,7 @@ class _Builder:
         self.scene_rng = random.Random(seed * 104729 + 17) if difficulty == "structural" else None
         self.rates = rates
         self.arrival_rng = None  # enabled after the week-1 introductions
-        self.closed_by: Dict[tuple, int] = {}  # (project, item text) -> last closure arrival
+        self.last_closure_arrival: Dict[tuple, int] = {}  # (project, item text) -> week
         self.implicit_closures: Dict[str, Fact] = {}  # closure fact id -> original item fact
         self.seed, self.weeks = seed, weeks
         names = [f"{a} {b}" for a in FIRST for b in LAST]
@@ -207,14 +207,18 @@ class _Builder:
 
     def fact(self, src: Source, subject: str, attribute: str, value: str, aliases: Optional[List[str]] = None) -> Fact:
         self.n_fact += 1
-        prev = self.current.get((subject, attribute))
         f = Fact(id=f"F{self.n_fact:05d}", week=src.week, date=src.date, subject=subject,
-                 attribute=attribute, value=value, source=src.id,
-                 supersedes=prev.id if prev else None, aliases=aliases or [])
+                 attribute=attribute, value=value, source=src.id, aliases=aliases or [])
         self.facts.append(f)
-        self.current[(subject, attribute)] = f
+        self._record(f)
         src.facts.append(f.id)
         return f
+
+    def _record(self, fact: Fact) -> None:
+        key = (fact.subject, fact.attribute)
+        previous = self.current.get(key)
+        fact.supersedes = previous.id if previous else None
+        self.current[key] = fact
 
     def _go_live(self, src: Source, project: str, go: dt.date) -> None:
         alias = date_alias(go) if self.difficulty == "structural" else go.strftime("%d %B %Y").lstrip("0")
@@ -314,10 +318,7 @@ class _Builder:
             # Person notes within a week are not necessarily generated in event order.
             self.current.clear()
             for f in sorted(self.facts, key=lambda f: (f.date, f.id)):
-                key = (f.subject, f.attribute)
-                previous = self.current.get(key)
-                f.supersedes = previous.id if previous else None
-                self.current[key] = f
+                self._record(f)
 
         never = [{"subject": f"client:{c}", "attribute": "budget"} for c in self.clients]
         never += [{"subject": f"project:{p}", "attribute": "sponsor"} for p in projects[:4]]
@@ -341,10 +342,10 @@ class _Builder:
                 item = self.current[(subj, "item")]
                 key = (src.project, item.value)
                 # Until the opening and earlier closures have arrived, use an explicit id.
-                prior = self.closed_by.get(key, 0)
+                prior = self.last_closure_arrival.get(key, 0)
                 if descriptions[item.value] == 1 and self.scene_rng.random() < 0.5 and max(item.week, prior) <= src.week:
                     self.implicit_closures[done.id] = item
-                self.closed_by[key] = max(prior, src.week)
+                self.last_closure_arrival[key] = max(prior, src.week)
 
     # -- structural mode ----------------------------------------------------
     def _scenes(self) -> Dict[str, List[Turn]]:
