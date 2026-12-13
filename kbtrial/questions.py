@@ -7,6 +7,7 @@ that point.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import random
 from collections import Counter, defaultdict
@@ -50,7 +51,7 @@ class Question:
     aliases: List[str] = field(default_factory=list)
     gold_sources: List[str] = field(default_factory=list)
     abstain: bool = False
-    distractors: List[str] = field(default_factory=list)  # other ledger values of the gold's attribute
+    distractors: List[str] = field(default_factory=list)  # competing values, including rejected scene options
 
 
 VALUE_TYPES = ("single", "multi_hop", "temporal", "update")  # the gold is one value of a ledger attribute
@@ -178,14 +179,20 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
 
     # Prefer one question about a split fact without changing the mix or checkpoint counts.
     # The scene identifies coverage; the pool and all golds still come from the ledger.
-    split_ids = {fid for turns in world.scenes.values() for turn in turns if turn.kind == "decision"
-                 for fid in turn.fact_ids} if structural else set()
-    split_evidence = {(f.source, f.value) for f in world.facts if f.id in split_ids} if split_ids else set()
+    split_options = {fid: turn.options for turns in world.scenes.values() for turn in turns
+                     if turn.kind == "proposal" for fid in turn.fact_ids}
+    rejected_dates = {}
+    if split_options:
+        for fact in world.facts:
+            if fact.id in split_options:
+                rejected = next(date for date in split_options[fact.id] if date != fact.value)
+                alias = dt.date.fromisoformat(rejected).strftime("%d %B %Y").lstrip("0")
+                rejected_dates[fact.source, fact.value] = (rejected, alias)
 
     def uses_split(x):
-        return any((sid, x.gold) in split_evidence for sid in x.gold_sources)
+        return any((sid, x.gold) in rejected_dates for sid in x.gold_sources)
 
-    need_split = bool(split_evidence)
+    need_split = bool(rejected_dates)
 
     total = sum(TYPES.values())
     out: List[Question] = []
@@ -215,7 +222,16 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
     r.shuffle(out)
     for i, x in enumerate(sorted(out, key=lambda x: (x.checkpoint, x.type, x.text))):
         x.id = f"Q{i + 1:04d}"
-    return add_distractors(sorted(out, key=lambda x: x.id), world.facts)
+    result = add_distractors(sorted(out, key=lambda x: x.id), world.facts)
+    # A rejected option is evidence of a competing answer, never a ledger fact.
+    if rejected_dates:
+        for x in result:
+            if x.type in VALUE_TYPES:
+                for sid in x.gold_sources:
+                    options = rejected_dates.get((sid, x.gold))
+                    if options:
+                        x.distractors = sorted(set(x.distractors).union(options))
+    return result
 
 
 def save(qs: List[Question], path: Path) -> None:

@@ -245,6 +245,23 @@ class StructuralCorpusTest(unittest.TestCase):
             self.assertTrue(any(q.gold == go_live["value"] and go_live["source"] in q.gold_sources
                                 for q in questions.load(corpus / "questions.jsonl")))
 
+    def test_rejected_date_counts_even_when_it_is_not_a_ledger_value(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp)
+            gen(corpus, "structural", "--weeks", 1, "--projects", 1, "--questions", 12)
+            q = next(q for q in questions.load(corpus / "questions.jsonl")
+                     if q.type == "single" and q.gold == "2026-07-24")
+            self.assertNotIn("2026-07-17", {f["value"] for f in rows(corpus / "ledger.jsonl")})
+            for other in ("2026-07-17", "17 July 2026"):
+                with self.subTest(other=other):
+                    hedge = {"answer": f"{other}, or possibly 2026-07-24"}
+                    self.assertFalse(judge.rule_correct(q, hedge))
+                    self.assertTrue(judge.multi_value(q, hedge))
+                    resolved = {"answer": f"2026-07-24 (not {other})"}
+                    self.assertTrue(judge.rule_correct(q, resolved))
+                    self.assertTrue(judge.multi_value(q, resolved))
+            self.assertFalse(judge.multi_value(q, {"answer": "2026-07-24"}))
+
     def test_invalid_rates_do_not_replace_existing_corpus(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
