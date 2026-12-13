@@ -190,7 +190,8 @@ class StructuralCorpusTest(unittest.TestCase):
             descriptions = {f["subject"]: f["value"] for f in ledger.values() if f["attribute"] == "item"}
             open_items = {}
             implicit = ambiguous = 0
-            for src in sorted(meta["sources"], key=lambda s: (s["date"], s["id"])):
+            ordered = sorted(meta["sources"], key=lambda s: (s["date"], s["id"]))
+            for src in ordered:
                 source_facts = [ledger[fid] for fid in src["facts"]]
                 states = [f for f in source_facts if f["attribute"] == "state"]
                 done = [f for f in states if f["value"] == "done"]
@@ -216,8 +217,17 @@ class StructuralCorpusTest(unittest.TestCase):
                     else:
                         implicit += 1
                         self.assertEqual(matches, [subj], f"id-less closure was ambiguous in {src['id']}")
-                        self.assertLessEqual(ledger[f["supersedes"]]["week"], src["week"],
-                                             "id-less closure arrived before its opening")
+                        # Replay only the evidence available when this closure arrives.
+                        visible = {}
+                        for earlier in ordered:
+                            if earlier["id"] == src["id"]:
+                                break
+                            if earlier["week"] <= src["week"] and earlier["project"] == project:
+                                for fid in earlier["facts"]:
+                                    state = ledger[fid]
+                                    if state["attribute"] == "state" and descriptions[state["subject"]] == descriptions[subj]:
+                                        visible[state["subject"]] = state["value"]
+                        self.assertEqual([s for s, state in visible.items() if state == "open"], [subj])
                         self.assertIn(descriptions[subj], implicit_text)
                         self.assertNotRegex(text, rf"\b{action_id}\b")
                 for f in done:
@@ -227,6 +237,22 @@ class StructuralCorpusTest(unittest.TestCase):
 
             self.assertGreater(implicit, 0, "fixture should exercise closures without ids")
             self.assertGreater(ambiguous, 0, "fixture should exercise collisions requiring ids")
+
+    def test_pending_closure_of_identical_task_requires_an_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp) / "corpus"
+            rates = Path(tmp) / "rates.json"
+            rates.write_text('{"late_arrival": 0.5}', encoding="utf-8")
+            gen(corpus, "structural", "--seed", 667, "--weeks", 18, "--people", 6,
+                "--clients", 2, "--projects", 2, "--rates", rates)
+            # At week 9 both items look open; the earlier closure arrives in week 10.
+            facts = rows(corpus / "ledger.jsonl")
+            items = [f for f in facts if f["subject"] in ("action:A010", "action:A017")]
+            self.assertEqual([f["value"] for f in items if f["attribute"] == "item"],
+                             ["Ulrich Imhof to draft the cutover plan"] * 2)
+            self.assertEqual([f["week"] for f in items if f["attribute"] == "state"], [6, 10, 8, 9])
+            closing = next(s for s in load_meta(corpus)["sources"] if s["id"] == items[-1]["source"])
+            self.assertIn("Action item A017 is done.", source_text(corpus, closing))
 
     def test_reopening_the_same_task_in_a_meeting_requires_a_closure_id(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -271,7 +297,7 @@ class StructuralCorpusTest(unittest.TestCase):
         facts = [
             world.Fact("F1", 1, "2026-01-05", "project:billing", "client", "Quill Media", "S1"),
             world.Fact("F2", 1, "2026-01-05", "project:billing", "owner", "Anna Brandt", "S1"),
-            world.Fact("F3", 5, "2026-01-12", "project:billing", "owner", "Ben Fuchs", "S2"),
+            world.Fact("F3", 6, "2026-01-12", "project:billing", "owner", "Ben Fuchs", "S2"),
             world.Fact("F4", 5, "2026-01-19", "project:billing", "owner", "Clara Graf", "S3"),
         ]
         w = world.World(seed=1, weeks=6, people={}, clients={}, projects={"billing": {}},
@@ -280,8 +306,12 @@ class StructuralCorpusTest(unittest.TestCase):
         owners = [(q.checkpoint, q.gold) for q in qs
                   if q.type in ("single", "update") and q.text.startswith("Who owns")]
         self.assertEqual(owners, [(4, "Anna Brandt"), (5, "Clara Graf"), (6, "Clara Graf")])
-        hops = [(q.checkpoint, set(q.gold_sources)) for q in qs if q.type == "multi_hop"]
-        self.assertEqual(hops, [(4, {"S1"}), (5, {"S3", "S1"}), (6, {"S3", "S1"})])
+        hops = [q for q in qs if q.type == "multi_hop"]
+        self.assertEqual([(q.checkpoint, set(q.gold_sources)) for q in hops],
+                         [(4, {"S1"}), (5, {"S3", "S1"}), (6, {"S3", "S1"})])
+        for q in hops:
+            self.assertIn("Anna Brandt" if q.checkpoint == 4 else "Clara Graf", q.text)
+            self.assertEqual(q.gold, "Quill Media")
 
     def test_late_minutes_revise_the_past_without_overriding_a_newer_event(self):
         # The Jan 12 minutes arrive with the Jan 22 update, then Jan 19 arrives last.
@@ -312,6 +342,7 @@ class StructuralCorpusTest(unittest.TestCase):
                 arrived = {sid for sid, s in sources.items() if s["week"] <= cp}
                 known = [f for f in facts if f["source"] in arrived]
                 done = {f["subject"] for f in known if f["attribute"] == "state" and f["value"] == "done"}
+                current = {(f["subject"], f["attribute"]): f for f in sorted(known, key=lambda f: f["date"])}
                 for q in qs:
                     if q.checkpoint != cp:
                         continue
@@ -324,9 +355,25 @@ class StructuralCorpusTest(unittest.TestCase):
                     elif q.type == "abstention":
                         self.assertTrue(q.abstain)
                     elif q.type == "provenance":
-                        self.assertIn(q.gold, arrived)
+                        subject, attr = next((subject, attr) for subject, attr in current
+                                             if attr in questions.ATTR_TEXT and questions.ATTR_TEXT[attr].format(
+                                                 name=subject.split(":", 1)[1]) in q.text)
+                        value = current[subject, attr]["value"]
+                        self.assertIn(f"is {value}?", q.text)
+                        recordings = [f for f in known if f["subject"] == subject and f["attribute"] == attr
+                                      and f["value"] == value]
+                        first = min(recordings, key=lambda f: f["date"])
+                        self.assertEqual((q.gold, q.gold_sources), (first["source"], [first["source"]]))
                     elif q.type == "multi_hop":
-                        self.assertTrue(any(f["value"] == q.gold and f["source"] in q.gold_sources for f in known), q)
+                        if "owned by" in q.text:
+                            owner, = [f for (_, attr), f in current.items() if attr == "owner" and f["value"] in q.text]
+                            first, second = owner, current[owner["subject"], "client"]
+                        else:
+                            first, = [f for (subj, attr), f in current.items()
+                                      if attr == "client" and f"behind the {subj.split(':')[1]} project?" in q.text]
+                            second = current["client:" + first["value"], "account_lead"]
+                        self.assertEqual(q.gold, second["value"])
+                        self.assertEqual(set(q.gold_sources), {first["source"], second["source"]})
                     else:
                         evidence = next(f for f in known if f["value"] == q.gold and f["source"] in q.gold_sources)
                         cutoff = q.text.split(" as of ")[1].rstrip("?") if q.type == "temporal" else None
@@ -399,6 +446,18 @@ class StructuralCorpusTest(unittest.TestCase):
             for correct in [q.gold] + q.aliases:
                 self.assertFalse(judge.multi_value(q, {"answer": correct}))
 
+    def test_resaving_an_older_corpus_preserves_its_recorded_rates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus = root / "old"
+            rates = root / "rates.json"
+            rates.write_text('{"late_arrival": 0}', encoding="utf-8")
+            gen(corpus, "structural", "--rates", rates)
+            legacy = {"split_facts": 0.35}
+            (corpus / "rates.json").write_text(json.dumps(legacy), encoding="utf-8")
+            world.World.load(corpus).save(root / "copy")
+            self.assertEqual(json.loads((root / "copy" / "rates.json").read_text(encoding="utf-8")), legacy)
+
     def test_loading_refuses_invalid_saved_rates(self):
         with tempfile.TemporaryDirectory() as tmp:
             corpus = Path(tmp)
@@ -437,6 +496,35 @@ class StructuralCorpusTest(unittest.TestCase):
             failed = gen(root / "legacy", "basic", "--rates", rates, check=False)
             self.assertIn("feature rates require structural mode", failed.stderr)
             self.assertFalse((root / "legacy").exists())
+
+    def test_empty_delivery_week_keeps_checkpoint_without_ingest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus = root / "corpus"
+            rates = root / "rates.json"
+            rates.write_text('{"late_arrival": 1}', encoding="utf-8")
+            gen(corpus, "structural", "--weeks", 3, "--people", 6, "--clients", 2, "--projects", 1, "--rates", rates)
+            self.assertEqual({s["week"] for s in load_meta(corpus)["sources"]}, {1, 3})
+            for arm in ("W2", "I1"):
+                run = root / arm
+                if arm == "I1":
+                    (corpus / "sources" / "week-02").mkdir()
+                cli("build", "--corpus", corpus, "--arm", arm, "--harness", "fake", "--run-dir", run,
+                    "--checkpoints", "1,2,3")
+                logs = run / "logs"
+                self.assertTrue(list(logs.glob("ingest-w01*.json")))
+                self.assertFalse(list(logs.glob("ingest-w02*.json")))
+                self.assertTrue(list(logs.glob("ingest-w03*.json")))
+                trees = subprocess.check_output(["git", "rev-parse", "cp-01^{tree}", "cp-02^{tree}", "cp-03^{tree}"],
+                                                cwd=run / "store", text=True).splitlines()
+                self.assertEqual(trees[0], trees[1])
+                self.assertNotEqual(trees[1], trees[2])
+
+            (corpus / "sources" / "week-01").rename(root / "missing")
+            failed = cli("build", "--corpus", corpus, "--arm", "W2", "--harness", "fake", "--run-dir", root / "bad",
+                         check=False)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("missing scheduled sources for week 01", failed.stderr)
 
     def test_structural_corpus_completes_fake_agent_pipeline(self):
         with tempfile.TemporaryDirectory() as tmp:

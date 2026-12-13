@@ -57,15 +57,15 @@ def date_alias(date: dt.date) -> str:
 def _feature_rates(rates: dict) -> Dict[str, float]:
     if not isinstance(rates, dict):
         raise ValueError("rates file must contain a JSON object")
-    effective = _DEFAULT_RATES.copy()
+    validated = {}
     for name, rate in rates.items():
-        if name not in effective:
+        if name not in _DEFAULT_RATES:
             raise ValueError(f"unknown feature rate: {name}")
         if type(rate) not in (int, float) or not 0 <= rate <= 1 or (name == "split_facts" and rate == 0):
             bounds = "greater than 0 and at most 1" if name == "split_facts" else "between 0 and 1"
             raise ValueError(f"rate {name} must be a number {bounds}")
-        effective[name] = float(rate)
-    return effective
+        validated[name] = float(rate)
+    return validated
 
 
 def read_rates(path: Path) -> Dict[str, float]:
@@ -441,7 +441,10 @@ def generate(seed: int = 1, weeks: int = 26, n_people: int = 40, n_clients: int 
     if difficulty == "structural":
         if weeks < 1 or n_projects < 1:
             raise ValueError("structural mode needs at least one week and one project")
-        effective = _feature_rates({} if rates is None else rates)
+        # Defaults belong to new worlds, never to a historical corpus loaded from disk.
+        effective = _DEFAULT_RATES.copy()
+        if rates is not None:
+            effective.update(_feature_rates(rates))
     elif rates is not None:
         raise ValueError("feature rates require structural mode")
     return _Builder(seed, weeks, n_people, n_clients, n_projects, difficulty, effective).build()

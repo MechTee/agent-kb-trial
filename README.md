@@ -67,6 +67,7 @@ by the checkpoint, ordered by event date, not arrival. Late minutes can therefor
 the past. A single-fact question can ask about a value that changes later, provided only one fact is known
 at its checkpoint. Generation saves the effective `rates.json` beside
 `world.json`; pass it back as `--rates` with the same seed and generation options to reproduce the corpus byte for byte.
+A week with no arrivals still gets its weekly commit and any scheduled checkpoint, without an ingest call.
 
 Run real-agent builds inside an isolated box (for example `o-mac-y box`): ingest runs agents with file-write
 permission inside the store directory.

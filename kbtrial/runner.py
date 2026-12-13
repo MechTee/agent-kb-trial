@@ -285,8 +285,12 @@ def _build(corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], ar
         sfx = f"-try{n}" if n else ""
         src = corpus / "sources" / f"week-{week:02d}"
         dst = store / arm["inbox"] / f"week-{week:02d}"
-        if src.exists():
-            shutil.copytree(src, dst)
+        if not src.exists() or not any(src.iterdir()):
+            if any(s["week"] == week for s in world["sources"]):
+                raise SystemExit(f"missing scheduled sources for week {week:02d} in {src}")
+            # No deliveries: still commit and tag this week's unchanged snapshot.
+            return None
+        shutil.copytree(src, dst)
         fmt = dict(week=week, inbox=arm["inbox"], date_from=week_date(week, 0).isoformat(),
                    date_to=week_date(week, 6).isoformat())
         calls = []
