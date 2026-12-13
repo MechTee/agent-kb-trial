@@ -197,11 +197,12 @@ class _Builder:
         self.statements: Dict[str, List[Turn]] = {}
 
     # -- primitives -------------------------------------------------------
-    def source(self, week: int, kind: str, title: str, project: Optional[str], people: List[str], weekday: int) -> Source:
+    def source(self, week: int, kind: str, title: str, project: Optional[str], people: List[str], weekday: int,
+               *, kickoff: bool = False) -> Source:
         self.n_src += 1
         d = week_date(week, weekday).isoformat()
         arrival = week
-        if self.arrival_rng and kind != "doc" and week < self.weeks:
+        if self.arrival_rng and not kickoff and week < self.weeks:
             # Always draw both so raising the rate doesn't reschedule existing late sources.
             late = self.arrival_rng.random() < self.rates["late_arrival"]
             lag = self.arrival_rng.randint(1, 3)
@@ -242,8 +243,8 @@ class _Builder:
         projects = list(self.projects)
         structural = self.difficulty == "structural"
         if structural:
-            revisions = random.Random(self.seed * 65539 + 29)
-            corrected = self._selected(revisions, "corrections")
+            revision_rng = random.Random(self.seed * 65539 + 29)
+            corrected = self._selected(revision_rng, "corrections")
         # Week 1: kickoff docs establish stable facts for every project.
         for i, p in enumerate(projects):
             members = self.team(4)
@@ -257,8 +258,12 @@ class _Builder:
             for attr, choices in (("tech_stack", TECH), ("cloud", CLOUD)):
                 value = r.choice(choices)
                 if structural and p in corrected:
-                    other = revisions.choice([v for v in choices if v != value])
-                    self._statement(src, attr, value, correction=other, reverse=attr == "tech_stack")
+                    # Vary the path to the decision without changing the underlying world.
+                    other = revision_rng.choice([v for v in choices if v != value])
+                    if attr == "tech_stack":
+                        self._statement(src, attr, value, correction=other, reverse=True)
+                    else:
+                        self._statement(src, attr, other, correction=value)
                 else:
                     self.fact(src, f"project:{p}", attr, value)
             go = week_date(r.randint(14, 30), 4)
@@ -372,9 +377,10 @@ class _Builder:
     # -- structural mode ----------------------------------------------------
     def _selected(self, rng: random.Random, feature: str) -> set:
         rate = self.rates[feature]
-        selected = {p for p in self.projects if rng.random() < rate}
+        draws = {p: rng.random() for p in self.projects}
+        selected = {p for p, draw in draws.items() if draw < rate}
         if rate and not selected:
-            selected.add(rng.choice(list(self.projects)))
+            selected.add(min(draws, key=draws.get))
         return selected
 
     def _statement(self, src: Source, attr: str, value: str, correction: Optional[str] = None,
@@ -398,15 +404,19 @@ class _Builder:
             turns.append(Turn(speaker, "reverses", referents={"turn": first + 1}, options=[value]))
         # Only the last turn establishes a fact; earlier versions remain visible in the scene.
         fact = self.fact(src, subject, attr, turns[-1].options[0])
-        turns[first].referents["fact"] = fact.id
+        for index in range(first, len(turns) - 1):
+            turns[index].referents["fact"] = fact.id
         turns[-1].fact_ids.append(fact.id)
 
     def _authority_sources(self) -> None:
-        policy = self.source(1, "doc", "How we work", None, [next(iter(self.people))], weekday=0)
-        self.statements[policy.id] = [Turn(policy.people[0], "policy")]
+        rule = self.source(1, "doc", "How we work", None, [next(iter(self.people))], weekday=0, kickoff=True)
+        self.statements[rule.id] = [Turn(rule.people[0], "authority_rule")]
         rng = random.Random(self.seed * 65543 + 31)
         conflicts = self._selected(rng, "conflicts")
         week = min(2, self.weeks)
+        # Issue every contract before adding optional sources: their ids and arrivals
+        # must not depend on how many other projects have conflicting statements.
+        remarks = []
         for p, project in self.projects.items():
             people = project["members"].split(", ")[:2]
             contract = self.source(week, "contract", f"Signed contract: {p}", p, people, weekday=0)
@@ -415,10 +425,12 @@ class _Builder:
             language = self.current[(f"project:{p}", "tech_stack")].value
             other = rng.choice([v for v in TECH if v != language])
             if p in conflicts:
-                chat = self.source(week, "chat", f"Support rota: {p}", p, people, weekday=2)
-                self._statement(chat, "support_window", alternative)
-                meeting = self.source(week, "discussion", f"Unconfirmed meeting notes: {p}", p, people, weekday=3)
-                self._statement(meeting, "tech_stack", other)
+                remarks.append((p, people, alternative, other))
+        for p, people, alternative, other in remarks:
+            chat = self.source(week, "chat", f"Support rota: {p}", p, people, weekday=2)
+            self._statement(chat, "support_window", alternative)
+            meeting = self.source(week, "discussion", f"Unconfirmed meeting notes: {p}", p, people, weekday=3)
+            self._statement(meeting, "tech_stack", other)
 
     def _scenes(self) -> Dict[str, List[Turn]]:
         rate = self.rates["split_facts"]

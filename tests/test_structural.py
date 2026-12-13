@@ -80,7 +80,7 @@ class LegacyCorpusTest(unittest.TestCase):
 
 
 class StructuralCorpusTest(unittest.TestCase):
-    def test_policy_is_delivered_even_without_conflicts_or_corrections(self):
+    def test_authority_rule_is_delivered_even_without_conflicts_or_corrections(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             rates = root / "requested.json"
@@ -88,9 +88,9 @@ class StructuralCorpusTest(unittest.TestCase):
             corpus = root / "corpus"
             gen(corpus, "structural", "--rates", rates)
             meta = load_meta(corpus)
-            policy, = [s for s in meta["sources"] if s["title"] == "How we work"]
-            self.assertEqual(policy["week"], 1)
-            text = source_text(corpus, policy).lower()
+            rule_source, = [s for s in meta["sources"] if s["title"] == "How we work"]
+            self.assertEqual(rule_source["week"], 1)
+            text = source_text(corpus, rule_source).lower()
             for rule in ("decision record or confirmed minutes", "signed contract beats chat",
                          "later correction replaces"):
                 self.assertIn(rule, text)
@@ -166,6 +166,33 @@ class StructuralCorpusTest(unittest.TestCase):
             self.assertTrue(any(("support window" in q.text or "programming language" in q.text)
                                 and q.type == "single" for q in qs))
             self.assertTrue(any("go-live" in q.text and q.type == "single" for q in qs))
+
+    def test_calibrating_conflicts_and_corrections_preserves_binding_facts_and_arrivals(self):
+        def generate(rate):
+            return world.generate(weeks=6, n_projects=5, difficulty="structural",
+                                  rates={"conflicts": rate, "corrections": rate, "late_arrival": 1})
+
+        plain = generate(0)
+        for rate in (0.01, 1):
+            contested = generate(rate)
+            self.assertEqual(plain.facts, contested.facts)
+            self.assertEqual([s for s in plain.sources if s.facts], [s for s in contested.sources if s.facts])
+
+    def test_multiple_splits_do_not_crowd_out_the_only_conflict_slot(self):
+        w = world.generate(seed=2, weeks=1, n_projects=3, difficulty="structural",
+                           rates={"split_facts": 1, "conflicts": 1})
+        singles = [q.text for q in questions.generate(w, n=12, seed=252) if q.type == "single"]
+        self.assertTrue(any("go-live" in text for text in singles))
+        self.assertTrue(any("programming language" in text or "support window" in text for text in singles))
+
+    def test_early_chat_cannot_supply_a_late_contract_term(self):
+        w = world.generate(seed=1, weeks=6, n_projects=1, difficulty="structural", rates={"late_arrival": 1})
+        chat, = [s for s in w.sources if s.project and s.kind == "chat"]
+        contract, = [s for s in w.sources if s.kind == "contract"]
+        self.assertLess(chat.week, contract.week)
+        qs = questions.generate(w, checkpoints=(chat.week, contract.week))
+        terms = [(q.checkpoint, q.gold_sources) for q in qs if q.type == "single" and "support window" in q.text]
+        self.assertEqual(terms, [(contract.week, [contract.id])])
 
     def test_arrival_rate_moves_files_and_knowledge_not_events(self):
         with tempfile.TemporaryDirectory() as tmp:

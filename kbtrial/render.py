@@ -185,7 +185,7 @@ def _scene(src: Source, world: World, facts: Dict[str, Fact]) -> str:
     lines.append("")
     turns = world.scenes[src.id]
     for i, t in enumerate(turns):
-        if t.kind == "policy":
+        if t.kind == "authority_rule":
             text = ("A decision binds only in a decision record or confirmed minutes. "
                     "A signed contract beats chat. A later correction replaces the earlier statement. "
                     "If we reverse a correction, the original value stands.")

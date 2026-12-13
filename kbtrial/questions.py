@@ -100,6 +100,22 @@ def _known_history(hist: List[Fact], checkpoint: int, structural: bool) -> List[
     return [] if any(c > 1 for c in times.values()) else known
 
 
+def _prefer(picked, by_cp, matches, protect=None):
+    """Cover a feature without changing the mix or displacing another feature's only question."""
+    if any(map(matches, picked)):
+        return True
+    sole = protect and sum(map(protect, picked)) == 1
+    for i, x in enumerate(picked):
+        if sole and protect(x):
+            continue
+        pool = by_cp[x.checkpoint]
+        for j, candidate in enumerate(pool):
+            if matches(candidate):
+                picked[i], pool[j] = candidate, x
+                return True
+    return False
+
+
 def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0) -> List[Question]:
     r = random.Random(world.seed * 1000 + seed)
     hist = _history(world)
@@ -111,7 +127,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
     split_options = {fid: turn.options for turns in world.scenes.values() for turn in turns
                      if turn.kind == "proposal" and turn.options for fid in turn.fact_ids}
     split_evidence = set()
-    conflicts = {}
+    conflict_week = {}
     rejected = defaultdict(set)
     evidence = {}
     if structural:
@@ -123,14 +139,12 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                 if option != f.value:
                     rejected[f.subject, f.attribute].update((option, date_alias(dt.date.fromisoformat(option))))
         for src in world.sources:
-            turns = world.scenes[src.id]
-            for t in turns:
-                if t.kind not in ("claim", "corrects", "conflict"):
+            for t in world.scenes[src.id]:
+                if "fact" not in t.referents:
                     continue
-                claim = turns[t.referents["turn"]] if t.kind == "corrects" else t
-                f = facts[claim.referents["fact"]]
+                f = facts[t.referents["fact"]]
                 if t.kind == "conflict":
-                    conflicts[f.id] = src.week
+                    conflict_week[f.id] = src.week
                 if t.options[0] != f.value:
                     rejected[f.subject, f.attribute].add(t.options[0])
         for key in rejected:
@@ -158,7 +172,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             text = ATTR_TEXT[attr].format(name=name)
             if len(known) == 1 and (structural or len(h) == 1):
                 q("single", cp, text, cur.value, cur.aliases, [cur.source])
-                if cur.id in conflicts and conflicts[cur.id] <= cp:
+                if cur.id in conflict_week and conflict_week[cur.id] <= cp:
                     contested.add((cp, cur.source, cur.value))
             elif len(known) >= 2:
                 q("update", cp, text + " (current value)", cur.value, cur.aliases, [cur.source])
@@ -236,27 +250,13 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                 if by_cp[cp] and len(picked) < want:
                     picked.append(by_cp[cp].pop())
         if need_split and t in VALUE_TYPES:
-            need_split = not any(uses_split(x) for x in picked)
-            if need_split:
-                for i, x in enumerate(picked):
-                    candidate = next((y for y in by_cp[x.checkpoint] if uses_split(y)), None)
-                    if candidate is not None:
-                        picked[i] = candidate
-                        need_split = False
-                        break
+            need_split = not _prefer(picked, by_cp, uses_split)
         if t == "single" and contested:
             # Keep a question where the later, weaker statement has actually arrived.
             def disputed(x):
                 return (x.checkpoint, x.gold_sources[0], x.gold) in contested
 
-            if not any(map(disputed, picked)):
-                for i, x in enumerate(picked):
-                    if uses_split(x):
-                        continue
-                    candidate = next((y for y in by_cp[x.checkpoint] if disputed(y)), None)
-                    if candidate is not None:
-                        picked[i] = candidate
-                        break
+            _prefer(picked, by_cp, disputed, protect=uses_split)
         out.extend(picked)
     r.shuffle(out)
     for i, x in enumerate(sorted(out, key=lambda x: (x.checkpoint, x.type, x.text))):
