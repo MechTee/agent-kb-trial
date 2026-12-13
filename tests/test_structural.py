@@ -80,6 +80,93 @@ class LegacyCorpusTest(unittest.TestCase):
 
 
 class StructuralCorpusTest(unittest.TestCase):
+    def test_policy_is_delivered_even_without_conflicts_or_corrections(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rates = root / "requested.json"
+            rates.write_text('{"late_arrival": 1, "conflicts": 0, "corrections": 0}', encoding="utf-8")
+            corpus = root / "corpus"
+            gen(corpus, "structural", "--rates", rates)
+            meta = load_meta(corpus)
+            policy, = [s for s in meta["sources"] if s["title"] == "How we work"]
+            self.assertEqual(policy["week"], 1)
+            text = source_text(corpus, policy).lower()
+            for rule in ("decision record or confirmed minutes", "signed contract beats chat",
+                         "later correction replaces"):
+                self.assertIn(rule, text)
+            self.assertFalse(any(t["kind"] in ("conflict", "corrects", "reverses")
+                                 for turns in meta["scenes"].values() for t in turns))
+            self.assertTrue(all(f["authority"] for f in rows(corpus / "ledger.jsonl")))
+
+    def test_only_the_final_statement_of_a_decision_binds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rates = root / "requested.json"
+            rates.write_text('{"corrections": 1, "conflicts": 0}', encoding="utf-8")
+            corpus = root / "corpus"
+            gen(corpus, "structural", "--rates", rates)
+            meta = load_meta(corpus)
+            ledger = rows(corpus / "ledger.jsonl")
+            charters = [s for s in meta["sources"] if s["title"].startswith("Project charter:")]
+            self.assertEqual(len(charters), len(meta["projects"]))
+            for charter in charters:
+                text = source_text(corpus, charter)
+                self.assertIn("decision record", text)
+                for attr, label in (("tech_stack", "language"), ("cloud", "hosting")):
+                    original, corrected = re.search(
+                        rf"The {label} for .+? is (.+?)\.\n.+?: Sorry, (.+?), not \1\.", text).groups()
+                    self.assertNotEqual(original, corrected)
+                    if attr == "tech_stack":
+                        self.assertIn(f"Reversing that correction: keep {original}.", text)
+                        expected = original
+                    else:
+                        expected = corrected
+                    fact, = [f for f in ledger if f["source"] == charter["id"] and f["attribute"] == attr]
+                    self.assertEqual((fact["value"], fact["authority"]), (expected, "decision_record"))
+
+    def test_contract_and_record_beat_later_chat_and_meeting_remarks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rates = root / "requested.json"
+            rates.write_text('{"conflicts": 1, "corrections": 1, "late_arrival": 0}', encoding="utf-8")
+            corpus = root / "corpus"
+            gen(corpus, "structural", "--rates", rates, "--questions", 2000)
+            meta = load_meta(corpus)
+            sources = {s["id"]: s for s in meta["sources"]}
+            ledger = rows(corpus / "ledger.jsonl")
+            qs = questions.load(corpus / "questions.jsonl")
+            for project in meta["projects"]:
+                for attr, kind, authority, label in (
+                    ("support_window", "chat", "signed_contract", "support window"),
+                    ("tech_stack", "discussion", "decision_record", "language"),
+                ):
+                    fact, = [f for f in ledger if f["subject"] == f"project:{project}" and f["attribute"] == attr]
+                    self.assertEqual(fact["authority"], authority)
+                    binding = sources[fact["source"]]
+                    text = source_text(corpus, binding)
+                    self.assertIn(authority.replace("_", " "), text.lower())
+                    self.assertIn(fact["value"], text)
+                    other, = [s for s in sources.values() if s["project"] == project and s["kind"] == kind]
+                    self.assertGreater(other["date"], binding["date"])
+                    wrong = re.search(rf"The {label} for {re.escape(project)} is (.+?)\.",
+                                      source_text(corpus, other))[1]
+                    self.assertNotEqual(wrong, fact["value"])
+                    asked = [q for q in qs if q.type == "single" and binding["id"] in q.gold_sources
+                             and q.gold == fact["value"] and q.checkpoint >= other["week"]]
+                    self.assertTrue(asked, (project, attr))
+                    for q in asked:
+                        self.assertTrue(judge.rule_correct(q, {"answer": q.gold}))
+                        self.assertFalse(judge.rule_correct(q, {"answer": f"{wrong}, or possibly {q.gold}"}))
+
+    def test_small_sample_keeps_a_visible_conflict_and_a_split(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp)
+            gen(corpus, "structural", "--weeks", 1, "--projects", 1, "--questions", 12)
+            qs = questions.load(corpus / "questions.jsonl")
+            self.assertTrue(any(("support window" in q.text or "programming language" in q.text)
+                                and q.type == "single" for q in qs))
+            self.assertTrue(any("go-live" in q.text and q.type == "single" for q in qs))
+
     def test_arrival_rate_moves_files_and_knowledge_not_events(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -271,7 +358,8 @@ class StructuralCorpusTest(unittest.TestCase):
             corpus, regenerated, minimal = (root / name for name in ("all", "again", "minimal"))
             gen(corpus, "structural", "--rates", rates)
             saved = corpus / "rates.json"
-            self.assertEqual(json.loads(saved.read_text(encoding="utf-8")), {"split_facts": 1, "late_arrival": 0.2})
+            self.assertEqual(json.loads(saved.read_text(encoding="utf-8")),
+                             {"split_facts": 1, "late_arrival": 0.2, "conflicts": 0.2, "corrections": 0.2})
             gen(regenerated, "structural", "--rates", saved)
             self.assertEqual(corpus_files(corpus), corpus_files(regenerated))
 
@@ -485,6 +573,8 @@ class StructuralCorpusTest(unittest.TestCase):
                 ('{"late_arrival": -0.1}', "between 0 and 1"),
                 ('{"late_arrival": 1.1}', "between 0 and 1"),
                 ('{"late_arrival": true}', "must be a number"),
+                ('{"conflicts": 1.1}', "between 0 and 1"),
+                ('{"corrections": -0.1}', "between 0 and 1"),
             ):
                 with self.subTest(content=content):
                     rates.write_text(content, encoding="utf-8")

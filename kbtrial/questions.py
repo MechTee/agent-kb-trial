@@ -31,6 +31,7 @@ ATTR_TEXT = {
     "client": "Which client is the {name} project for?",
     "owner": "Who owns the {name} project?",
     "tech_stack": "Which programming language is the {name} project built in?",
+    "support_window": "What is the support window for the {name} project?",
     "cloud": "Where does the {name} project run (cloud or hosting)?",
     "go_live": "What is the go-live date of the {name} project?",
     "status": "Is the {name} project still active or closed?",
@@ -110,19 +111,33 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
     split_options = {fid: turn.options for turns in world.scenes.values() for turn in turns
                      if turn.kind == "proposal" and turn.options for fid in turn.fact_ids}
     split_evidence = set()
-    date_subjects = {}
-    rejected_dates = defaultdict(set)
-    if split_options:
-        for fact in world.facts:
-            if fact.attribute != "go_live":
-                continue
-            key = (fact.source, fact.value)
-            date_subjects[key] = fact.subject
-            if fact.id in split_options:
-                split_evidence.add(key)
-                for option in split_options[fact.id]:
-                    if option != fact.value:
-                        rejected_dates[fact.subject].update((option, date_alias(dt.date.fromisoformat(option))))
+    conflicts = {}
+    rejected = defaultdict(set)
+    evidence = {}
+    if structural:
+        facts = {f.id: f for f in world.facts}
+        for fid, options in split_options.items():
+            f = facts[fid]
+            split_evidence.add((f.source, f.value))
+            for option in options:
+                if option != f.value:
+                    rejected[f.subject, f.attribute].update((option, date_alias(dt.date.fromisoformat(option))))
+        for src in world.sources:
+            turns = world.scenes[src.id]
+            for t in turns:
+                if t.kind not in ("claim", "corrects", "conflict"):
+                    continue
+                claim = turns[t.referents["turn"]] if t.kind == "corrects" else t
+                f = facts[claim.referents["fact"]]
+                if t.kind == "conflict":
+                    conflicts[f.id] = src.week
+                if t.options[0] != f.value:
+                    rejected[f.subject, f.attribute].add(t.options[0])
+        for key in rejected:
+            for f in hist[key]:
+                evidence[f.source, f.value] = key
+
+    contested = set()
 
     def q(t, cp, text, gold, aliases=(), sources=(), abstain=False):
         aliases = list(aliases)
@@ -143,6 +158,8 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             text = ATTR_TEXT[attr].format(name=name)
             if len(known) == 1 and (structural or len(h) == 1):
                 q("single", cp, text, cur.value, cur.aliases, [cur.source])
+                if cur.id in conflicts and conflicts[cur.id] <= cp:
+                    contested.add((cp, cur.source, cur.value))
             elif len(known) >= 2:
                 q("update", cp, text + " (current value)", cur.value, cur.aliases, [cur.source])
                 # Preserve a historical split before sampling discards all but one past date.
@@ -227,19 +244,32 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                         picked[i] = candidate
                         need_split = False
                         break
+        if t == "single" and contested:
+            # Keep a question where the later, weaker statement has actually arrived.
+            def disputed(x):
+                return (x.checkpoint, x.gold_sources[0], x.gold) in contested
+
+            if not any(map(disputed, picked)):
+                for i, x in enumerate(picked):
+                    if uses_split(x):
+                        continue
+                    candidate = next((y for y in by_cp[x.checkpoint] if disputed(y)), None)
+                    if candidate is not None:
+                        picked[i] = candidate
+                        break
         out.extend(picked)
     r.shuffle(out)
     for i, x in enumerate(sorted(out, key=lambda x: (x.checkpoint, x.type, x.text))):
         x.id = f"Q{i + 1:04d}"
     result = add_distractors(sorted(out, key=lambda x: x.id), world.facts)
     # A rejected option is evidence of a competing answer, never a ledger fact.
-    if rejected_dates:
+    if rejected:
         for x in result:
             if x.type in VALUE_TYPES:
                 for sid in x.gold_sources:
-                    subject = date_subjects.get((sid, x.gold))
-                    if subject in rejected_dates:
-                        competitors = rejected_dates[subject].difference(x.aliases, {x.gold})
+                    key = evidence.get((sid, x.gold))
+                    if key in rejected:
+                        competitors = rejected[key].difference(x.aliases, {x.gold})
                         x.distractors = sorted(competitors.union(x.distractors))
     return result
 

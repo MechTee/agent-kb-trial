@@ -58,8 +58,15 @@ Pass `--rates FILE` to change the defaults, e.g. `{"split_facts": 0.5, "late_arr
 
 - `split_facts` defaults to `0.35` and must be greater than `0` and at most `1`. Every corpus has at least
   one split; `1` splits every eligible date.
-- `late_arrival` defaults to `0.20` and accepts `0` to `1` inclusive. Charters and introductions arrive in
-  week 1. Each other source has this probability of arriving 1–3 weeks late, capped at the final week.
+- `late_arrival` defaults to `0.20` and accepts `0` to `1` inclusive. Charters, introductions and
+  “How we work” arrive in week 1. Other sources can arrive 1–3 weeks late, capped at the final week.
+- `conflicts` and `corrections` each default to `0.20` per project and accept `0` to `1` inclusive.
+  Each positive rate selects at least one project. Conflicts pit a chat against a signed support contract
+  and an unconfirmed meeting remark against a charter decision. Corrections change one charter term and
+  reverse a change to another.
+
+“How we work” explains which statements bind. The structural ledger records each fact's `authority`;
+rejected statements stay in the scenes, not in the ledger. A later remark need not be the right answer.
 
 In `world.json` and `ledger.jsonl`, `date` is the event date shown in the source header and filename.
 `week` is the arrival week (`sources/week-NN/`), when the facts become known. Golds use only facts known
