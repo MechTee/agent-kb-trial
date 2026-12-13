@@ -54,11 +54,20 @@ python3 -m unittest discover -s tests                         # offline, uses th
 
 For a structural corpus, add `--difficulty structural` to `gen`. Structural mode uses template rendering:
 some go-live dates are established across several turns, and the scenes are saved in `world.json`.
-To change how often dates are split, pass `--rates FILE`, a JSON object such as `{"split_facts": 0.5}`.
-The rate defaults to `0.35` and must be greater than `0` and at most `1`. Every corpus has at least
-one split; `1` splits every eligible date. A single-fact question can ask about a value that changes
-later, provided only one fact is known at its checkpoint. Generation saves the effective `rates.json` beside
+Pass `--rates FILE` to change the defaults, e.g. `{"split_facts": 0.5, "late_arrival": 0.1}`.
+
+- `split_facts` defaults to `0.35` and must be greater than `0` and at most `1`. Every corpus has at least
+  one split; `1` splits every eligible date.
+- `late_arrival` defaults to `0.20` and accepts `0` to `1` inclusive. Charters and introductions arrive in
+  week 1. Each other source has this probability of arriving 1–3 weeks late, capped at the final week.
+
+In `world.json` and `ledger.jsonl`, `date` is the event date shown in the source header and filename.
+`week` is the arrival week (`sources/week-NN/`), when the facts become known. Golds use only facts known
+by the checkpoint, ordered by event date, not arrival. Late minutes can therefore change an answer about
+the past. A single-fact question can ask about a value that changes later, provided only one fact is known
+at its checkpoint. Generation saves the effective `rates.json` beside
 `world.json`; pass it back as `--rates` with the same seed and generation options to reproduce the corpus byte for byte.
+A week with no arrivals still gets its weekly commit and any scheduled checkpoint, without an ingest call.
 
 Run real-agent builds inside an isolated box (for example `o-mac-y box`): ingest runs agents with file-write
 permission inside the store directory.

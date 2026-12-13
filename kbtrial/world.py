@@ -3,9 +3,9 @@
 The ledger is the ground truth. Sources are rendered from it (render.py) and
 questions are generated from it (questions.py), never from the sources.
 
-Every ledger entry is one fact: (subject, attribute) -> value, valid from a
-week on, optionally replacing an earlier entry (supersedes). Each entry names
-the source document that states it.
+Every ledger entry is one fact: (subject, attribute) -> value, valid from
+its event date and known from its source's arrival week. A fact can replace
+an earlier entry (supersedes) even if that entry arrives later.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ START = dt.date(2026, 1, 5)  # a Monday
 
 _ACTION_TASKS = ["send the estimate", "update the test plan", "book the workshop", "review the contract",
                  "fix the build", "draft the cutover plan", "clarify the data model"]
-_DEFAULT_RATES = {"split_facts": 0.35}
+_DEFAULT_RATES = {"split_facts": 0.35, "late_arrival": 0.20}
 _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
            "September", "October", "November", "December")
 
@@ -57,14 +57,15 @@ def date_alias(date: dt.date) -> str:
 def _feature_rates(rates: dict) -> Dict[str, float]:
     if not isinstance(rates, dict):
         raise ValueError("rates file must contain a JSON object")
-    effective = _DEFAULT_RATES.copy()
+    validated = {}
     for name, rate in rates.items():
-        if name not in effective:
+        if name not in _DEFAULT_RATES:
             raise ValueError(f"unknown feature rate: {name}")
-        if type(rate) not in (int, float) or not 0 < rate <= 1:
-            raise ValueError(f"rate {name} must be a number greater than 0 and at most 1")
-        effective[name] = float(rate)
-    return effective
+        if type(rate) not in (int, float) or not 0 <= rate <= 1 or (name == "split_facts" and rate == 0):
+            bounds = "greater than 0 and at most 1" if name == "split_facts" else "between 0 and 1"
+            raise ValueError(f"rate {name} must be a number {bounds}")
+        validated[name] = float(rate)
+    return validated
 
 
 def read_rates(path: Path) -> Dict[str, float]:
@@ -74,8 +75,8 @@ def read_rates(path: Path) -> Dict[str, float]:
 @dataclass
 class Fact:
     id: str
-    week: int
-    date: str
+    week: int              # arrival week
+    date: str              # event date
     subject: str           # e.g. "project:billing migration"
     attribute: str         # e.g. "go_live"
     value: str
@@ -87,8 +88,8 @@ class Fact:
 @dataclass
 class Source:
     id: str
-    week: int
-    date: str
+    week: int              # arrival week
+    date: str              # event date
     kind: str              # meeting | email | chat | decision | doc
     title: str
     project: Optional[str]
@@ -163,6 +164,8 @@ class _Builder:
         self.h = random.Random(seed * 7919 + 13) if difficulty == "hard" else None
         self.scene_rng = random.Random(seed * 104729 + 17) if difficulty == "structural" else None
         self.rates = rates
+        self.arrival_rng = None  # enabled after the week-1 introductions
+        self.last_closure_arrival: Dict[tuple, int] = {}  # (project, item text) -> week
         self.implicit_closures: Dict[str, Fact] = {}  # closure fact id -> original item fact
         self.seed, self.weeks = seed, weeks
         names = [f"{a} {b}" for a in FIRST for b in LAST]
@@ -190,21 +193,32 @@ class _Builder:
     def source(self, week: int, kind: str, title: str, project: Optional[str], people: List[str], weekday: int) -> Source:
         self.n_src += 1
         d = week_date(week, weekday).isoformat()
-        s = Source(id=f"S{self.n_src:04d}", week=week, date=d, kind=kind, title=title,
+        arrival = week
+        if self.arrival_rng and week < self.weeks:
+            # Always draw both so raising the rate doesn't reschedule existing late sources.
+            late = self.arrival_rng.random() < self.rates["late_arrival"]
+            lag = self.arrival_rng.randint(1, 3)
+            if late:
+                arrival = min(week + lag, self.weeks)
+        s = Source(id=f"S{self.n_src:04d}", week=arrival, date=d, kind=kind, title=title,
                    project=project, people=people, facts=[])
         self.sources.append(s)
         return s
 
     def fact(self, src: Source, subject: str, attribute: str, value: str, aliases: Optional[List[str]] = None) -> Fact:
         self.n_fact += 1
-        prev = self.current.get((subject, attribute))
         f = Fact(id=f"F{self.n_fact:05d}", week=src.week, date=src.date, subject=subject,
-                 attribute=attribute, value=value, source=src.id,
-                 supersedes=prev.id if prev else None, aliases=aliases or [])
+                 attribute=attribute, value=value, source=src.id, aliases=aliases or [])
         self.facts.append(f)
-        self.current[(subject, attribute)] = f
+        self._record(f)
         src.facts.append(f.id)
         return f
+
+    def _record(self, fact: Fact) -> None:
+        key = (fact.subject, fact.attribute)
+        previous = self.current.get(key)
+        fact.supersedes = previous.id if previous else None
+        self.current[key] = fact
 
     def _go_live(self, src: Source, project: str, go: dt.date) -> None:
         alias = date_alias(go) if self.difficulty == "structural" else go.strftime("%d %B %Y").lstrip("0")
@@ -239,6 +253,8 @@ class _Builder:
             contact = r.choice(list(self.people))
             self.fact(src, f"client:{c}", "account_lead", contact)
 
+        if structural:
+            self.arrival_rng = random.Random(self.seed * 65537 + 23)
         action_counter = 0
         for week in range(1, self.weeks + 1):
             for p in r.sample(projects, k=min(len(projects), r.randint(4, 7))):
@@ -298,6 +314,12 @@ class _Builder:
                     src = self.source(week, "decision", f"Decision record: close {p}", p, self.team(2), weekday=4)
                     self.fact(src, f"project:{p}", "status", "done", aliases=["closed"])
 
+        if structural:
+            # Person notes within a week are not necessarily generated in event order.
+            self.current.clear()
+            for f in sorted(self.facts, key=lambda f: (f.date, f.id)):
+                self._record(f)
+
         never = [{"subject": f"client:{c}", "attribute": "budget"} for c in self.clients]
         never += [{"subject": f"project:{p}", "attribute": "sponsor"} for p in projects[:4]]
         return World(seed=self.seed, weeks=self.weeks, people=self.people, clients=self.clients,
@@ -318,8 +340,12 @@ class _Builder:
             done = self.fact(src, subj, "state", "done")
             if self.difficulty == "structural":
                 item = self.current[(subj, "item")]
-                if descriptions[item.value] == 1 and self.scene_rng.random() < 0.5:
+                key = (src.project, item.value)
+                # Until the opening and earlier closures have arrived, use an explicit id.
+                prior = self.last_closure_arrival.get(key, 0)
+                if descriptions[item.value] == 1 and self.scene_rng.random() < 0.5 and max(item.week, prior) <= src.week:
                     self.implicit_closures[done.id] = item
+                self.last_closure_arrival[key] = max(prior, src.week)
 
     # -- structural mode ----------------------------------------------------
     def _scenes(self) -> Dict[str, List[Turn]]:
@@ -415,14 +441,17 @@ def generate(seed: int = 1, weeks: int = 26, n_people: int = 40, n_clients: int 
     if difficulty == "structural":
         if weeks < 1 or n_projects < 1:
             raise ValueError("structural mode needs at least one week and one project")
-        effective = _feature_rates({} if rates is None else rates)
+        # Defaults belong to new worlds, never to a historical corpus loaded from disk.
+        effective = _DEFAULT_RATES.copy()
+        if rates is not None:
+            effective.update(_feature_rates(rates))
     elif rates is not None:
         raise ValueError("feature rates require structural mode")
     return _Builder(seed, weeks, n_people, n_clients, n_projects, difficulty, effective).build()
 
 
 def value_at(world: World, subject: str, attribute: str, week: int) -> Optional[Fact]:
-    """Latest fact for (subject, attribute) valid at the end of `week`."""
+    """Latest by event date among facts known at the end of `week`."""
     best = None
     for f in world.facts:
         if f.subject == subject and f.attribute == attribute and f.week <= week:
