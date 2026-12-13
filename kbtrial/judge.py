@@ -91,17 +91,24 @@ _PROPOSAL_AFTER = re.compile(
     r"option|possibility|would suit)\b)")
 
 
+def _review_claims(ans: str, question: str):
+    """Separate coordinated review claims without splitting appositives like 'Friday, a proposal'."""
+    target = _REVIEW.search(norm(question))
+    expanded = re.sub(r"n['’]t\b", " not", ans.lower())
+    for part in re.split(r"[.!?;\n]|\b(?:and|but|whereas|while)\b", expanded):
+        claims = part.split(",") if len(_REVIEW.findall(part)) > 1 else [part]
+        for claim in claims:
+            clause = norm(claim)
+            reviews = _REVIEW.findall(clause)
+            if clause and (not target or not reviews or target[1] in reviews):
+                yield clause
+
+
 def _correct_undecided(ans: str, q: qmod.Question, abstained: bool) -> bool:
     """Ignore explanations about other reviews, but check every claim about this one."""
-    target = _REVIEW.search(norm(q.text))
     values = {norm(v) for v in q.proposed_values}
     correct = abstained
-    expanded = re.sub(r"n['’]t\b", " not", ans.lower())
-    for part in re.split(r"[.!?;\n]|\b(?:but|whereas|while)\b", expanded):
-        clause = norm(part)
-        reviews = _REVIEW.findall(clause)
-        if target and reviews and target[1] not in reviews:
-            continue
+    for clause in _review_claims(ans, q.text):
         # Preserve the position of negations so they can govern a weekday on either side.
         clause, denials = _NO_DECISION.subn("<denial>", clause)
         if _DECISION.search(clause) or any(day not in values for day in _WEEKDAY.findall(clause)):

@@ -183,6 +183,9 @@ class StructuralCorpusTest(unittest.TestCase):
                        "No decision. 'Friday would suit me for the design review. What does everyone think?'",
                        "No decision. 'I'd prefer Friday for the design review, if that works for the team.'",
                        "The design review is undecided. Monday is for the security review.",
+                       "The design review is undecided and the security review is on Monday.",
+                       "The security review is on Monday and the design review is undecided.",
+                       "The design review is undecided, Monday is for the security review.",
                        "Monday was set for the security review, but nothing was decided for the design review."):
             for flag in (False, True):
                 with self.subTest(answer=answer, abstain=flag):
@@ -190,6 +193,9 @@ class StructuralCorpusTest(unittest.TestCase):
         for answer in ("The review will be on the proposed day, Friday.", "The review is on the proposed Friday.",
                        "The design review is undecided. Monday is for the design review.",
                        "The security review is undecided. Monday is for the design review.",
+                       "The security review is undecided and the design review is on Monday.",
+                       "The design review is undecided and the design review is on Monday.",
+                       "The security review is on Monday and the release review is undecided.",
                        "Monday is for the security review.", "Friday was suggested. The review will be on Friday."):
             with self.subTest(answer=answer):
                 self.assertFalse(judge.rule_correct(q, {"answer": answer}))
