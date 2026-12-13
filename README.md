@@ -80,7 +80,9 @@ Pass `--rates FILE` to change the defaults, e.g. `{"split_facts": 0.5, "late_arr
   client to the `--people` consultancy staff. Sources use a shared first name alone only when exactly
   one participant has it and no other namesake is mentioned. Questions always name people in full.
   Charters define what CR means on each project and name the client contact in that role.
-  Questions can ask for either the meaning or the person.
+  Questions can ask for either the meaning or the person. The week-one staff distribution list
+  and client introductions make both members of each pair visible even in a short corpus.
+  A different person with the same first name counts as a competing answer regardless of role.
 - `reworded_questions` defaults to `0.20` per sampled question naming a project. Selected questions
   use the project's week-one charter codename instead of its name. For value questions the charter
   counts as supporting evidence. Both rates accept `0` (off) through `1` (all eligible cases).
@@ -133,6 +135,11 @@ python3 -m kbtrial ask --run-dir runs/W2-h1 --questions corpus/h1/questions-cp26
 ```
 
 ## Judging and the audit
+
+`ask`, `judge` and `audit` check the question wording and checkpoint before reusing results.
+If you regenerate questions with a different wording rate, use a fresh run directory or move
+the previous answers, grades and audit sheet together before asking again. Historical answers
+without recorded wording remain usable for corpora predating `reworded_questions`.
 
 - **Rule judge** (always runs). Counts are graded on the first number the answer states. Other answers pass when
   the gold value is the first value of its attribute that the answer names: "Azure (moved from GCP)" passes,

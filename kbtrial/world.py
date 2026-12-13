@@ -278,6 +278,11 @@ class _Builder:
         if structural:
             revision_rng = random.Random(self.seed * 65539 + 29)
             corrected = self._selected(revision_rng, "corrections")
+            # Keep the codename independent of charter id, kickoff slot and CR meaning.
+            codes = ["Swift" if c == "Kestrel" else c for c in CODENAMES]  # avoid Kestrel Insurance
+            roles = ["client representative", "change reviewer"] * ((len(projects) + 1) // 2)
+            random.Random(f"{self.seed}:codenames").shuffle(codes)
+            random.Random(f"{self.seed}:cr_roles").shuffle(roles)
         # Week 1: kickoff docs establish stable facts for every project.
         for i, p in enumerate(projects):
             members = self.team(4)
@@ -307,10 +312,8 @@ class _Builder:
             elif structural:
                 contact = self.clients[self.projects[p]["client"]]["contact"]
                 members.append(contact)
-                # Kestrel already names a client (Kestrel Insurance).
-                code = CODENAMES[i]
-                self.fact(src, f"project:{p}", "codename", "Swift" if code == "Kestrel" else code)
-                self.fact(src, f"project:{p}", "cr_role", ("client representative", "change reviewer")[i % 2])
+                self.fact(src, f"project:{p}", "codename", codes[i])
+                self.fact(src, f"project:{p}", "cr_role", roles[i])
                 self.fact(src, f"project:{p}", "cr_contact", contact)
             self.projects[p]["members"] = ", ".join(members)
         # A one-week trial needs Thursday and Friday for follow-ups before the query.
@@ -468,7 +471,12 @@ class _Builder:
 
     def _authority_sources(self) -> None:
         rule = self.source(1, "doc", "How we work", None, [next(iter(self.people))], weekday=0, arrival=1)
-        self.statements[rule.id] = [Turn(rule.people[0], "authority_rule")]
+        # A short run may never schedule a meeting with some members of a pair.
+        # The week-one distribution list makes every staff identity visible.
+        self.statements[rule.id] = [
+            Turn(rule.people[0], "authority_rule"),
+            Turn(rule.people[0], "distribution", referents={"staff": ", ".join(sorted(self.people))}),
+        ]
         rng = random.Random(self.seed * 65543 + 31)
         conflicts = self._selected(rng, "conflicts")
         week = min(2, self.weeks)

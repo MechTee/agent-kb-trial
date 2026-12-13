@@ -263,6 +263,10 @@ def _build(corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], ar
         meta = {"arm": arm_id, "harness": harness, "corpus": str(original_corpus),
                 "corpus_id": corpus_id(corpus), "corpus_sha256": corpus_sha256, "weeks": weeks,
                 "checkpoints": list(checkpoints), "ingest_model": model}
+        if world.get("difficulty") == "structural":
+            rates = json.loads((corpus / "rates.json").read_text(encoding="utf-8"))
+            if "reworded_questions" in rates:
+                meta["requires_question_text"] = True
         if corpus_sha256 is not None:
             meta["snapshot_verified"] = True
         (run_dir / "run.json").write_text(json.dumps(meta, indent=1))
@@ -435,6 +439,7 @@ def ask(run_dir: Path, qfile: Path, harness: str, jobs: int = 1, timeout: int = 
             raise SystemExit(f"{out_path} holds answers from query model {', '.join(other)}, not {model}; "
                              f"answers from different models must not be mixed: move that file away or use another run directory")
         kept = [r for r in rows if not r.get("error") and r.get("rc", 0) == 0]
+        qmod.check_recorded({q.id: q for q in qs}, kept, run_dir, qfile)
         if len(kept) != len(rows):  # drop failed rows; they are asked again below
             out_path.write_text("".join(json.dumps(r, ensure_ascii=True) + "\n" for r in kept), encoding="utf-8")
     done = {r["qid"] for r in kept}
@@ -478,6 +483,7 @@ def ask(run_dir: Path, qfile: Path, harness: str, jobs: int = 1, timeout: int = 
         shutil.rmtree(work, ignore_errors=True)
         a = parse_answer(r["stdout"])
         return {"qid": q.id, "arm": meta["arm"], "harness": harness, "run": run_dir.name, "checkpoint": q.checkpoint,
+                "question": q.text,
                 "type": q.type, "condition": condition, **a, "query_model": model, "ingest_model": meta.get("ingest_model"),
                 "rc": r["rc"], "error": agent_failed(r), "seconds": round(seconds, 2),
                 "attempts": attempts, "usage": usage, "stderr_tail": r["stderr"][-300:]}

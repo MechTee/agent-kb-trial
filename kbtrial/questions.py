@@ -355,7 +355,39 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             x.copy_sources = [s.id for sid in x.gold_sources for s in copies.get(sid, ()) if s.week <= x.checkpoint]
     # A rejected option competes across the attribute, but never enters the ledger.
     alternatives = ({"attribute": attr, "value": v} for attr, values in rejected.items() for v in values)
-    return add_distractors(out, chain(world.facts, alternatives))
+    if len(out) >= 10000:
+        out.sort(key=lambda x: x.id)  # Legacy files use lexical order: Q1000, Q10000, Q1001.
+    add_distractors(out, chain(world.facts, alternatives))
+    if structural:
+        by_first = defaultdict(set)
+        for person in world.people:
+            by_first[person.split()[0]].add(person)
+        for x in out:
+            if x.type in VALUE_TYPES and x.gold in world.people:
+                # A namesake can be a competing answer even without holding this role.
+                others = by_first[x.gold.split()[0]] - {x.gold}
+                if others:
+                    x.distractors = sorted(others.union(x.distractors))
+    return out
+
+
+def check_recorded(qs: Dict[str, Question], rows, run_dir: Path, qfile: Path) -> None:
+    """Check all reused rows before modifying a run or invoking a paid harness."""
+    require_text = None
+    for row in rows:
+        q = qs.get(row["qid"])
+        if "question" not in row and require_text is None:
+            # Old pilot results lack wording. Do not extend that exception to
+            # structural corpora which can change wording under the same id.
+            meta = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+            require_text = meta.get("requires_question_text") or any(
+                path.is_file() and "reworded_questions" in json.loads(path.read_text(encoding="utf-8"))
+                for path in {Path(meta["corpus"]) / "rates.json", qfile.parent / "rates.json"})
+        if (q is None or row.get("checkpoint") != q.checkpoint
+                or ("question" in row and row["question"] != q.text)
+                or ("question" not in row and require_text)):
+            raise SystemExit(f"{run_dir}: {row['qid']}: question wording or checkpoint cannot be matched; "
+                             "use the original questions or start a new run directory")
 
 
 def save(qs: List[Question], path: Path) -> None:

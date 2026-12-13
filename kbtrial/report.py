@@ -27,9 +27,9 @@ def _load(paths: List[Path], pattern: str) -> List[Dict]:
     return rows
 
 
-def _key(r: Dict) -> str:
-    """Question identity across runs: ids restart per corpus, so namespace them by corpus."""
-    return f"{r.get('corpus', '')}/{r['qid']}"
+def _key(r: Dict) -> tuple:
+    """Rewording can change a prompt without changing its corpus name or id."""
+    return r.get("corpus", ""), r["qid"], r.get("checkpoint"), r.get("question")
 
 
 CEILING = 0.95  # a full-context baseline this accurate leaves no room to rank arms on that corpus
@@ -181,7 +181,7 @@ def report(run_dirs: List[Path], out: Path) -> Path:
         lines.append(f"| {a} | " + " | ".join(cells) + " |")
 
     # paired comparison on majority-correct per question
-    maj: Dict[str, Dict[str, bool]] = defaultdict(dict)
+    maj: Dict[str, Dict[tuple, bool]] = defaultdict(dict)
     tmp = defaultdict(list)
     for r in rows:
         tmp[(label(r), _key(r))].append(r["correct"])

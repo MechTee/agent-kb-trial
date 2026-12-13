@@ -73,6 +73,15 @@ def load_meta(path):
 
 
 class LegacyCorpusTest(unittest.TestCase):
+    def test_legacy_question_order_across_five_digit_ids(self):
+        facts = [world.Fact(f"F{i}", 1, "2026-01-05", f"person:Person {i}", "role", "consultant", "S1")
+                 for i in range(5001)]
+        for mode in ("basic", "hard"):
+            w = world.World(1, 1, {}, {}, {}, facts, [], [], difficulty=mode)
+            ids = [q.id for q in questions.generate(w, n=40000)]
+            self.assertEqual(ids[999:1003], ["Q1000", "Q10000", "Q10001", "Q10002"])
+            self.assertEqual(ids[-1], "Q9999")
+
     def test_existing_modes_keep_their_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             for mode, expected in LEGACY_HASHES.items():
@@ -89,6 +98,94 @@ class LegacyCorpusTest(unittest.TestCase):
 
 
 class StructuralCorpusTest(unittest.TestCase):
+    def test_two_pairs_are_visible_even_in_one_week_with_one_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp)
+            gen(corpus, "structural", "--weeks", 1, "--people", 40, "--projects", 1, "--clients", 1)
+            text = "\n".join(p.read_text() for p in (corpus / "sources").rglob("*.md"))
+            visible = {}
+            for person in load_meta(corpus)["people"]:
+                if person in text:
+                    first, last = person.split()
+                    visible.setdefault(first, set()).add(last)
+            self.assertGreaterEqual(sum(len(surnames) >= 2 for surnames in visible.values()), 2)
+
+    def test_codenames_do_not_give_away_the_charter_or_cr_role_across_seeds(self):
+        def mappings(seed):
+            w = world.generate(seed=seed, weeks=1, n_projects=16, difficulty="structural")
+            roles = {f.source: f.value for f in w.facts if f.attribute == "cr_role"}
+            self.assertEqual(list(roles.values()).count("change reviewer"), 8)
+            return ({f.value: f.source for f in w.facts if f.attribute == "codename"}, roles)
+
+        codes, roles = mappings(1)
+        self.assertEqual((codes, roles), mappings(1))
+        new_codes, new_roles = mappings(2)
+        self.assertEqual(set(codes), set(new_codes))
+        self.assertNotEqual(codes, new_codes)
+        self.assertNotEqual(roles, new_roles)
+        self.assertTrue(any(roles[sid] != new_roles[new_codes[c]] for c, sid in codes.items()))
+
+    def test_namesakes_compete_even_when_they_never_hold_the_same_role(self):
+        w = world.generate(seed=1, weeks=1, n_people=6, n_clients=2, n_projects=1,
+                           difficulty="structural", rates={"shared_names": 1})
+        checked = set()
+        for q in questions.generate(w, n=500):
+            if q.gold not in w.people or q.type not in questions.VALUE_TYPES:
+                continue
+            other, = [p for p in w.people if p != q.gold and p.split()[0] == q.gold.split()[0]]
+            for answer in (f"{other}, not {q.gold}", f"{other}, or possibly {q.gold}"):
+                self.assertFalse(judge.rule_correct(q, {"answer": answer}), q)
+                self.assertTrue(judge.multi_value(q, {"answer": answer}), q)
+            self.assertTrue(judge.rule_correct(q, {"answer": f"{q.gold}, not {other}"}))
+            checked.add(q.text)
+        for prefix in ("Who owns", "Who is the CR", "Who is our account lead", "Who is the account lead"):
+            self.assertTrue(any(text.startswith(prefix) for text in checked), prefix)
+
+    def test_rewording_cannot_reuse_answers_grades_or_audit_verdicts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus, run = root / "corpus", root / "run"
+            rates = root / "requested.json"
+            qfile = corpus / "questions.jsonl"
+            rates.write_text('{"reworded_questions":0}')
+            gen(corpus, "structural", "--rates", rates, "--weeks", 1, "--projects", 1, "--questions", 12)
+            cli("build", "--corpus", corpus, "--arm", "R0", "--run-dir", run, "--harness", "fake", "--checkpoints", 1)
+            args = ("--run-dir", run, "--questions", qfile, "--harness", "fake")
+            cli("ask", *args, "--limit", 1)
+            cli("judge", *args)
+            cli("audit", *args)
+            sheet, answers = run / "audit-fake.jsonl", run / "answers-fake.jsonl"
+            old, = rows(sheet)
+            sheet.write_text(json.dumps(dict(old, human=True)) + "\n")
+            original = {p: p.read_bytes() for p in run.glob("*.jsonl")}
+
+            rates.write_text('{"reworded_questions":1}')
+            gen(corpus, "structural", "--rates", rates, "--weeks", 1, "--projects", 1, "--questions", 12, "--force")
+            changed = questions.load(qfile)[0]
+            self.assertEqual(changed.id, old["qid"])
+            self.assertNotEqual(changed.text, old["question"])
+            for command in ("ask", "judge", "audit"):
+                failed = cli(command, *args, check=False)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("question wording or checkpoint", failed.stderr)
+            self.assertEqual(original, {p: p.read_bytes() for p in run.glob("*.jsonl")})
+
+            # Even an identical answer to the new question needs a fresh grade and human check.
+            answer, = rows(answers)
+            del answer["question"]
+            answers.write_text(json.dumps(answer) + "\n")
+            self.assertIn("question wording or checkpoint", cli("judge", *args, check=False).stderr)
+            answer.update(question=changed.text, checkpoint=2)
+            answers.write_text(json.dumps(answer) + "\n")
+            self.assertIn("question wording or checkpoint", cli("ask", *args, check=False).stderr)
+            answer.update(checkpoint=changed.checkpoint)
+            answers.write_text(json.dumps(answer) + "\n")
+            self.assertTrue(audit.load([run])[0]["stale"])
+            self.assertIn("question wording or checkpoint", cli("audit", *args, check=False).stderr)
+            cli("judge", *args)
+            cli("audit", *args)
+            self.assertIsNone(rows(sheet)[0]["human"])
+
     def test_shared_first_names_resolve_to_one_participant_in_the_rendered_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

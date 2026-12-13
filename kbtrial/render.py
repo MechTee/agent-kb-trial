@@ -204,6 +204,8 @@ def _scene(src: Source, world: World, facts: Dict[str, Fact]) -> str:
             text = ("A decision binds only in a decision record or confirmed minutes. "
                     "A signed contract beats chat. A later correction replaces the earlier statement. "
                     "If we reverse a correction, the original value stands.")
+        elif t.kind == "distribution":
+            text = f"Staff distribution list: {t.referents['staff']}."
         elif t.kind == "kickoff":
             text = f"These are the decisions from our {t.referents['time']} kickoff."
         elif t.kind == "terms":
