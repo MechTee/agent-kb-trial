@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from . import manifest
 from . import questions as qmod
 from .world import week_date
 
@@ -174,6 +175,8 @@ def build(corpus: Path, arm_id: str, harness: str, run_dir: Path, weeks: Optiona
     """Weekly ingest. A week is committed only if every agent call of that week succeeded; otherwise the
     store is reset to the last good week and, after `retries` attempts (waiting `retry_wait` seconds when
     the harness reports a usage limit), the build stops. `resume` continues a stopped build."""
+    corpus = corpus.resolve()
+    corpus_sha256 = manifest.verify(corpus)
     arm = load_arm(arm_id)
     h = load_harness(harness)
     world = json.loads((corpus / "world.json").read_text(encoding="utf-8"))
@@ -187,10 +190,13 @@ def build(corpus: Path, arm_id: str, harness: str, run_dir: Path, weeks: Optiona
         if (meta["arm"], meta["harness"], meta.get("ingest_model")) != (arm_id, harness, model):
             raise SystemExit(f"{run_dir} was built with {meta['arm']}/{meta['harness']}/{meta.get('ingest_model')}")
         same = (meta["corpus_id"] == corpus_id(corpus)) if meta.get("corpus_id") \
-            else Path(meta["corpus"]).resolve() == corpus.resolve()  # runs from before corpus_id was recorded
+            else Path(meta["corpus"]).resolve() == corpus  # runs from before corpus_id was recorded
         if not same:
             raise SystemExit(f"{run_dir} was built from a different corpus ({meta['corpus']}); "
                              f"resume it with the same, unchanged corpus or start a new run directory")
+        if meta.get("corpus_sha256") != corpus_sha256:
+            raise SystemExit(f"{run_dir} was built with a different corpus freeze status or checksum; "
+                             "start a new run directory")
         _git(store, "reset", "-q", "--hard")
         _git(store, "clean", "-q", "-fd")
         first = _last_week(store) + 1
@@ -198,7 +204,8 @@ def build(corpus: Path, arm_id: str, harness: str, run_dir: Path, weeks: Optiona
         shutil.copytree(arm["dir"] / "template", store)
         logs.mkdir(parents=True, exist_ok=True)
         (run_dir / "run.json").write_text(json.dumps({"arm": arm_id, "harness": harness, "corpus": str(corpus),
-                                                       "corpus_id": corpus_id(corpus), "weeks": weeks, "checkpoints": list(checkpoints),
+                                                       "corpus_id": corpus_id(corpus), "corpus_sha256": corpus_sha256,
+                                                       "weeks": weeks, "checkpoints": list(checkpoints),
                                                        "ingest_model": model}, indent=1))
         _git(store, "init", "-q", "-b", "main")
         if arm.get("setup"):

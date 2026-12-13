@@ -7,7 +7,7 @@ import json
 import shutil
 from pathlib import Path
 
-from . import audit, health, judge, questions, render, report, runner, world
+from . import audit, health, judge, manifest, questions, render, report, runner, world
 
 
 def _checkpoints(s: str):
@@ -84,6 +84,12 @@ def main(argv=None) -> None:
     r.add_argument("run_dirs", type=Path, nargs="+")
     r.add_argument("--out", type=Path, default=Path("report.md"))
 
+    p = sub.add_parser("pack", help="pack a frozen corpus and record its release asset")
+    p.add_argument("--corpus", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True, help="uncompressed .tar file outside the corpus")
+    p.add_argument("--generator-commit", required=True, help="full commit hash used to generate the corpus")
+    p.add_argument("--release-asset", required=True, help="download URL of the release asset")
+
     args = ap.parse_args(argv)
     if args.cmd == "gen":
         if args.out.exists() and any(args.out.iterdir()):
@@ -116,3 +122,5 @@ def main(argv=None) -> None:
         print(health.health_run(args.run_dir, args.ledger))
     elif args.cmd == "report":
         print(report.report(args.run_dirs, args.out))
+    elif args.cmd == "pack":
+        print(manifest.pack(args.corpus, args.out, args.generator_commit, args.release_asset))
