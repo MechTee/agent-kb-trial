@@ -17,7 +17,7 @@ GENERATOR_COMMIT = "0123456789abcdef0123456789abcdef01234567"
 ASSET = "https://github.com/MechTee/agent-kb-trial/releases/download/test/frozen.tar"
 
 
-class CorpusManifestTest(unittest.TestCase):
+class ManifestFixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -51,6 +51,22 @@ class CorpusManifestTest(unittest.TestCase):
         return self.command("build", "--corpus", corpus, "--arm", "R0", "--harness", "fake",
                             "--run-dir", run, "--checkpoints", 2, *args, check=check)
 
+
+class CorpusManifestTest(ManifestFixture):
+    def test_release_archive_bytes_match_the_original_format(self):
+        # Captured with pack at 48a9632. A format change would strand existing release assets.
+        tiny = self.root / "tiny"
+        week = tiny / "sources" / "week-01"
+        week.mkdir(parents=True)
+        (week / "2026-01-05-S0001-doc.md").write_bytes(b"First source.\n")
+        (tiny / "world.json").write_bytes(
+            b'{"seed":1,"projects":{},"sources":[{"id":"S0001","kind":"doc","week":1,"date":"2026-01-05"}]}\n')
+        (tiny / "questions.jsonl").touch()
+        (tiny / "ledger.jsonl").touch()
+        self.pack(tiny, self.archive)
+        self.assertEqual(hashlib.sha256(self.archive.read_bytes()).hexdigest(),
+                         "a6f66115424c4571c1454ad6a453b657ddd1962ec76723974fbb5be599c1d10d")
+
     def test_packed_asset_verifies_after_extraction_without_archive(self):
         self.pack(self.corpus, self.archive)
         entry = json.loads(self.manifest.read_text(encoding="utf-8"))["frozen"]
@@ -77,7 +93,8 @@ class CorpusManifestTest(unittest.TestCase):
         result = self.root / "report.md"
         shutil.rmtree(fetched)
         self.command("report", run, "--out", result)
-        self.assertIn(f"`frozen`: frozen (SHA-256 `{entry['sha256']}`)", result.read_text(encoding="utf-8"))
+        self.assertIn(f"`frozen`: frozen ingest verified at build (SHA-256 `{entry['sha256']}`)",
+                      result.read_text(encoding="utf-8"))
 
     def test_build_and_resume_refuse_changed_sources_before_touching_run(self):
         self.pack(self.corpus, self.archive)

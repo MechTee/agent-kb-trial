@@ -133,7 +133,12 @@ mkdir "$download/$name"
 tar -xf "$download/$name.tar" -C "$download/$name"
 ```
 
-Pass the extracted directory to `build --corpus`. Build verifies the directory contents against
-the asset checksum, even on `--resume` and even without the downloaded tarball. An unlisted corpus
-can still be built, but its report says **not frozen**. If it is later frozen, start a new run rather
-than resuming the earlier build.
+Pass the extracted directory to `build --corpus`. For a listed corpus, build verifies a private
+copy against the asset checksum and ingests from that copy, even on `--resume` and without the
+downloaded tarball. Keep the run directory outside the corpus. Resume requires the original store;
+start a new run in an empty directory if the store is gone.
+
+The report's verification applies to ingest only. Keep the extracted corpus unchanged: `ask`,
+`judge`, `audit` and `health` do not verify their question or ledger inputs against the manifest.
+An unlisted corpus can still be built, but its report says **not frozen**. If it is later frozen,
+start a new run rather than resuming the earlier build.

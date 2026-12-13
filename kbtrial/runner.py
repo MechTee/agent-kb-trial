@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -176,21 +177,50 @@ def build(corpus: Path, arm_id: str, harness: str, run_dir: Path, weeks: Optiona
     store is reset to the last good week and, after `retries` attempts (waiting `retry_wait` seconds when
     the harness reports a usage limit), the build stops. `resume` continues a stopped build."""
     corpus = corpus.resolve()
-    corpus_sha256 = manifest.verify(corpus)
+    entry = manifest.frozen_entry(corpus)
+    if entry is not None and run_dir.resolve().is_relative_to(corpus):
+        raise SystemExit(f"{run_dir} is inside frozen corpus {corpus.name!r}; use a run directory outside it")
+    store = run_dir / "store"
+    logs = run_dir / "logs"
+    if resume:
+        if not store.is_dir():
+            raise SystemExit(f"cannot resume {run_dir}: store is missing at {store}; use a new run directory")
+    elif os.path.lexists(store):
+        raise SystemExit(f"{store} exists; use a new run directory or --resume")
+    elif (os.path.lexists(run_dir / "run.json") or any(logs.glob("*.json")) or
+          any(p.name == "health.jsonl" or p.name.startswith(("answers-", "judged-", "audit-"))
+              for p in run_dir.glob("*.jsonl"))):
+        raise SystemExit(f"{run_dir} holds earlier run metadata or results; use a new run directory")
+
+    with ExitStack() as stack:
+        inputs, corpus_sha256 = corpus, None
+        if entry is not None:
+            # Verify the exact tree used for ingest, not the live directory it was copied from.
+            inputs = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="kbt-corpus-"))) / corpus.name
+            try:
+                shutil.copytree(corpus, inputs, symlinks=True)
+            except OSError as exc:
+                raise SystemExit(f"cannot snapshot frozen corpus {corpus.name!r}: {exc}") from exc
+            corpus_sha256 = manifest.verify(inputs, entry)
+        return _build(inputs, corpus, corpus_sha256, arm_id, harness, run_dir, weeks, checkpoints,
+                      timeout, resume, retries, retry_wait, model)
+
+
+def _build(corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], arm_id: str, harness: str,
+           run_dir: Path, weeks: Optional[int], checkpoints, timeout: int, resume: bool, retries: int,
+           retry_wait: int, model: Optional[str]) -> Path:
     arm = load_arm(arm_id)
     h = load_harness(harness)
     world = json.loads((corpus / "world.json").read_text(encoding="utf-8"))
     weeks = weeks or world["weeks"]
     store = run_dir / "store"
     logs = run_dir / "logs"
-    if store.exists() and not resume:
-        raise SystemExit(f"{store} exists; use a new run directory or --resume")
-    if resume and store.exists():
+    if resume:
         meta = json.loads((run_dir / "run.json").read_text())
         if (meta["arm"], meta["harness"], meta.get("ingest_model")) != (arm_id, harness, model):
             raise SystemExit(f"{run_dir} was built with {meta['arm']}/{meta['harness']}/{meta.get('ingest_model')}")
         same = (meta["corpus_id"] == corpus_id(corpus)) if meta.get("corpus_id") \
-            else Path(meta["corpus"]).resolve() == corpus  # runs from before corpus_id was recorded
+            else Path(meta["corpus"]).resolve() == original_corpus  # runs from before corpus_id was recorded
         if not same:
             raise SystemExit(f"{run_dir} was built from a different corpus ({meta['corpus']}); "
                              f"resume it with the same, unchanged corpus or start a new run directory")
@@ -203,7 +233,7 @@ def build(corpus: Path, arm_id: str, harness: str, run_dir: Path, weeks: Optiona
     else:
         shutil.copytree(arm["dir"] / "template", store)
         logs.mkdir(parents=True, exist_ok=True)
-        (run_dir / "run.json").write_text(json.dumps({"arm": arm_id, "harness": harness, "corpus": str(corpus),
+        (run_dir / "run.json").write_text(json.dumps({"arm": arm_id, "harness": harness, "corpus": str(original_corpus),
                                                        "corpus_id": corpus_id(corpus), "corpus_sha256": corpus_sha256,
                                                        "weeks": weeks, "checkpoints": list(checkpoints),
                                                        "ingest_model": model}, indent=1))

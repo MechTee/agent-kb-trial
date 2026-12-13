@@ -144,7 +144,7 @@ def report(run_dirs: List[Path], out: Path) -> Path:
         for run in runs:
             name = Path(run["corpus"]).name
             checksum = run.get("corpus_sha256")
-            status = f"frozen (SHA-256 `{checksum}`)" if checksum else (
+            status = f"frozen ingest verified at build (SHA-256 `{checksum}`)" if checksum else (
                 "not frozen" if "corpus_sha256" in run else "freeze status not recorded")
             corpora.add(f"- `{name}`: {status}")
         lines += ["## Corpora", "", *sorted(corpora), ""]
