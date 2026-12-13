@@ -54,6 +54,8 @@ def _say(f: Fact, world: World) -> str:
             return f"The {name} project is closed as of today." if v == "done" else f"The {name} project is active."
         if a == "top_risk":
             return f"The biggest risk on {name} right now is {v}."
+    if kind == "review":
+        return f"The {name} is on {v}."
     if kind == "action":
         if a == "item":
             return f"Action item {name}: {v}."
@@ -198,6 +200,15 @@ def _scene(src: Source, world: World, facts: Dict[str, Fact]) -> str:
             text = f"Sorry, {t.options[0]}, not {previous.options[0]}."
         elif t.kind == "reverses":
             text = f"Reversing that correction: keep {t.options[0]}."
+        elif t.kind == "tentative":
+            name = t.referents["subject"].split(":", 1)[1]
+            day = t.options[0]
+            text = random.Random(f"{world.seed}:{src.id}").choice([
+                f"Could we do the {name} on {day}?",
+                f"{day} would suit me for the {name}. What does everyone think?",
+                f"How about {day} for the {name}?",
+                f"I'd prefer {day} for the {name}, if that works for the team.",
+            ])
         elif t.kind == "topic":
             project = t.referents["subject"].split(":", 1)[1]
             verb = "revisit" if facts[t.fact_ids[0]].supersedes else "settle"

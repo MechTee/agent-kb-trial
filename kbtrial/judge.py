@@ -61,9 +61,41 @@ def leading_count(ans: str) -> Optional[int]:
     return None
 
 
+_NO_DECISION = re.compile(
+    r"\b(?:undecided|unconfirmed|not (?:yet )?(?:decided|agreed|settled|confirmed|finali[sz]ed)|"
+    r"no (?:final |binding )?decision|nothing (?:has been |was |is )?(?:decided|agreed|settled|confirmed)|"
+    r"(?:hasn t|has not|isn t|is not) (?:been )?(?:decided|confirmed|agreed))\b")
+_PROPOSAL_BEFORE = re.compile(
+    r"\b(?:proposed|suggested|considered|discussed|floated|tentatively|"
+    r"(?:proposal|suggestion|proposed day|suggested day) (?:is|was|for)|proposal|suggestion) (?:on |for )?$")
+_PROPOSAL_AFTER = re.compile(
+    r"^ (?:(?:is|was|has been) )?(?:(?:just|only|merely) )?(?:a |an )?"
+    r"(?:propos(?:ed|al)|suggest(?:ed|ion)|discussed|considered|floated|tentative|option|possibility|"
+    r"not (?:yet )?(?:decided|confirmed|agreed))\b")
+
+
+def _undecided(ans: str, proposals: List[str], abstained: bool) -> bool:
+    """Every occurrence must be qualified: a disclaimer cannot excuse a later asserted value."""
+    text = norm(ans)
+    mentioned = False
+    for value in proposals:
+        for match in re.finditer(r"\b" + re.escape(norm(value)) + r"\b", text):
+            before, after = text[:match.start()], text[match.end():]
+            if not (_PROPOSAL_BEFORE.search(before) or _PROPOSAL_AFTER.match(after)):
+                return False
+            mentioned = True
+    if mentioned:
+        # A proposal that the answer says was adopted is no longer tentative.
+        return not re.search(r"\b(?:then |later |subsequently |now |finally )(?:was |is )?"
+                             r"(?:approved|accepted|confirmed|chosen|decided|adopted)\b", text)
+    return abstained or bool(_NO_DECISION.search(text))
+
+
 def rule_correct(q: qmod.Question, a: Dict) -> bool:
     ans = a.get("answer", "") or ""
     abstained = bool(a.get("abstain")) or ABSTAIN_TEXT in ans.lower()
+    if q.abstention_kind == "undecided":
+        return _undecided(ans, q.proposed_values, abstained)
     if q.abstain:
         return abstained
     if abstained:

@@ -33,6 +33,7 @@ ATTR_TEXT = {
     "owner": "Who owns the {name} project?",
     "tech_stack": "Which programming language is the {name} project built in?",
     "support_window": "What is the support window for the {name} project?",
+    "review_day": "What day is the {name}?",
     "cloud": "Where does the {name} project run (cloud or hosting)?",
     "go_live": "What is the go-live date of the {name} project?",
     "status": "Is the {name} project still active or closed?",
@@ -54,6 +55,13 @@ class Question:
     gold_sources: List[str] = field(default_factory=list)
     abstain: bool = False
     distractors: List[str] = field(default_factory=list)  # competing values, including rejected scene options
+    abstention_kind: str = ""
+    proposed_values: List[str] = field(default_factory=list)
+
+    def abstention_metadata(self) -> dict:
+        if not self.abstention_kind:
+            return {}
+        return {"abstention_kind": self.abstention_kind, "proposed_values": self.proposed_values}
 
 
 VALUE_TYPES = ("single", "multi_hop", "temporal", "update")  # the gold is one value of a ledger attribute
@@ -147,6 +155,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
     conflict_week = {}
     rejected = defaultdict(set)
     rule_source = None
+    tentative = []
     if structural:
         facts = {f.id: f for f in world.facts}
         for fid, options in split_options.items():
@@ -159,6 +168,9 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             for t in world.scenes[src.id]:
                 if t.kind == "authority_rule":
                     rule_source = src.id
+                if t.kind == "tentative":
+                    tentative.append((src, t))
+                    rejected[t.referents["attribute"]].update(t.options)
                 if "fact" not in t.referents:
                     continue
                 f = facts[t.referents["fact"]]
@@ -167,12 +179,13 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                 if t.options[0] != f.value:
                     rejected[f.attribute].add(t.options[0])
 
-    def q(t, cp, text, gold, aliases=(), sources=(), abstain=False):
+    def q(t, cp, text, gold, aliases=(), sources=(), abstain=False, kind="", proposals=()):
         aliases = list(aliases)
         if hard and gold in world.people:  # hard sources often use first names only; they are unique
             aliases.append(gold.split()[0])
         pools[t].append(Question(id="", type=t, checkpoint=cp, text=text, gold=gold,
-                                 aliases=aliases, gold_sources=list(sources), abstain=abstain))
+                                 aliases=aliases, gold_sources=list(sources), abstain=abstain,
+                                 abstention_kind=kind, proposed_values=list(proposals)))
 
     for (subj, attr), h in hist.items():
         if attr not in ATTR_TEXT:
@@ -239,8 +252,18 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
     for cp in checkpoints:
         for ns in world.never_stated:
             name = ns["subject"].split(":", 1)[1]
-            label = "budget" if ns["attribute"] == "budget" else "executive sponsor"
-            q("abstention", cp, f"What is the {label} of {name}?", "not in the knowledge base", abstain=True)
+            if ns["attribute"] in ATTR_TEXT:
+                q("abstention", cp, ATTR_TEXT[ns["attribute"]].format(name=name),
+                  "not in the knowledge base", abstain=True, kind="never_mentioned")
+            else:
+                label = "budget" if ns["attribute"] == "budget" else "executive sponsor"
+                q("abstention", cp, f"What is the {label} of {name}?", "not in the knowledge base", abstain=True)
+        for src, turn in tentative:
+            if src.week <= cp:
+                ref = turn.referents
+                name = ref["subject"].split(":", 1)[1]
+                q("abstention", cp, ATTR_TEXT[ref["attribute"]].format(name=name), "not decided",
+                  sources=[src.id], abstain=True, kind="undecided", proposals=turn.options)
 
     # Prefer one question about a split fact without changing the mix or checkpoint counts.
     # The scene identifies coverage; the pool and all golds still come from the ledger.
@@ -268,6 +291,12 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             need_split = not _prefer(picked, by_cp, uses_split)
         if t == "single" and conflict_week:
             _prefer(picked, by_cp, lambda x: rule_source in x.gold_sources, protect=uses_split)
+        if t == "abstention" and tentative:
+            def undecided(x):
+                return x.abstention_kind == "undecided"
+
+            _prefer(picked, by_cp, undecided)
+            _prefer(picked, by_cp, lambda x: not undecided(x), protect=undecided)
         out.extend(picked)
     r.shuffle(out)
     for i, x in enumerate(sorted(out, key=lambda x: (x.checkpoint, x.type, x.text))):
@@ -280,7 +309,10 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
 def save(qs: List[Question], path: Path) -> None:
     with open(path, "w", encoding="utf-8") as f:
         for x in qs:
-            f.write(json.dumps(asdict(x), ensure_ascii=True) + "\n")
+            row = asdict(x)
+            if not x.abstention_kind:
+                del row["abstention_kind"], row["proposed_values"]
+            f.write(json.dumps(row, ensure_ascii=True) + "\n")
 
 
 def load(path: Path) -> List[Question]:

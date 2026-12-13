@@ -64,6 +64,13 @@ Pass `--rates FILE` to change the defaults, e.g. `{"split_facts": 0.5, "late_arr
   Each positive rate selects at least one project. Conflicts pit a chat against a signed support contract
   and an unconfirmed meeting remark against a charter decision. Corrections change one charter term and
   reverse a change to another.
+- `tentative_statements` defaults to `0.20` per project and accepts `0` to `1` inclusive.
+  Each positive rate selects at least one project. Charters give a day for one review, leave another
+  unmentioned and, on selected projects, discuss a possible day for a third without deciding it.
+
+Structural abstentions distinguish `never_mentioned` from `undecided`. The latter keep the proposed
+values in the question file and audit sheet, not the ledger. The rule judge accepts abstention, an
+explicit lack of a decision, or a proposed day described as a suggestion, not as the answer.
 
 “How we work” explains which statements bind. The structural ledger records each fact's `authority`;
 rejected statements stay in the scenes, not in the ledger. A later remark need not be the right answer.

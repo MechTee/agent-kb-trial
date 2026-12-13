@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from kbtrial import judge, questions, render, world  # noqa: E402
+from kbtrial import audit, judge, questions, render, world  # noqa: E402
 
 # Captured by running gen at the unmodified base 44be00b, not from structural code.
 LEGACY_HASHES = {
@@ -80,6 +80,78 @@ class LegacyCorpusTest(unittest.TestCase):
 
 
 class StructuralCorpusTest(unittest.TestCase):
+    def test_tentative_days_are_discussed_but_never_enter_the_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rates = root / "requested.json"
+            ledgers = []
+            for rate in (0, 1):
+                rates.write_text(json.dumps({"tentative_statements": rate}), encoding="utf-8")
+                corpus = root / str(rate)
+                gen(corpus, "structural", "--rates", rates, "--questions", 500)
+                meta = load_meta(corpus)
+                ledger = rows(corpus / "ledger.jsonl")
+                ledgers.append(ledger)
+                decided = {(f["subject"], f["attribute"]) for f in ledger}
+                proposals = {}
+                wordings = set()
+                for source in meta["sources"]:
+                    sid = source["id"]
+                    for turn in meta["scenes"][sid]:
+                        if turn["kind"] != "tentative":
+                            continue
+                        ref = turn["referents"]
+                        subject = ref["subject"]
+                        self.assertNotIn((subject, ref["attribute"]), decided)
+                        self.assertFalse(turn["fact_ids"])
+                        name = subject.split(":", 1)[1]
+                        value, = turn["options"]
+                        line, = [line for line in source_text(corpus, source).splitlines() if name in line]
+                        self.assertIn(value, line)
+                        self.assertNotRegex(line.lower(), "rumour:|i heard|someone floated|not official yet")
+                        wordings.add(line.partition(": ")[2].replace(name, "_").replace(value, "_"))
+                        proposals[name] = (sid, source["week"], value)
+                self.assertEqual(len(proposals), rate * len(meta["projects"]))
+                if rate:
+                    self.assertGreater(len(wordings), 1)
+                abstentions = [q for q in questions.load(corpus / "questions.jsonl") if q.abstain]
+                kinds = {"never_mentioned", "undecided"} if rate else {"never_mentioned"}
+                self.assertEqual({q.abstention_kind for q in abstentions}, kinds)
+                for q in abstentions:
+                    self.assertEqual(q.type, "abstention")
+                    name = q.text.removeprefix("What day is the ").removesuffix("?")
+                    self.assertNotIn(("review:" + name, "review_day"), decided)
+                    if q.abstention_kind == "undecided":
+                        sid, week, value = proposals[name]
+                        self.assertLessEqual(week, q.checkpoint)
+                        self.assertEqual((q.gold_sources, q.proposed_values), ([sid], [value]))
+                    else:
+                        self.assertNotIn(name, proposals)
+                        self.assertFalse(q.proposed_values)
+                        self.assertTrue(any(f["attribute"] == "review_day" and f["week"] <= q.checkpoint
+                                            for f in ledger))
+            self.assertEqual(*ledgers)
+
+    def test_undecided_grading_distinguishes_a_proposal_from_an_answer(self):
+        q = questions.Question("Q1", "abstention", 4, "What day is the design review?", "not decided",
+                               abstain=True, abstention_kind="undecided", proposed_values=["Friday"])
+        for answer in ("Not in the knowledge base", "Not decided.", "Nothing has been decided yet.",
+                       "No final decision was made.", "The day is still undecided.", "Friday was proposed.",
+                       "The proposal was Friday, but nothing was agreed.", "Friday is only a suggestion.",
+                       "No decision yet; they suggested Friday.", "Friday (tentative)"):
+            with self.subTest(answer=answer):
+                self.assertTrue(judge.rule_correct(q, {"answer": answer}))
+        self.assertTrue(judge.rule_correct(q, {"abstain": True, "answer": ""}))
+        for answer in ("Friday", "The review is on Friday.", "It was decided.", "Friday was approved.",
+                       "Not decided. The answer is Friday.", "Friday was proposed. We chose Friday.",
+                       "They proposed Friday and then approved it.", "Not in the knowledge base; Friday."):
+            with self.subTest(answer=answer):
+                self.assertFalse(judge.rule_correct(q, {"answer": answer}))
+        self.assertFalse(judge.rule_correct(q, {"answer": "Friday", "abstain": True}))
+        never = questions.Question("Q2", "abstention", 4, "What day is the release review?",
+                                   "not in the knowledge base", abstain=True, abstention_kind="never_mentioned")
+        self.assertFalse(judge.rule_correct(never, {"answer": "Not decided."}))
+
     def test_authority_rule_is_delivered_even_without_conflicts_or_corrections(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -438,7 +510,8 @@ class StructuralCorpusTest(unittest.TestCase):
             gen(corpus, "structural", "--rates", rates)
             saved = corpus / "rates.json"
             self.assertEqual(json.loads(saved.read_text(encoding="utf-8")),
-                             {"split_facts": 1, "late_arrival": 0.2, "conflicts": 0.2, "corrections": 0.2})
+                             {"split_facts": 1, "late_arrival": 0.2, "conflicts": 0.2, "corrections": 0.2,
+                              "tentative_statements": 0.2})
             gen(regenerated, "structural", "--rates", saved)
             self.assertEqual(corpus_files(corpus), corpus_files(regenerated))
 
@@ -714,6 +787,11 @@ class StructuralCorpusTest(unittest.TestCase):
             checked = rows(run_dir / "audit-fake.jsonl")
             self.assertTrue(checked)
             self.assertLessEqual({r["qid"] for r in checked}, {r["qid"] for r in answered})
+            undecided, = [q for q in questions.load(qfile) if q.abstention_kind == "undecided"]
+            sheet = rows(audit.write_sheet(run_dir, qfile, "fake", fraction=1))
+            row, = [r for r in sheet if r["qid"] == undecided.id]
+            self.assertEqual(row["abstention_kind"], "undecided")
+            self.assertEqual(row["proposed_values"], undecided.proposed_values)
             (health,) = rows(run_dir / "health.jsonl")
             self.assertEqual(health["week"], 4)
             self.assertGreater(health["fact_recall_all"], 0)
