@@ -96,6 +96,27 @@ class CorpusManifestTest(ManifestFixture):
         self.assertIn(f"`frozen`: frozen ingest verified at build (SHA-256 `{entry['sha256']}`)",
                       result.read_text(encoding="utf-8"))
 
+    def test_pre_snapshot_run_does_not_inherit_stronger_verification_on_report_or_resume(self):
+        self.pack(self.corpus, self.archive)
+        run = self.root / "older-run"
+        self.build(self.corpus, run, "--weeks", 1)
+        path = run / "run.json"
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        self.assertIs(meta.pop("snapshot_verified"), True)
+        path.write_text(json.dumps(meta), encoding="utf-8")
+        pending = run / "store" / "pending.txt"
+        pending.write_text("keep this", encoding="utf-8")
+
+        result = self.build(self.corpus, run, "--resume", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("start a new run directory", result.stderr)
+        self.assertEqual(pending.read_text(encoding="utf-8"), "keep this")
+        report = self.root / "report.md"
+        self.command("report", run, "--out", report)
+        text = report.read_text(encoding="utf-8")
+        self.assertIn(f"checksum checked before ingest; no verified snapshot (SHA-256 `{meta['corpus_sha256']}`)", text)
+        self.assertNotIn("frozen ingest verified at build", text)
+
     def test_build_and_resume_refuse_changed_sources_before_touching_run(self):
         self.pack(self.corpus, self.archive)
         resumed = self.root / "resumed-run"

@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import tarfile
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import BinaryIO, Iterator, Optional
@@ -19,6 +19,68 @@ from . import render
 
 
 MANIFEST = Path(__file__).resolve().parent.parent / "corpus-manifest.json"
+
+
+def _outside_corpus(root: Path, corpus: Path, description: str) -> Path:
+    root = root.resolve()
+    if root.is_relative_to(corpus):
+        raise SystemExit(f"{description} {root} is inside corpus {corpus.name!r}; choose a directory outside the corpus")
+    return root
+
+
+@contextmanager
+def _snapshot_fd(source, entry, parent, info, flags=0):
+    fd = os.open(entry, os.O_RDONLY | flags | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent)
+    try:
+        opened = os.fstat(fd)
+        if not os.path.samestat(info, opened) or stat.S_IFMT(info.st_mode) != stat.S_IFMT(opened.st_mode):
+            raise ValueError(f"{source} changed type or identity while snapshotting")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _copy_snapshot(source: Path, target: Path, parent: Optional[int] = None) -> None:
+    entry = source if parent is None else source.name
+    info = os.lstat(entry, dir_fd=parent)
+    mode = info.st_mode
+    if getattr(info, "st_reparse_tag", 0) and info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT:
+        # Windows directory junctions look like directories to lstat.
+        raise ValueError(f"not a regular file or directory: {source}")
+    if stat.S_ISDIR(mode):
+        target.mkdir()
+        with ExitStack() as stack:
+            fd = None
+            if os.scandir in os.supports_fd and os.open in os.supports_dir_fd:
+                # Descend relative to the open directory, not through a live path
+                # that could have been replaced with a link after classification.
+                fd = stack.enter_context(_snapshot_fd(source, entry, parent, info, getattr(os, "O_DIRECTORY", 0)))
+            children = stack.enter_context(os.scandir(source if fd is None else fd))
+            for child in children:
+                _copy_snapshot(source / child.name, target / child.name, fd)
+    elif stat.S_ISREG(mode):
+        # If the file was replaced after lstat, don't follow a link or block on a FIFO,
+        # and verify the opened descriptor before accepting any bytes.
+        flags = getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        with _snapshot_fd(source, entry, parent, info, flags) as fd, \
+                os.fdopen(fd, "rb", closefd=False) as reader, target.open("wb") as writer:
+            shutil.copyfileobj(reader, writer)
+    else:
+        raise ValueError(f"not a regular file or directory: {source}")
+
+
+@contextmanager
+def snapshot(corpus: Path) -> Iterator[Path]:
+    """Yield a private copy of the corpus under its original directory name."""
+    with ExitStack() as stack:
+        try:
+            root = _outside_corpus(Path(tempfile.gettempdir()), corpus.resolve(), "temporary root")
+            directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="kbt-corpus-", dir=root))
+            inputs = Path(directory) / corpus.name
+            _copy_snapshot(corpus, inputs)
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"cannot snapshot corpus {corpus.name!r}: {exc}") from exc
+        yield inputs
 
 
 class _ArchiveSink:
@@ -85,10 +147,14 @@ def frozen_entry(corpus: Path) -> Optional[dict]:
 
 @contextmanager
 def _manifest_lock() -> Iterator[None]:
-    # The manifest inode changes on publication; its parent directory stays put.
-    fd = os.open(MANIFEST.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        from fcntl import LOCK_EX, flock
+    except ImportError as exc:
+        raise SystemExit("pack requires POSIX file locking (fcntl.flock)") from exc
+    # The manifest inode changes on publication; its parent directory stays put.
+    fd = os.open(MANIFEST.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        flock(fd, LOCK_EX)
         yield
     finally:
         os.close(fd)
@@ -104,7 +170,10 @@ def _source_files(corpus: Path, world: dict) -> set[Path]:
     expected = set()
     for metadata in world["sources"]:
         src = SimpleNamespace(**metadata)
-        expected.add(sources / f"week-{src.week:02d}" / render.file_name(src))
+        filename = render.file_name(src)
+        if Path(filename).name != filename:
+            raise SystemExit(f"could not pack corpus {corpus.name!r}: invalid source filename in world.json: {filename!r}")
+        expected.add(sources / f"week-{src.week:02d}" / filename)
     if len(expected) != len(world["sources"]):
         raise SystemExit(f"could not pack corpus {corpus.name!r}: duplicate source path in world.json")
     actual = {path for path in sources.rglob("*") if stat.S_ISREG(path.lstat().st_mode)}
@@ -133,17 +202,21 @@ def pack(corpus: Path, out: Path, generator_commit: str, release_asset: str) -> 
     corpus = corpus.resolve()
     if out.resolve().is_relative_to(corpus):
         raise SystemExit("write the tarball outside the corpus directory")
+    archive_root = _outside_corpus(out.parent, corpus, "tarball staging directory")
+    manifest_root = _outside_corpus(MANIFEST.parent, corpus, "manifest staging directory")
+    output_path = archive_root / out.name
     name = corpus.name
-    with _manifest_lock():
-        if os.path.lexists(out):
+    with _manifest_lock(), ExitStack() as stack:
+        if os.path.lexists(output_path):
             raise SystemExit(f"{out} already exists; choose a new output path")
         entries = _load_manifest()
         if name in entries:
             raise SystemExit(f"corpus {name!r} is already frozen; use a new name for a new release asset")
 
-        world = json.loads((corpus / "world.json").read_text(encoding="utf-8"))
+        inputs = stack.enter_context(snapshot(corpus))
+        world = json.loads((inputs / "world.json").read_text(encoding="utf-8"))
         mode = world.get("difficulty", "basic")
-        rates = corpus / "rates.json"
+        rates = inputs / "rates.json"
         feature_rates = {}
         if mode == "structural":
             if not rates.is_file():
@@ -151,22 +224,26 @@ def pack(corpus: Path, out: Path, generator_commit: str, release_asset: str) -> 
             feature_rates = json.loads(rates.read_text(encoding="utf-8"))
             if not isinstance(feature_rates, dict) or not feature_rates:
                 raise SystemExit(f"{rates} must contain the feature rates used for generation")
-        sources = _source_files(corpus, world)
+        sources = _source_files(inputs, world)
         entry = {"seed": world["seed"], "mode": mode, "size_rung": world.get("size_rung"),
                  "rates": feature_rates, "rates_file": rates.name if feature_rates else None,
-                 "generator_commit": generator_commit, "release_asset": release_asset}
+                 "generator_commit": generator_commit, "release_asset": release_asset,
+                 "counts": _counts(inputs, world, sources)}
         # Stage both outputs before publishing either. Neither temp file is part of the corpus.
-        with tempfile.TemporaryDirectory(dir=out.parent) as archive_dir, \
-                tempfile.TemporaryDirectory(dir=MANIFEST.parent) as manifest_dir:
-            archive = Path(archive_dir) / out.name
-            with archive.open("wb") as output:
-                entry["sha256"] = _archive_checksum(corpus, output)
-            entry["counts"] = _counts(corpus, world, sources)
-            entries[name] = entry
-            staged_manifest = Path(manifest_dir) / MANIFEST.name
-            staged_manifest.write_text(json.dumps(entries, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-            archive.replace(out)
-            staged_manifest.replace(MANIFEST)
+        archive_dir = stack.enter_context(tempfile.TemporaryDirectory(dir=archive_root))
+        manifest_dir = stack.enter_context(tempfile.TemporaryDirectory(dir=manifest_root))
+        archive = Path(archive_dir) / out.name
+        with archive.open("wb") as output:
+            entry["sha256"] = _archive_checksum(inputs, output)
+        entries[name] = entry
+        staged_manifest = Path(manifest_dir) / MANIFEST.name
+        staged_manifest.write_text(json.dumps(entries, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        try:
+            # Atomically publish without clobbering an output created by a non-pack process.
+            os.link(archive, output_path)
+        except FileExistsError as exc:
+            raise SystemExit(f"{out} already exists; choose a new output path") from exc
+        staged_manifest.replace(MANIFEST)
     return out
 
 
