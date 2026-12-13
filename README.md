@@ -99,3 +99,39 @@ python3 -m kbtrial ask --run-dir runs/W2-h1 --questions corpus/h1/questions-cp26
   flags unverified) and re-judge the h1 runs; then fill in the h1 audit sheets.
 - Scale the generator towards the design's ~600 sources (`--projects`, more emails per week).
 - Freeze PREREGISTRATION.md (tag `prereg-v1`) before phase 2.
+
+## Freeze and fetch a corpus
+
+Use a distinct corpus directory name for each freeze. From the clean generator checkout, record
+`generator_commit=$(git rev-parse HEAD)` **before** generating the corpus. For an existing corpus, use
+its known generator commit, not the current checkout's commit. Keep the corpus and tarball outside
+the checkout; commit only the new entry in [`corpus-manifest.json`](corpus-manifest.json).
+
+```sh
+repo=MechTee/agent-kb-trial
+tag=corpora-v1                                 # use the release tag you plan to publish
+name=trial-s2-v1                               # use the actual corpus directory name
+storage=../trial-corpora
+asset="https://github.com/$repo/releases/download/$tag/$name.tar"
+
+python3 -m kbtrial pack --corpus "$storage/$name" --out "$storage/$name.tar" \
+  --generator-commit "$generator_commit" --release-asset "$asset"
+gh release upload "$tag" "$storage/$name.tar" --repo "$repo"     # create the release first if needed
+```
+
+To fetch a frozen corpus, take the release tag and asset filename from its manifest entry, download
+to a fresh location, and extract into a directory named exactly as the manifest entry:
+
+```sh
+download=../fetched-trial-corpora
+mkdir -p "$download"
+gh release download "$tag" --pattern "$name.tar" --dir "$download" --repo "$repo"
+sha256sum "$download/$name.tar"                  # compare with the manifest's sha256 before extracting
+mkdir "$download/$name"
+tar -xf "$download/$name.tar" -C "$download/$name"
+```
+
+Pass the extracted directory to `build --corpus`. Build verifies the directory contents against
+the asset checksum, even on `--resume` and even without the downloaded tarball. An unlisted corpus
+can still be built, but its report says **not frozen**. If it is later frozen, start a new run rather
+than resuming the earlier build.

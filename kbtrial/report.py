@@ -135,9 +135,19 @@ def report(run_dirs: List[Path], out: Path) -> Path:
     sheet = auditmod.load(run_dirs)
     auditmod.apply(rows, sheet)
     arms = sorted({label(r) for r in rows})  # one row per arm and query condition
-    runs = sum(1 for d in run_dirs if (d / "run.json").exists())
-    lines = ["# Trial report", "", f"Runs: {runs}; judged answers: {len(rows)}; harness failures excluded: "
+    runs = [json.loads(p.read_text(encoding="utf-8")) for d in run_dirs
+            if (p := d / "run.json").is_file()]
+    lines = ["# Trial report", "", f"Runs: {len(runs)}; judged answers: {len(rows)}; harness failures excluded: "
              f"{sum(errors.values())}" + (f" ({', '.join(f'{a} {n}' for a, n in sorted(errors.items()))})" if errors else ""), ""]
+    if runs:
+        corpora = set()
+        for run in runs:
+            name = Path(run["corpus"]).name
+            checksum = run.get("corpus_sha256")
+            status = f"frozen (SHA-256 `{checksum}`)" if checksum else (
+                "not frozen" if "corpus_sha256" in run else "freeze status not recorded")
+            corpora.add(f"- `{name}`: {status}")
+        lines += ["## Corpora", "", *sorted(corpora), ""]
 
     lines += ["## Accuracy by arm", "", "| Arm | n | Accuracy | 95% CI | False abstain | Citation support | $/question | s/question |",
               "| --- | --- | --- | --- | --- | --- | --- | --- |"]
