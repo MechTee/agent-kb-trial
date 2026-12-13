@@ -145,6 +145,10 @@ _CODENAME_AFTER = re.compile(
     r"^(?:(?:only|just|merely) )?(?:establishes|established|defines|defined|explains|explained|gives|gave) "
     r"(?:the )?(?:[a-z]+ )?codename\b")
 _CODENAME_BEFORE = re.compile(r"\bcodename(?: mapping)? (?:is |was )?(?:defined |established )?(?:in|by)$")
+_ALSO_RECORDS = re.compile(
+    r"\b(?:and|which|that) (?:it )?(?:also )?(?:first |originally )?"
+    r"(?:records?|recorded|states?|stated|confirms?|confirmed|establishes|established|"
+    r"documents?|documented|defines|defined|(?:is|was) the (?:original|first|source))\b")
 
 
 def _provenance_correct(gold: str, answer: str, citations: List[str]) -> bool:
@@ -157,9 +161,10 @@ def _provenance_correct(gold: str, answer: str, citations: List[str]) -> bool:
             before, after = norm(clause[:match.start()]), norm(clause[match.end():])
             if _SOURCE_BEFORE.search(before) or _SOURCE_AFTER.match(after):
                 continue
-            if (_CODENAME_BEFORE.search(before) or _CODENAME_AFTER.match(after)) and not re.search(
-                    r"\bor(?: possibly)?$", before):
-                continue
+            if _CODENAME_BEFORE.search(before) or _CODENAME_AFTER.match(after):
+                # The same charter may both explain the name and record the answer.
+                if not _ALSO_RECORDS.search(after) and not re.search(r"\bor(?: possibly)?$", before):
+                    continue
             if match[0].upper() != gold:
                 return False
             asserted = True

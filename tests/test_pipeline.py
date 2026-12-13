@@ -81,6 +81,17 @@ class JudgeTest(unittest.TestCase):
                        "S0001 originally recorded it; S0042 defines the codename."):
             self.assertFalse(judge.rule_correct(q, {"answer": answer, "citations": ["S0042"]}), answer)
 
+    def test_charter_can_both_explain_a_codename_and_record_the_answer(self):
+        q = self.q(type="provenance", gold="S0001", gold_sources=["S0001"],
+                   text="Which source first recorded that CR means change reviewer on Falcon?")
+        for answer in ("S0001 defines the codename Falcon and records that CR means change reviewer.",
+                       "The Falcon codename was established in S0001, which also states the CR role."):
+            self.assertTrue(judge.rule_correct(q, {"answer": answer}), answer)
+        for answer in ("S0001 defines the codename Falcon.",
+                       "S0001 defines the codename Falcon and S0002 records the CR role.",
+                       "S0002 defines the codename Falcon and records the CR role; S0001 is a copy."):
+            self.assertFalse(judge.rule_correct(q, {"answer": answer, "citations": ["S0001"]}), answer)
+
     def test_aggregation_grades_the_leading_count(self):
         q = self.q(type="aggregation", gold="1", aliases=["one"])
         self.assertFalse(judge.rule_correct(q, {"answer": "3 open; 1 is ambiguous"}))
@@ -557,6 +568,32 @@ class JudgeAuditTest(unittest.TestCase):
     def table_row(self, text: str, section: str, arm: str):
         body = text.split(f"## {section}", 1)[1].split("\n## ", 1)[0]
         return next([c.strip() for c in l.strip("|").split("|")] for l in body.splitlines() if l.startswith(f"| {arm} |"))
+
+    def test_mixed_report_recovers_historical_wording_from_the_original_file(self):
+        from kbtrial.report import report
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            old = self.make_run(t, llm=False)
+            new = self.make_run(t, name="R0-x", arm="R0", llm=False)
+            historical = list(self.rows(old).values())
+            for row in historical:
+                del row["question"]
+            grades = old / "judged-fake.jsonl"
+            grades.write_text("".join(json.dumps(r) + "\n" for r in historical))
+            text = report([old, new], t / "report.md").read_text()
+            self.assertIn("| R0 | W2 | 4 | 0 | 0 |", text)
+
+            qfile = t / "c" / "questions.jsonl"
+            original = questions.load(qfile)
+            for field, value in (("id", "Q9999"), ("checkpoint", 12), ("type", "update")):
+                changed = questions.Question(**{**original[0].to_json(), field: value})
+                questions.save([changed, *original[1:]], qfile)
+                with self.subTest(field=field), self.assertRaises(SystemExit):
+                    report([old, new], t / "invalid.md")
+            qfile.unlink()
+            with self.assertRaisesRegex(SystemExit, "restore the original question file .*questions.jsonl"):
+                report([old, new], t / "missing.md")
+            self.assertIn("judged answers: 4", report([old], t / "historical.md").read_text())
 
     def test_report_shows_both_judges_and_the_audit(self):
         from kbtrial.report import report

@@ -140,6 +140,9 @@ python3 -m kbtrial ask --run-dir runs/W2-h1 --questions corpus/h1/questions-cp26
 If you regenerate questions with a different wording rate, use a fresh run directory or move
 the previous answers, grades and audit sheet together before asking again. Historical answers
 without recorded wording remain usable for corpora predating `reworded_questions`.
+When combining historical and new grades for the same corpus, `report` reads the original
+question file in the recorded corpus directory. Restore that file or rejudge the historical
+run if it is unavailable. Historical-only reports do not need the file.
 
 - **Rule judge** (always runs). Counts are graded on the first number the answer states. Other answers pass when
   the gold value is the first value of its attribute that the answer names: "Azure (moved from GCP)" passes,
