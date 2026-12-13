@@ -148,6 +148,11 @@ class StructuralCorpusTest(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.assertTrue(judge.rule_correct(q, {"answer": answer}))
         self.assertTrue(judge.rule_correct(q, {"abstain": True, "answer": ""}))
+        for answer in ("No review day has been set.", "There is no confirmed date.",
+                       "No agreed review day.", "A date hasn't been set yet."):
+            for flag in (False, True):
+                with self.subTest(answer=answer, abstain=flag):
+                    self.assertTrue(judge.rule_correct(q, {"answer": answer, "abstain": flag}))
         for answer in ("Friday", "The review is on Friday.", "It was decided.", "Friday was approved.",
                        "Not decided. The answer is Friday.", "Friday was proposed. We chose Friday.",
                        "They proposed Friday and then approved it.", "Not in the knowledge base; Friday.",
@@ -155,7 +160,8 @@ class StructuralCorpusTest(unittest.TestCase):
                        "Friday was proposed and the team agreed.", "Friday was suggested and confirmed at kickoff.",
                        "The review is on Friday, proposed by Anna.", "Friday, an option the team accepted.",
                        "No decision. The answer is Monday.", "Friday was proposed, but it is on Monday.",
-                       "Thursday, not yet confirmed.", "They approved the proposed Friday."):
+                       "Thursday, not yet confirmed.", "They approved the proposed Friday.",
+                       "No review day had been set, but the proposed Friday was approved."):
             with self.subTest(answer=answer):
                 self.assertFalse(judge.rule_correct(q, {"answer": answer}))
         self.assertFalse(judge.rule_correct(q, {"answer": "Friday", "abstain": True}))

@@ -64,8 +64,9 @@ def leading_count(ans: str) -> Optional[int]:
 _SETTLED = r"(?:decided|agreed|settled|confirmed|finali[sz]ed|approved|accepted|chosen|adopted|set|scheduled)"
 _NO_DECISION = re.compile(
     rf"\b(?:undecided|unconfirmed|tbd|yet to be decided|no (?:final |binding )?decision|"
-    rf"(?:no (?:day|date)|nothing) (?:has been |was |is )?{_SETTLED}|"
-    rf"(?:not|never|wasn t|isn t|hasn t) (?:yet )?(?:been )?(?:{_SETTLED}|decide|agree))\b")
+    rf"no (?:final )?{_SETTLED} (?:review )?(?:day|date|schedule)|"
+    rf"(?:no (?:review )?(?:day|date|schedule)|nothing) (?:(?:has|had) been |was |is )?{_SETTLED}|"
+    rf"(?:not|never|wasn t|isn t|hasn t) (?:yet )?(?:been )?(?:yet )?(?:{_SETTLED}|decide|agree))\b")
 _DECISION = re.compile(rf"\b(?:{_SETTLED}|chose|picked|will be held|go with)\b")
 _WEEKDAY = re.compile(r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
 _PROPOSAL_BEFORE = re.compile(
