@@ -170,7 +170,54 @@ class _Hard:
         return ""
 
 
+def _scene(src: Source, world: World, facts: Dict[str, Fact]) -> str:
+    lines = [f"# {src.title}", "", f"Date: {src.date}  "]
+    if src.kind == "meeting":
+        lines.extend([f"Attendees: {', '.join(src.people)}", "", "## Transcript"])
+    elif src.kind in ("email", "chat"):
+        lines.extend([f"From: {src.people[0]}  ", f"To: {', '.join(src.people[1:])}"])
+    else:
+        lines.extend([f"Authors: {', '.join(src.people)}", "", "## Discussion and agreements"])
+    lines.append("")
+    turns = world.scenes[src.id]
+    for i, t in enumerate(turns):
+        if t.kind == "topic":
+            project = t.referents["subject"].split(":", 1)[1]
+            verb = "revisit" if facts[t.fact_ids[0]].supersedes else "settle"
+            text = f"We need to {verb} when {project} goes live."
+        elif t.kind == "proposal":
+            earlier, later = t.options
+            text = f"The two available dates are {earlier} and {later}."
+        elif t.kind == "decision":
+            proposal = turns[t.referents["turn"]]
+            date = facts[t.fact_ids[0]].value
+            choice = "earlier" if date == proposal.options[0] else "later"
+            text = f"Let's go with the {choice} one."
+        elif t.kind == "closes_item" and "item" in t.referents:
+            item = facts[t.referents["item"]]
+            owner, _, task = item.value.partition(" to ")
+            text = f"The action for {owner} to {task} is complete."
+        elif t.kind == "context":
+            text = "Please send the agenda ahead of the next call so people know what to prepare."
+        else:
+            f = facts[t.fact_ids[0]]
+            if f.subject == f"person:{t.speaker}" and f.attribute == "role":
+                text = f"I'm now working as {f.value}."
+            elif f.subject == f"person:{t.speaker}" and f.attribute == "location":
+                text = f"I'm based in {f.value} from now on."
+            else:
+                text = _say(f, world)
+        if src.kind == "meeting":
+            minutes, seconds = divmod(2 * i, 60)
+            lines.append(f"[{minutes:02d}:{seconds:02d}] {t.speaker}: {text}")
+        else:
+            lines.append(f"{t.speaker}: {text}")
+    return "\n".join(lines) + "\n"
+
+
 def template(src: Source, world: World, facts: Dict[str, Fact], rnd: random.Random, hard: "_Hard" = None) -> str:
+    if world.difficulty == "structural":
+        return _scene(src, world, facts)
     lines: List[str] = []
     stated = [facts[i] for i in src.facts]
     if hard:
@@ -267,6 +314,8 @@ def file_name(src: Source) -> str:
 
 
 def render_all(world: World, out: Path, mode: str = "template", prompt_path: Path = None) -> int:
+    if mode == "llm" and world.difficulty == "structural":
+        raise ValueError("structural mode requires template rendering")
     facts = {f.id: f for f in world.facts}
     rnd = random.Random(world.seed + 7)
     hard = _Hard(world, facts, random.Random(world.seed + 11)) if world.difficulty == "hard" else None

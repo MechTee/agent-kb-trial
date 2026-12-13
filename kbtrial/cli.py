@@ -34,8 +34,9 @@ def main(argv=None) -> None:
     g.add_argument("--questions", type=int, default=300)
     g.add_argument("--checkpoints", default="4,12,26")
     g.add_argument("--render", choices=["template", "llm"], default="template")
-    g.add_argument("--difficulty", choices=["basic", "hard"], default="basic",
-                   help="hard: rumours, codenames, first names, relative dates, closures without ids, filler")
+    g.add_argument("--difficulty", choices=["basic", "hard", "structural"], default="basic",
+                   help="hard: lexical variation; structural: scenes with facts split across turns")
+    g.add_argument("--rates", type=Path, help="JSON file of feature rates for structural mode")
     g.add_argument("--force", action="store_true", help="delete an existing corpus in --out first")
 
     b = sub.add_parser("build", help="build one arm's store by weekly ingest")
@@ -92,11 +93,18 @@ def main(argv=None) -> None:
 
     args = ap.parse_args(argv)
     if args.cmd == "gen":
-        if args.out.exists() and any(args.out.iterdir()):
-            if not args.force:
-                raise SystemExit(f"{args.out} is not empty; use a new directory or --force to replace it")
+        if args.difficulty == "structural" and args.render != "template":
+            g.error("structural mode requires template rendering")
+        replacing = args.out.exists() and any(args.out.iterdir())
+        if replacing and not args.force:
+            raise SystemExit(f"{args.out} is not empty; use a new directory or --force to replace it")
+        try:
+            rates = world.read_rates(args.rates) if args.rates is not None else None
+            w = world.generate(args.seed, args.weeks, args.people, args.clients, args.projects, args.difficulty, rates)
+        except (OSError, ValueError) as e:
+            g.error(str(e))
+        if replacing:
             shutil.rmtree(args.out)
-        w = world.generate(args.seed, args.weeks, args.people, args.clients, args.projects, args.difficulty)
         w.save(args.out)
         fb = render.render_all(w, args.out, args.render, Path(__file__).resolve().parent.parent / "prompts" / "render.md")
         qs = questions.generate(w, args.questions, _checkpoints(args.checkpoints))

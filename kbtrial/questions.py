@@ -7,6 +7,7 @@ that point.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import random
 from collections import Counter, defaultdict
@@ -14,7 +15,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, List
 
-from .world import Fact, World, value_at, week_date
+from .world import Fact, World, date_alias, value_at, week_date
 
 TYPES = {  # share of the question set, from the trial design
     "single": 0.20,
@@ -50,7 +51,7 @@ class Question:
     aliases: List[str] = field(default_factory=list)
     gold_sources: List[str] = field(default_factory=list)
     abstain: bool = False
-    distractors: List[str] = field(default_factory=list)  # other ledger values of the gold's attribute
+    distractors: List[str] = field(default_factory=list)  # competing values, including rejected scene options
 
 
 VALUE_TYPES = ("single", "multi_hop", "temporal", "update")  # the gold is one value of a ledger attribute
@@ -102,7 +103,24 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
     checkpoints = [c for c in checkpoints if c <= world.weeks] or [world.weeks]
     pools: Dict[str, List[Question]] = defaultdict(list)
 
-    hard = getattr(world, "difficulty", "basic") == "hard"
+    hard = world.difficulty == "hard"
+    structural = world.difficulty == "structural"
+    split_options = {fid: turn.options for turns in world.scenes.values() for turn in turns
+                     if turn.kind == "proposal" and turn.options for fid in turn.fact_ids}
+    split_evidence = set()
+    date_subjects = {}
+    rejected_dates = defaultdict(set)
+    if split_options:
+        for fact in world.facts:
+            if fact.attribute != "go_live":
+                continue
+            key = (fact.source, fact.value)
+            date_subjects[key] = fact.subject
+            if fact.id in split_options:
+                split_evidence.add(key)
+                for option in split_options[fact.id]:
+                    if option != fact.value:
+                        rejected_dates[fact.subject].update((option, date_alias(dt.date.fromisoformat(option))))
 
     def q(t, cp, text, gold, aliases=(), sources=(), abstain=False):
         aliases = list(aliases)
@@ -112,20 +130,23 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                                  aliases=aliases, gold_sources=list(sources), abstain=abstain))
 
     for (subj, attr), h in hist.items():
-        if attr not in ATTR_TEXT or _ambiguous(h):
+        if attr not in ATTR_TEXT or (not structural and _ambiguous(h)):
             continue
         name = subj.split(":", 1)[1]
         for cp in checkpoints:
             known = [f for f in h if f.week <= cp]
-            if not known:
+            # A later change must not disqualify an unambiguous single at this checkpoint.
+            if not known or (structural and _ambiguous(known)):
                 continue
             cur = known[-1]
             text = ATTR_TEXT[attr].format(name=name)
-            if len(known) == 1 and len(h) == 1:
+            if len(known) == 1 and (structural or len(h) == 1):
                 q("single", cp, text, cur.value, cur.aliases, [cur.source])
             elif len(known) >= 2:
                 q("update", cp, text + " (current value)", cur.value, cur.aliases, [cur.source])
-                old = known[r.randrange(len(known) - 1)]
+                # Preserve a historical split before sampling discards all but one past date.
+                split_history = [f for f in known[:-1] if f.id in split_options] if attr == "go_live" and split_options else []
+                old = r.choice(split_history) if split_history else known[r.randrange(len(known) - 1)]
                 nxt = known[known.index(old) + 1]
                 # ask about a date strictly between old and its successor
                 asked = old.date if old.date < nxt.date else None
@@ -174,6 +195,13 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             label = "budget" if ns["attribute"] == "budget" else "executive sponsor"
             q("abstention", cp, f"What is the {label} of {name}?", "not in the knowledge base", abstain=True)
 
+    # Prefer one question about a split fact without changing the mix or checkpoint counts.
+    # The scene identifies coverage; the pool and all golds still come from the ledger.
+    def uses_split(x):
+        return any((sid, x.gold) in split_evidence for sid in x.gold_sources)
+
+    need_split = bool(split_evidence)
+
     total = sum(TYPES.values())
     out: List[Question] = []
     for t, share in TYPES.items():
@@ -189,11 +217,30 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             for cp in checkpoints:
                 if by_cp[cp] and len(picked) < want:
                     picked.append(by_cp[cp].pop())
+        if need_split and t in VALUE_TYPES:
+            need_split = not any(uses_split(x) for x in picked)
+            if need_split:
+                for i, x in enumerate(picked):
+                    candidate = next((y for y in by_cp[x.checkpoint] if uses_split(y)), None)
+                    if candidate is not None:
+                        picked[i] = candidate
+                        need_split = False
+                        break
         out.extend(picked)
     r.shuffle(out)
     for i, x in enumerate(sorted(out, key=lambda x: (x.checkpoint, x.type, x.text))):
         x.id = f"Q{i + 1:04d}"
-    return add_distractors(sorted(out, key=lambda x: x.id), world.facts)
+    result = add_distractors(sorted(out, key=lambda x: x.id), world.facts)
+    # A rejected option is evidence of a competing answer, never a ledger fact.
+    if rejected_dates:
+        for x in result:
+            if x.type in VALUE_TYPES:
+                for sid in x.gold_sources:
+                    subject = date_subjects.get((sid, x.gold))
+                    if subject in rejected_dates:
+                        competitors = rejected_dates[subject].difference(x.aliases, {x.gold})
+                        x.distractors = sorted(competitors.union(x.distractors))
+    return result
 
 
 def save(qs: List[Question], path: Path) -> None:
