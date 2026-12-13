@@ -174,6 +174,8 @@ class StructuralCorpusTest(unittest.TestCase):
                     self.assertEqual(ledger[f["supersedes"]]["source"], opened_in)
                     matches = [other for other, (pr, _) in open_items.items()
                                if pr == project and descriptions[other] == descriptions[subj]]
+                    matches.extend(other["subject"] for other in opened
+                                   if descriptions[other["subject"]] == descriptions[subj])
                     action_id = subj.removeprefix("action:")
                     if action_id in explicit_ids:
                         ambiguous += len(matches) > 1
@@ -189,6 +191,15 @@ class StructuralCorpusTest(unittest.TestCase):
 
             self.assertGreater(implicit, 0, "fixture should exercise closures without ids")
             self.assertGreater(ambiguous, 0, "fixture should exercise collisions requiring ids")
+
+    def test_reopening_the_same_task_in_a_meeting_requires_a_closure_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp)
+            cli("gen", "--difficulty", "structural", "--seed", 3, "--out", corpus)
+            source = next(s for s in load_meta(corpus)["sources"] if s["id"] == "S0068")
+            text = source_text(corpus, source)
+            self.assertIn("Action item A032: Hanna Quast to review the contract", text)
+            self.assertIn("Action item A006 is done.", text)
 
     def test_saved_rates_regenerate_the_same_corpus_and_change_splits(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -261,6 +272,39 @@ class StructuralCorpusTest(unittest.TestCase):
                     self.assertTrue(judge.rule_correct(q, resolved))
                     self.assertTrue(judge.multi_value(q, resolved))
             self.assertFalse(judge.multi_value(q, {"answer": "2026-07-24"}))
+
+    def test_split_date_in_the_middle_of_history_is_asked_and_rejected_options_compete(self):
+        dates = ["2026-07-24", "2026-08-14", "2026-09-04"]
+        facts = [world.Fact(f"F{i}", i, f"2026-01-{i * 7:02}", "project:billing", "go_live",
+                            date, f"S{i}", aliases=[alias])
+                 for i, (date, alias) in enumerate(zip(dates, ("24 July 2026", "14 August 2026", "4 September 2026")), 1)]
+        scenes = {"S2": [world.Turn("Anna", "proposal", ["F2"], options=["2026-08-07", dates[1]])]}
+        w = world.World(seed=1, weeks=4, people={}, clients={}, projects={}, facts=facts,
+                        sources=[], never_stated=[], difficulty="structural", scenes=scenes)
+        qs = questions.generate(w, checkpoints=(4,))
+        temporal = next(q for q in qs if q.type == "temporal")
+        self.assertEqual((temporal.gold, temporal.gold_sources), (dates[1], ["S2"]))
+        scenes["S1"] = [world.Turn("Anna", "proposal", ["F1"], options=["2026-07-17", dates[0]])]
+        scenes["S3"] = [world.Turn("Anna", "proposal", ["F3"], options=[dates[1], dates[2]])]
+        qs = questions.generate(w, checkpoints=(4,))
+        for kind in ("temporal", "update"):
+            q = next(q for q in qs if q.type == kind)
+            for other in ("2026-07-17", "17 July 2026", "2026-08-07", "7 August 2026"):
+                hedge = {"answer": f"{other}, or possibly {q.gold}"}
+                self.assertFalse(judge.rule_correct(q, hedge))
+                self.assertTrue(judge.multi_value(q, hedge))
+            for correct in [q.gold] + q.aliases:
+                self.assertFalse(judge.multi_value(q, {"answer": correct}))
+
+    def test_loading_refuses_invalid_saved_rates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp)
+            gen(corpus)
+            for invalid in (None, {"unknown": 1}, {"split_facts": 0}, {"split_facts": 2}):
+                with self.subTest(rates=invalid):
+                    (corpus / "rates.json").write_text(json.dumps(invalid), encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        world.World.load(corpus)
 
     def test_invalid_rates_do_not_replace_existing_corpus(self):
         with tempfile.TemporaryDirectory() as tmp:

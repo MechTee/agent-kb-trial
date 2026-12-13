@@ -98,12 +98,8 @@ def main(argv=None) -> None:
         replacing = args.out.exists() and any(args.out.iterdir())
         if replacing and not args.force:
             raise SystemExit(f"{args.out} is not empty; use a new directory or --force to replace it")
-        rates = None
         try:
-            if args.rates is not None:
-                rates = json.loads(args.rates.read_text(encoding="utf-8"))
-                if not isinstance(rates, dict):
-                    raise ValueError("rates file must contain a JSON object")
+            rates = world.read_rates(args.rates) if args.rates is not None else None
             w = world.generate(args.seed, args.weeks, args.people, args.clients, args.projects, args.difficulty, rates)
         except (OSError, ValueError) as e:
             g.error(str(e))

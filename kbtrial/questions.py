@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, List
 
-from .world import Fact, World, value_at, week_date
+from .world import Fact, World, date_alias, value_at, week_date
 
 TYPES = {  # share of the question set, from the trial design
     "single": 0.20,
@@ -105,6 +105,22 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
 
     hard = world.difficulty == "hard"
     structural = world.difficulty == "structural"
+    split_options = {fid: turn.options for turns in world.scenes.values() for turn in turns
+                     if turn.kind == "proposal" and turn.options for fid in turn.fact_ids}
+    split_evidence = set()
+    date_subjects = {}
+    rejected_dates = defaultdict(set)
+    if split_options:
+        for fact in world.facts:
+            if fact.attribute != "go_live":
+                continue
+            key = (fact.source, fact.value)
+            date_subjects[key] = fact.subject
+            if fact.id in split_options:
+                split_evidence.add(key)
+                for option in split_options[fact.id]:
+                    if option != fact.value:
+                        rejected_dates[fact.subject].update((option, date_alias(dt.date.fromisoformat(option))))
 
     def q(t, cp, text, gold, aliases=(), sources=(), abstain=False):
         aliases = list(aliases)
@@ -128,7 +144,9 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                 q("single", cp, text, cur.value, cur.aliases, [cur.source])
             elif len(known) >= 2:
                 q("update", cp, text + " (current value)", cur.value, cur.aliases, [cur.source])
-                old = known[r.randrange(len(known) - 1)]
+                # Preserve a historical split before sampling discards all but one past date.
+                split_history = [f for f in known[:-1] if f.id in split_options] if attr == "go_live" and split_options else []
+                old = r.choice(split_history) if split_history else known[r.randrange(len(known) - 1)]
                 nxt = known[known.index(old) + 1]
                 # ask about a date strictly between old and its successor
                 asked = old.date if old.date < nxt.date else None
@@ -179,20 +197,10 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
 
     # Prefer one question about a split fact without changing the mix or checkpoint counts.
     # The scene identifies coverage; the pool and all golds still come from the ledger.
-    split_options = {fid: turn.options for turns in world.scenes.values() for turn in turns
-                     if turn.kind == "proposal" for fid in turn.fact_ids}
-    rejected_dates = {}
-    if split_options:
-        for fact in world.facts:
-            if fact.id in split_options:
-                rejected = next(date for date in split_options[fact.id] if date != fact.value)
-                alias = dt.date.fromisoformat(rejected).strftime("%d %B %Y").lstrip("0")
-                rejected_dates[fact.source, fact.value] = (rejected, alias)
-
     def uses_split(x):
-        return any((sid, x.gold) in rejected_dates for sid in x.gold_sources)
+        return any((sid, x.gold) in split_evidence for sid in x.gold_sources)
 
-    need_split = bool(rejected_dates)
+    need_split = bool(split_evidence)
 
     total = sum(TYPES.values())
     out: List[Question] = []
@@ -228,9 +236,10 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
         for x in result:
             if x.type in VALUE_TYPES:
                 for sid in x.gold_sources:
-                    options = rejected_dates.get((sid, x.gold))
-                    if options:
-                        x.distractors = sorted(set(x.distractors).union(options))
+                    subject = date_subjects.get((sid, x.gold))
+                    if subject in rejected_dates:
+                        competitors = rejected_dates[subject].difference(x.aliases, {x.gold})
+                        x.distractors = sorted(competitors.union(x.distractors))
     return result
 
 

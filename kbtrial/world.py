@@ -45,6 +45,30 @@ START = dt.date(2026, 1, 5)  # a Monday
 _ACTION_TASKS = ["send the estimate", "update the test plan", "book the workshop", "review the contract",
                  "fix the build", "draft the cutover plan", "clarify the data model"]
 _DEFAULT_RATES = {"split_facts": 0.35}
+_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
+           "September", "October", "November", "December")
+
+
+def date_alias(date: dt.date) -> str:
+    """Structural scenes use English dates regardless of the embedding process's LC_TIME."""
+    return f"{date.day} {_MONTHS[date.month - 1]} {date.year}"
+
+
+def _feature_rates(rates: dict) -> Dict[str, float]:
+    if not isinstance(rates, dict):
+        raise ValueError("rates file must contain a JSON object")
+    effective = _DEFAULT_RATES.copy()
+    for name, rate in rates.items():
+        if name not in effective:
+            raise ValueError(f"unknown feature rate: {name}")
+        if type(rate) not in (int, float) or not 0 < rate <= 1:
+            raise ValueError(f"rate {name} must be a number greater than 0 and at most 1")
+        effective[name] = float(rate)
+    return effective
+
+
+def read_rates(path: Path) -> Dict[str, float]:
+    return _feature_rates(json.loads(path.read_text(encoding="utf-8")))
 
 
 @dataclass
@@ -122,7 +146,7 @@ class World:
         sources = [Source(**s) for s in meta.pop("sources")]
         if meta.get("difficulty") == "structural":
             meta["scenes"] = {sid: [Turn(**t) for t in turns] for sid, turns in meta["scenes"].items()}
-            meta["rates"] = json.loads((path / "rates.json").read_text(encoding="utf-8"))
+            meta["rates"] = read_rates(path / "rates.json")
         return World(facts=facts, sources=sources, **meta)
 
 
@@ -182,6 +206,10 @@ class _Builder:
         src.facts.append(f.id)
         return f
 
+    def _go_live(self, src: Source, project: str, go: dt.date) -> None:
+        alias = date_alias(go) if self.difficulty == "structural" else go.strftime("%d %B %Y").lstrip("0")
+        self.fact(src, f"project:{project}", "go_live", go.isoformat(), aliases=[alias])
+
     def team(self, k: int) -> List[str]:
         return self.r.sample(list(self.people), k)
 
@@ -201,7 +229,7 @@ class _Builder:
             self.fact(src, f"project:{p}", "tech_stack", r.choice(TECH))
             self.fact(src, f"project:{p}", "cloud", r.choice(CLOUD))
             go = week_date(r.randint(14, 30), 4)
-            self.fact(src, f"project:{p}", "go_live", go.isoformat(), aliases=[go.strftime("%d %B %Y").lstrip("0")])
+            self._go_live(src, p, go)
             self.fact(src, f"project:{p}", "status", "active")
             if self.difficulty == "hard":
                 self.fact(src, f"project:{p}", "codename", CODENAMES[i % len(CODENAMES)])
@@ -226,7 +254,7 @@ class _Builder:
                 roll = r.random()
                 if roll < 0.18 and week > 3:
                     go = week_date(min(self.weeks + 8, week + r.randint(6, 20)), 4)
-                    self.fact(src, f"project:{p}", "go_live", go.isoformat(), aliases=[go.strftime("%d %B %Y").lstrip("0")])
+                    self._go_live(src, p, go)
                 elif roll < 0.28 and week > 5:
                     self.fact(src, f"project:{p}", "owner", r.choice([a for a in attendees if a != owner] or attendees))
                 elif roll < 0.40:
@@ -306,6 +334,7 @@ class _Builder:
         for src in self.sources:
             speaker = src.people[0]
             turns = []
+            opened_here = {facts[fid].value for fid in src.facts if facts[fid].attribute == "item"}
             for fid in src.facts:
                 f = facts[fid]
                 if fid in split:
@@ -321,8 +350,8 @@ class _Builder:
                 elif f.subject.startswith("action:") and f.attribute == "state" and f.value == "done":
                     referents = {"subject": f.subject, "source": facts[f.supersedes].source}
                     reporter = speaker
-                    if fid in self.implicit_closures:
-                        item = self.implicit_closures[fid]
+                    item = self.implicit_closures.get(fid)
+                    if item is not None and item.value not in opened_here:
                         owner = item.value.partition(" to ")[0]
                         reporter = next(p for p in src.people if p != owner)
                         referents["item"] = item.id
@@ -386,13 +415,7 @@ def generate(seed: int = 1, weeks: int = 26, n_people: int = 40, n_clients: int 
     if difficulty == "structural":
         if weeks < 1 or n_projects < 1:
             raise ValueError("structural mode needs at least one week and one project")
-        effective.update(_DEFAULT_RATES)
-        for name, rate in (rates or {}).items():
-            if name not in effective:
-                raise ValueError(f"unknown feature rate: {name}")
-            if type(rate) not in (int, float) or not 0 < rate <= 1:
-                raise ValueError(f"rate {name} must be a number greater than 0 and at most 1")
-            effective[name] = float(rate)
+        effective = _feature_rates({} if rates is None else rates)
     elif rates is not None:
         raise ValueError("feature rates require structural mode")
     return _Builder(seed, weeks, n_people, n_clients, n_projects, difficulty, effective).build()
