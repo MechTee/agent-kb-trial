@@ -304,6 +304,14 @@ class _Builder:
             self.fact(src, f"project:{p}", "status", "active")
             if self.difficulty == "hard":
                 self.fact(src, f"project:{p}", "codename", CODENAMES[i % len(CODENAMES)])
+            elif structural:
+                contact = self.clients[self.projects[p]["client"]]["contact"]
+                members.append(contact)
+                # Kestrel already names a client (Kestrel Insurance).
+                code = CODENAMES[i]
+                self.fact(src, f"project:{p}", "codename", "Swift" if code == "Kestrel" else code)
+                self.fact(src, f"project:{p}", "cr_role", ("client representative", "change reviewer")[i % 2])
+                self.fact(src, f"project:{p}", "cr_contact", contact)
             self.projects[p]["members"] = ", ".join(members)
         # A one-week trial needs Thursday and Friday for follow-ups before the query.
         last_intro = 2 if structural and self.weeks == 1 else 4
@@ -311,6 +319,10 @@ class _Builder:
             src = self.source(1, "email", f"Introduction: {c}", None, self.team(2), weekday=min(r.randint(0, 4), last_intro))
             contact = r.choice(list(self.people))
             self.fact(src, f"client:{c}", "account_lead", contact)
+            if structural:
+                client_contact = self.clients[c]["contact"]
+                src.people.append(client_contact)
+                self.fact(src, f"client:{c}", "contact", client_contact)
 
         if structural:
             self.arrival_rng = random.Random(self.seed * 65537 + 23)
@@ -385,7 +397,9 @@ class _Builder:
             self._link_contracts()
             self._duplicates()
             never = self._review_days()
-            self._introduce_contacts()
+            # Only consultancy staff can be sampled for internal roles and tasks.
+            for client, details in self.clients.items():
+                self.people[details["contact"]] = {"client": client}
             # Person notes within a week are not necessarily generated in event order.
             self.current.clear()
             for f in sorted(self.facts, key=lambda f: (f.date, f.id)):
@@ -555,7 +569,7 @@ class _Builder:
         for sid, original in originals.items():
             if sid not in selected:
                 continue
-            sender, recipient = original.people
+            sender, recipient = original.people[:2]
             colleague = rng.choice([p for p in self.people if p not in original.people])
             week, day = (2, 0) if self.weeks > 1 else (1, 3)
             arrivals = random.Random(f"{self.seed}:copies:{sid}")
@@ -566,32 +580,6 @@ class _Builder:
             ref = {"source": sid, "original_fact": original.facts[0]}
             self.statements[forward.id] = [Turn(recipient, "forward", referents=ref)]
             self.statements[reminder.id] = [Turn(sender, "near_duplicate", referents=ref)]
-
-    def _introduce_contacts(self) -> None:
-        """Contacts join their own projects, not the pool for internal staffing."""
-        introductions = {f.source: f.subject for f in self.facts if f.attribute == "account_lead"}
-        charters = []
-        for src in self.sources:
-            if src.id in introductions:
-                subject = introductions[src.id]
-                client = subject.split(":", 1)[1]
-                contact = self.clients[client]["contact"]
-                self.people[contact] = {"client": client}
-                src.people.append(contact)
-                self.fact(src, subject, "contact", contact)
-            elif src.kind == "doc" and src.project:
-                charters.append(src)
-        for i, src in enumerate(charters):
-            project = self.projects[src.project]
-            contact = self.clients[project["client"]]["contact"]
-            src.people.append(contact)
-            project["members"] = ", ".join(src.people)
-            subject = f"project:{src.project}"
-            # Kestrel already names a client (Kestrel Insurance).
-            code = CODENAMES[i]
-            self.fact(src, subject, "codename", "Swift" if code == "Kestrel" else code)
-            self.fact(src, subject, "cr_role", ("client representative", "change reviewer")[i % 2])
-            self.fact(src, subject, "cr_contact", contact)
 
     def _review_days(self) -> List[Dict[str, str]]:
         """Vary which reviews have a decision, a suggestion or no day mentioned at all."""
@@ -621,10 +609,10 @@ class _Builder:
             split.add(candidates[0].id)
         facts = {f.id: f for f in self.facts}
         scenes = {}
-        names = Counter(p.split()[0] for p in self.people)
+        first_names = Counter(p.split()[0] for p in self.people)
         for src in self.sources:
             speaker = src.people[0]
-            participants = Counter(p.split()[0] for p in src.people)
+            mentioned = set(src.people)
             turns = self.statements.get(src.id, [])
             established = {fid for turn in turns for fid in turn.fact_ids}
             opened_here = {facts[fid].value for fid in src.facts if facts[fid].attribute == "item"}
@@ -650,14 +638,23 @@ class _Builder:
                         owner = item.value.partition(" to ")[0]
                         reporter = next(p for p in src.people if p != owner)
                         referents["item"] = item.id
+                        mentioned.add(owner)
                     turns.append(Turn(reporter, "closes_item", [fid], referents))
                 else:
-                    ref = {}
-                    if f.attribute in ("owner", "cr_contact", "contact"):
-                        first = f.value.split()[0]
-                        if names[first] > 1 and participants[first] == 1 and f.value in src.people:
-                            ref["mention"] = first
-                    turns.append(Turn(speaker, "fact", [fid], ref))
+                    if f.attribute == "account_lead":
+                        mentioned.add(f.value)
+                    turns.append(Turn(speaker, "fact", [fid]))
+            # Even a later turn can name an absent namesake, e.g. an action's owner.
+            for turn in turns:
+                if turn.kind != "fact":
+                    continue
+                fact = facts[turn.fact_ids[0]]
+                if fact.attribute not in ("owner", "cr_contact", "contact"):
+                    continue
+                first = fact.value.split()[0]
+                if first_names[first] > 1 and fact.value in src.people and not any(
+                        p != fact.value and p.split()[0] == first for p in mentioned):
+                    turn.referents["mention"] = first
             scenes[src.id] = turns or [Turn(speaker, "context")]
         return scenes
 

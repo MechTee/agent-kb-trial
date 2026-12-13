@@ -131,6 +131,25 @@ class StructuralCorpusTest(unittest.TestCase):
                         self.assertFalse(judge.rule_correct(q, {"answer": q.gold.split()[0]}))
                 self.assertTrue(named)
 
+    def test_absent_namesakes_prevent_shortening_even_when_only_one_attends(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rates = root / "requested.json"
+            rates.write_text('{"shared_names": 1}')
+            for seed, names in [(4, ("Jule Neumann", "Jule Yilmaz")), (7, ("Olga Pohl", "Olga Jansen"))]:
+                corpus = root / str(seed)
+                cli("gen", "--out", corpus, "--difficulty", "structural", "--seed", seed, "--rates", rates)
+                matches = []
+                for source in load_meta(corpus)["sources"]:
+                    if names[0] not in source["people"] or names[1] in source["people"]:
+                        continue
+                    body = source_text(corpus, source)
+                    if names[1] in body:
+                        matches.append(body)
+                        short = names[0].split()[0]
+                        self.assertNotRegex(body.replace(names[0], "").replace(names[1], ""), rf"\b{short}\b")
+                self.assertTrue(matches, names)
+
     def test_hard_first_name_credit_requires_a_unique_person(self):
         people = {"Anna Graf": {}, "Anna Lange": {}, "Ben Graf": {}}
         facts = [world.Fact("F1", 1, "2026-01-05", "project:billing", "owner", "Anna Graf", "S1"),
@@ -144,13 +163,14 @@ class StructuralCorpusTest(unittest.TestCase):
     def test_client_contacts_and_project_specific_acronyms_are_visible(self):
         with tempfile.TemporaryDirectory() as tmp:
             corpus = Path(tmp)
-            gen(corpus)
+            gen(corpus, "structural", "--questions", 5000)
             meta = load_meta(corpus)
             facts = rows(corpus / "ledger.jsonl")
             contacts = {f["subject"].split(":")[1]: f["value"] for f in facts if f["attribute"] == "contact"}
             self.assertEqual(set(contacts), set(meta["clients"]))
             self.assertTrue(set(contacts.values()).isdisjoint(
                 f["value"] for f in facts if f["attribute"] in ("owner", "account_lead")))
+            qs = questions.load(corpus / "questions.jsonl")
             meanings = set()
             for src in meta["sources"]:
                 if src["kind"] != "doc" or not src["project"]:
@@ -159,8 +179,16 @@ class StructuralCorpusTest(unittest.TestCase):
                 body = source_text(corpus, src)
                 self.assertIn(contacts[client], body)
                 self.assertIn(contacts[client], src["people"])
-                meanings.add(re.search(r"CR means ([^.]+)\.", body)[1])
+                meaning = re.search(r"CR means ([^.]+)\.", body)[1]
+                meanings.add(meaning)
                 self.assertIn("our CR", body)
+                for prefix, value in (("What does CR mean", meaning), ("Who is the CR", contacts[client])):
+                    asked = [q for q in qs if q.type == "single" and q.text.startswith(prefix)
+                             and q.gold_sources == [src["id"]]]
+                    self.assertTrue(asked, src["project"])
+                    for q in asked:
+                        self.assertEqual(q.gold, value)
+                        self.assertTrue(judge.rule_correct(q, {"answer": value}))
             self.assertGreaterEqual(len(meanings), 2)
 
     def test_codenames_change_only_wording_and_required_charter_evidence(self):
@@ -196,11 +224,13 @@ class StructuralCorpusTest(unittest.TestCase):
                     self.assertEqual(charter["project"], project)
                     self.assertLessEqual(charter["week"], after.checkpoint)
                     self.assertIn(code["value"], source_text(corpus, charter))
-                    self.assertEqual(after.text, before.text.replace(project, code["value"]))
-                    expected = list(before.gold_sources)
-                    if after.type in questions.VALUE_TYPES and charter["id"] not in expected:
-                        expected.append(charter["id"])
-                    self.assertEqual(after.gold_sources, expected)
+                    self.assertNotIn(project, after.text)
+                    self.assertIn(code["value"], after.text)
+                    self.assertEqual(resolve_codenames(after, [code]), before.text)
+                    if after.type in questions.VALUE_TYPES:
+                        self.assertCountEqual(after.gold_sources, set(before.gold_sources) | {charter["id"]})
+                    else:
+                        self.assertEqual(after.gold_sources, before.gold_sources)
                 self.assertGreater(changed, 0)
                 if rate < 1:
                     self.assertEqual(changed, 1)

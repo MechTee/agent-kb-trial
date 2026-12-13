@@ -31,6 +31,8 @@ TYPES = {  # share of the question set, from the trial design
 ATTR_TEXT = {
     "client": "Which client is the {name} project for?",
     "owner": "Who owns the {name} project?",
+    "cr_role": "What does CR mean on the {name} project?",
+    "cr_contact": "Who is the CR on the {name} project?",
     "tech_stack": "Which programming language is the {name} project built in?",
     "support_window": "What is the support window for the {name} project?",
     "review_day": "What day is the {name}?",
@@ -150,11 +152,11 @@ def _reword(world: World, questions: List[Question], seed: int) -> None:
     rate = world.rates.get("reworded_questions", 0)
     if not rate:
         return
-    codes = {f.subject.split(":", 1)[1]: f for f in world.facts if f.attribute == "codename"}
+    charters = {f.subject.split(":", 1)[1]: f for f in world.facts if f.attribute == "codename"}
     rng = random.Random(f"{world.seed}:{seed}:reworded_questions")
     eligible = []
     for q in questions:
-        for project, code in codes.items():
+        for project, code in charters.items():
             if code.week <= q.checkpoint and project in q.text:
                 eligible.append((rng.random(), q, project, code))
                 break

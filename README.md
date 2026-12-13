@@ -78,8 +78,9 @@ Pass `--rates FILE` to change the defaults, e.g. `{"split_facts": 0.5, "late_arr
     ledger entries. Provenance asks for the original introduction, not a copy.
 - `shared_names` defaults to `0.20` per disjoint pair of people. Structural mode adds one contact per
   client to the `--people` consultancy staff. Sources use a shared first name alone only when exactly
-  one participant has it. Questions always name people in full. Charters define what CR means on each
-  project and name the client contact in that role.
+  one participant has it and no other namesake is mentioned. Questions always name people in full.
+  Charters define what CR means on each project and name the client contact in that role.
+  Questions can ask for either the meaning or the person.
 - `reworded_questions` defaults to `0.20` per sampled question naming a project. Selected questions
   use the project's week-one charter codename instead of its name. For value questions the charter
   counts as supporting evidence. Both rates accept `0` (off) through `1` (all eligible cases).
