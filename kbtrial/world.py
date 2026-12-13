@@ -33,6 +33,7 @@ PROJECT_WORDS = ["billing migration", "data platform", "customer portal", "claim
                  "partner onboarding", "fraud scoring", "loyalty programme", "field service app"]
 TECH = ["Kotlin", "TypeScript", "Python", "Go", "Java", "Rust", "C#", "Scala"]
 CLOUD = ["AWS", "Azure", "GCP", "on-premises", "STACKIT", "IONOS"]
+_LOCATIONS = ["Munich", "Hamburg", "Berlin", "Stuttgart", "remote", "Frankfurt"]
 ROLES = ["engineering lead", "product owner", "data architect", "delivery manager",
          "QA lead", "security officer", "UX lead", "consultant"]
 CODENAMES = ["Falcon", "Heron", "Lynx", "Otter", "Kestrel", "Marten", "Puffin", "Badger", "Osprey", "Wren",
@@ -45,7 +46,8 @@ START = dt.date(2026, 1, 5)  # a Monday
 _ACTION_TASKS = ["send the estimate", "update the test plan", "book the workshop", "review the contract",
                  "fix the build", "draft the cutover plan", "clarify the data model"]
 _DEFAULT_RATES = {"split_facts": 0.35, "late_arrival": 0.20, "conflicts": 0.20, "corrections": 0.20,
-                  "tentative_statements": 0.20}
+                  "tentative_statements": 0.20, "implicit_linking": 0.20, "multi_project_meetings": 0.20,
+                  "threads": 0.20, "duplicates": 0.20}
 _SUPPORT_WINDOWS = ["weekday mornings", "weekends only", "business hours", "around the clock"]
 _AUTHORITY = {"doc": "decision_record", "decision": "decision_record", "meeting": "confirmed_minutes",
               "contract": "signed_contract"}
@@ -95,11 +97,11 @@ class Source:
     id: str
     week: int              # arrival week
     date: str              # event date
-    kind: str              # meeting | email | chat | decision | doc | contract | discussion
+    kind: str              # meeting | email | chat | decision | doc | contract | discussion | forwarded_email
     title: str
     project: Optional[str]
     people: List[str]
-    facts: List[str]       # fact ids stated in this source
+    facts: List[str]       # fact ids established here, not repetitions of earlier sources
     noise: List[Dict[str, str]] = field(default_factory=list)  # rumours: wrong {subject, attribute, value}
 
 
@@ -198,17 +200,20 @@ class _Builder:
         self.statements: Dict[str, List[Turn]] = {}
 
     # -- primitives -------------------------------------------------------
+    def _arrival(self, week: int, rng: Optional[random.Random]) -> int:
+        if rng is None or week == self.weeks:
+            return week
+        # Always draw both so raising the rate doesn't reschedule existing late sources.
+        late = rng.random() < self.rates["late_arrival"]
+        lag = rng.randint(1, 3)
+        return min(week + lag, self.weeks) if late else week
+
     def source(self, week: int, kind: str, title: str, project: Optional[str], people: List[str], weekday: int,
-               *, kickoff: bool = False) -> Source:
+               *, arrival: Optional[int] = None) -> Source:
         self.n_src += 1
         d = week_date(week, weekday).isoformat()
-        arrival = week
-        if self.arrival_rng and not kickoff and week < self.weeks:
-            # Always draw both so raising the rate doesn't reschedule existing late sources.
-            late = self.arrival_rng.random() < self.rates["late_arrival"]
-            lag = self.arrival_rng.randint(1, 3)
-            if late:
-                arrival = min(week + lag, self.weeks)
+        if arrival is None:
+            arrival = self._arrival(week, self.arrival_rng)
         s = Source(id=f"S{self.n_src:04d}", week=arrival, date=d, kind=kind, title=title,
                    project=project, people=people, facts=[])
         self.sources.append(s)
@@ -273,8 +278,10 @@ class _Builder:
             if self.difficulty == "hard":
                 self.fact(src, f"project:{p}", "codename", CODENAMES[i % len(CODENAMES)])
             self.projects[p]["members"] = ", ".join(members)
+        # A one-week trial needs Thursday and Friday for follow-ups before the query.
+        last_intro = 2 if structural and self.weeks == 1 else 4
         for c in self.clients:
-            src = self.source(1, "email", f"Introduction: {c}", None, self.team(2), weekday=r.randint(0, 4))
+            src = self.source(1, "email", f"Introduction: {c}", None, self.team(2), weekday=min(r.randint(0, 4), last_intro))
             contact = r.choice(list(self.people))
             self.fact(src, f"client:{c}", "account_lead", contact)
 
@@ -331,7 +338,7 @@ class _Builder:
                 if attr == "role":
                     self.fact(src, f"person:{who}", "role", r.choice(ROLES))
                 else:
-                    self.fact(src, f"person:{who}", "location", r.choice(["Munich", "Hamburg", "Berlin", "Stuttgart", "remote", "Frankfurt"]))
+                    self.fact(src, f"person:{who}", "location", r.choice(_LOCATIONS))
             if self.difficulty == "hard":
                 self._hard_week(week, projects)
             # occasional project close
@@ -342,7 +349,11 @@ class _Builder:
                     self.fact(src, f"project:{p}", "status", "done", aliases=["closed"])
 
         if structural:
+            self._threads()
+            self._joint_minutes()
             self._authority_sources()
+            self._link_contracts()
+            self._duplicates()
             never = self._review_days()
             # Person notes within a week are not necessarily generated in event order.
             self.current.clear()
@@ -377,11 +388,11 @@ class _Builder:
                 self.last_closure_arrival[key] = max(prior, src.week)
 
     # -- structural mode ----------------------------------------------------
-    def _selected(self, rng: random.Random, feature: str) -> set:
+    def _selected(self, rng: random.Random, feature: str, candidates=None) -> set:
         rate = self.rates[feature]
-        draws = {p: rng.random() for p in self.projects}
-        selected = {p for p, draw in draws.items() if draw < rate}
-        if rate and not selected:
+        draws = {key: rng.random() for key in (self.projects if candidates is None else candidates)}
+        selected = {key for key, draw in draws.items() if draw < rate}
+        if draws and rate and not selected:
             selected.add(min(draws, key=draws.get))
         return selected
 
@@ -411,7 +422,7 @@ class _Builder:
         turns[-1].fact_ids.append(fact.id)
 
     def _authority_sources(self) -> None:
-        rule = self.source(1, "doc", "How we work", None, [next(iter(self.people))], weekday=0, kickoff=True)
+        rule = self.source(1, "doc", "How we work", None, [next(iter(self.people))], weekday=0, arrival=1)
         self.statements[rule.id] = [Turn(rule.people[0], "authority_rule")]
         rng = random.Random(self.seed * 65543 + 31)
         conflicts = self._selected(rng, "conflicts")
@@ -433,6 +444,97 @@ class _Builder:
             self._statement(chat, "support_window", alternative)
             meeting = self.source(week, "discussion", f"Unconfirmed meeting notes: {p}", p, people, weekday=3)
             self._statement(meeting, "tech_stack", other)
+
+    def _link_contracts(self) -> None:
+        implicit = self._selected(random.Random(f"{self.seed}:contracts"), "implicit_linking")
+        charters = {s.project: s for s in self.sources if s.kind == "doc" and s.project}
+        slots = {}
+        for i, (project, charter) in enumerate(charters.items()):
+            # Half-hour slots on kickoff Monday are unique even for identical teams.
+            slot = f"{9 + i // 2:02d}:{30 * (i % 2):02d}"
+            slots[project] = slot
+            self.statements.setdefault(charter.id, []).append(
+                Turn(charter.people[0], "kickoff", referents={"time": slot}))
+        for src in self.sources:
+            if src.kind == "contract" and src.project in implicit:
+                src.title = "Signed contract: support terms"
+                charter = charters[src.project]
+                ref = {"source": charter.id, "time": slots[src.project], "date": charter.date}
+                self.statements[src.id] = [Turn(src.people[0], "terms", src.facts, ref)]
+
+    def _joint_minutes(self) -> None:
+        rng = random.Random(f"{self.seed}:minutes")
+        projects = list(self.projects)
+        rng.shuffle(projects)
+        pairs = list(zip(projects[::2], projects[1::2]))
+        selected = self._selected(rng, "multi_project_meetings", pairs)
+        # Each project has at most one sync in week one. Leave its date clear
+        # so the portfolio review can never create a same-day risk tie.
+        friday = week_date(1, 4).isoformat()
+        syncs = {s.project: s.date for s in self.sources if s.kind == "meeting" and s.date <= friday}
+        for pair in pairs:
+            if pair not in selected:
+                continue
+            attendees = list(dict.fromkeys(person for p in pair for person in self.projects[p]["members"].split(", ")))
+            busy = {syncs.get(p) for p in pair}
+            day = next(d for d in range(4, 0, -1) if week_date(1, d).isoformat() not in busy)
+            # Key optional sources by identity, not by position in the arrival stream.
+            pair_rng = random.Random(f"{self.seed}:minutes:{pair}")
+            src = self.source(1, "meeting", "Confirmed minutes: portfolio risk review", None, attendees, day,
+                              arrival=self._arrival(1, pair_rng))
+            for project, risk in zip(pair, pair_rng.sample(RISKS, 2)):
+                self.fact(src, f"project:{project}", "top_risk", risk)
+
+    def _threads(self) -> None:
+        """Split directory updates into a question and its reply, delivered together."""
+        messages = {s.id: s for s in self.sources if s.kind in ("email", "chat")}
+        channels = {"email": [], "chat": []}
+        for f in self.facts:
+            if f.subject.startswith("person:"):
+                channels[messages[f.source].kind].append(f)
+        for kind, facts in channels.items():
+            rng = random.Random(f"{self.seed}:threads:{kind}")
+            selected = self._selected(rng, "threads", (f.id for f in facts))
+            for f in facts:
+                if f.id not in selected:
+                    continue
+                request = messages[f.source]
+                event = dt.date.fromisoformat(request.date)
+                week = (event - START).days // 7 + 1
+                request.title = "Directory update (09:00)"
+                request.people.reverse()
+                request.facts.clear()
+                choices = ROLES if f.attribute == "role" else _LOCATIONS
+                options = [f.value, rng.choice([v for v in choices if v != f.value])]
+                rng.shuffle(options)
+                self.statements[request.id] = [
+                    Turn(request.people[0], "request", referents={"attribute": f.attribute}, options=options)]
+                reply = self.source(week, kind, "Re: Directory update (10:00)", None,
+                                    request.people[::-1], event.weekday(), arrival=request.week)
+                f.source = reply.id
+                reply.facts.append(f.id)
+                self.statements[reply.id] = [Turn(reply.people[0], "reply", [f.id], {"source": request.id})]
+
+    def _duplicates(self) -> None:
+        """Repeat introductions without creating a new ledger event or changing provenance."""
+        rng = random.Random(f"{self.seed}:duplicates")
+        introductions = {f.source for f in self.facts if f.attribute == "account_lead"}
+        originals = {s.id: s for s in self.sources if s.id in introductions}
+        selected = self._selected(rng, "duplicates", originals)
+        for sid, original in originals.items():
+            if sid not in selected:
+                continue
+            sender, recipient = original.people
+            colleague = rng.choice([p for p in self.people if p not in original.people])
+            week, day = (2, 0) if self.weeks > 1 else (1, 3)
+            arrivals = random.Random(f"{self.seed}:copies:{sid}")
+            forward = self.source(week, "forwarded_email", "Fwd: " + original.title, None, [recipient, colleague],
+                                  day, arrival=self._arrival(week, arrivals))
+            reminder = self.source(week, "email", "Re: " + original.title, None, [sender, recipient, colleague],
+                                   day + 1, arrival=self._arrival(week, arrivals))
+            ref = {"source": sid, "original_fact": original.facts[0]}
+            self.statements[forward.id] = [Turn(recipient, "forward", referents=ref)]
+            self.statements[reminder.id] = [Turn(sender, "near_duplicate", referents=ref)]
 
     def _review_days(self) -> List[Dict[str, str]]:
         """Vary which reviews have a decision, a suggestion or no day mentioned at all."""

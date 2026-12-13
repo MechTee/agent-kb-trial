@@ -56,6 +56,19 @@ class JudgeTest(unittest.TestCase):
         self.assertFalse(judge.rule_correct(self.q(type="aggregation", gold="2"), {"answer": "12 open items"}))
         self.assertTrue(judge.rule_correct(self.q(type="provenance", gold="S0042"), {"answer": "x", "citations": ["_raw/_archived/2026-01-05-S0042-meeting.md"]}))
 
+    def test_provenance_distinguishes_the_original_from_explanatory_source_mentions(self):
+        q = self.q(type="provenance", gold="S0013", gold_sources=["S0013"])
+        for answer in ("S0013 is the original introduction; S0078 is only a later forward, not the first recording.",
+                       "S0013, not S0078.", "Not S0078 but S0013.", "S0078 is a copy of S0013.",
+                       "S0013 was repeated in S0078.", "The original was S0013; the near-duplicate was S0078.",
+                       "S0078 was the request; S0013 recorded the answer."):
+            with self.subTest(answer=answer):
+                self.assertTrue(judge.rule_correct(q, {"answer": answer}))
+        for answer in ("S0078, not S0013.", "S0013 or S0078", "S0078; S0013 is a later copy.",
+                       "S0013 wasn't the original.", "S0078", "S00130"):
+            with self.subTest(answer=answer):
+                self.assertFalse(judge.rule_correct(q, {"answer": answer, "citations": ["S0013-email.md"]}))
+
     def test_aggregation_grades_the_leading_count(self):
         q = self.q(type="aggregation", gold="1", aliases=["one"])
         self.assertFalse(judge.rule_correct(q, {"answer": "3 open; 1 is ambiguous"}))

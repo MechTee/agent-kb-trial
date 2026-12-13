@@ -20,6 +20,8 @@ from . import questions as qmod
 
 ROOT = Path(__file__).resolve().parent.parent
 ABSTAIN_TEXT = "not in the knowledge base"
+_SOURCE_ID = re.compile(r"(?<![a-z0-9])S\d+(?![a-z0-9])", re.I)
+_RAW_SOURCE = re.compile(r"(?:\d{4}-\d\d-\d\d-)?(S\d+)-\w+\.md")
 
 
 def norm(s: str) -> str:
@@ -129,6 +131,34 @@ def _correct_undecided(ans: str, q: qmod.Question, abstained: bool) -> bool:
     return correct
 
 
+# A contrast may precede the ID ("not S0020") or follow it ("S0020 was a copy").
+_SECONDARY = r"(?:copy|forward(?:ed (?:email|message))?|(?:near[- ]?)?duplicate|request|reminder)"
+_SOURCE_BEFORE = re.compile(
+    rf"\b(?:not|rather than|instead of|(?:repeated|forwarded|quoted|copied) in|"
+    rf"(?:later |earlier )?{_SECONDARY}(?: is| was)?)$")
+_SOURCE_AFTER = re.compile(
+    rf"^(?:(?:is|was) )?(?:(?:not|never) (?:the )?(?:first|original|source)|"
+    rf"(?:(?:only|just|merely) )?(?:(?:a|an|the) )?(?:(?:later|earlier) )?{_SECONDARY})\b")
+
+
+def _provenance_correct(gold: str, answer: str, citations: List[str]) -> bool:
+    """Only fall back to citations when the answer itself names no source."""
+    text = re.sub(r"n['’]t\b", " not", answer.lower())
+    mentioned = asserted = False
+    for clause in re.split(r"[.;!?\n]|\b(?:but|whereas|while)\b", text):
+        for match in _SOURCE_ID.finditer(clause):
+            mentioned = True
+            before, after = norm(clause[:match.start()]), norm(clause[match.end():])
+            if _SOURCE_BEFORE.search(before) or _SOURCE_AFTER.match(after):
+                continue
+            if match[0].upper() != gold:
+                return False
+            asserted = True
+    if mentioned:
+        return asserted
+    return any(sid.upper() == gold for c in citations for sid in _SOURCE_ID.findall(str(c)))
+
+
 def rule_correct(q: qmod.Question, a: Dict) -> bool:
     ans = a.get("answer", "") or ""
     abstained = bool(a.get("abstain")) or ABSTAIN_TEXT in ans.lower()
@@ -139,8 +169,7 @@ def rule_correct(q: qmod.Question, a: Dict) -> bool:
     if abstained:
         return False
     if q.type == "provenance":
-        hay = " ".join([ans] + [str(c) for c in a.get("citations", [])])
-        return q.gold in hay
+        return _provenance_correct(q.gold, ans, a.get("citations", []))
     if q.type == "aggregation" and q.gold.isdigit():
         # the answer's own count decides; the gold number in a later remark ("3 open; 1 is ambiguous") does not
         return leading_count(ans) == int(q.gold)
@@ -165,7 +194,7 @@ def multi_value(q: qmod.Question, a: Dict) -> bool:
 
 
 def citation_support(run_dir: Path, q: qmod.Question, a: Dict) -> Optional[float]:
-    """Share of checkpoint citations supporting the value, its provenance or the applicable authority rule."""
+    """Share of checkpoint citations supporting the value, its provenance or the required context."""
     cites = [c for c in a.get("citations", []) if isinstance(c, str) and c.strip()]
     if not cites or q.abstain:
         return None
@@ -179,8 +208,13 @@ def citation_support(run_dir: Path, q: qmod.Question, a: Dict) -> Optional[float
         except subprocess.CalledProcessError:
             continue
         needles = q.gold_sources if q.type == "provenance" else [q.gold] + q.aliases
-        # A contested single lists the binding source first, then the rule
-        # document. Only the latter supports the choice without naming the value.
+        # Raw structural evidence has an identity. A rejected option or another
+        # project's identical value isn't evidence, even when it matches literally.
+        raw = _RAW_SOURCE.fullmatch(Path(c).name)
+        if raw and (q.copy_sources is not None or q.type == "provenance"):
+            ok += raw[1] in q.gold_sources or raw[1] in (q.copy_sources or ())
+            continue
+        # Curated pages and older question files retain text-based scoring.
         rule = q.type == "single" and len(q.gold_sources) == 2 and c.endswith(f"-{q.gold_sources[1]}-doc.md")
         if rule or any(n and (n.lower() in body.lower() or n in c) for n in needles):
             ok += 1

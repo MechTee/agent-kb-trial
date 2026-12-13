@@ -14,7 +14,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from itertools import chain
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from .world import Fact, World, date_alias, value_at, week_date
 
@@ -57,9 +57,12 @@ class Question:
     distractors: List[str] = field(default_factory=list)  # competing values, including rejected scene options
     abstention_kind: str = ""
     proposed_values: List[str] = field(default_factory=list)
+    copy_sources: Optional[List[str]] = None  # structural value questions only; copies available at checkpoint
 
     def to_json(self) -> dict:
         row = asdict(self)
+        if self.copy_sources is None:
+            del row["copy_sources"]
         if not self.abstention_kind:
             del row["abstention_kind"], row["proposed_values"]
         return row
@@ -154,6 +157,8 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                      if turn.kind == "proposal" and turn.options for fid in turn.fact_ids}
     split_evidence = set()
     conflict_week = {}
+    context_by_fact = {}
+    copies = defaultdict(list)
     rejected = defaultdict(set)
     rule_source = None
     tentative = []
@@ -167,6 +172,12 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                     rejected[f.attribute].update((option, date_alias(dt.date.fromisoformat(option))))
         for src in world.sources:
             for t in world.scenes[src.id]:
+                if t.kind in ("forward", "near_duplicate"):
+                    copies[t.referents["source"]].append(src)
+                if t.kind in ("terms", "reply"):
+                    context_by_fact[t.fact_ids[0]] = t.referents["source"]
+                if t.kind == "request":
+                    rejected[t.referents["attribute"]].update(t.options)
                 if t.kind == "authority_rule":
                     rule_source = src.id
                 if t.kind == "tentative":
@@ -179,6 +190,12 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                     conflict_week[f.id] = src.week
                 if t.options[0] != f.value:
                     rejected[f.attribute].add(t.options[0])
+
+    def evidence(f):
+        sources = [f.source]
+        if f.id in context_by_fact:
+            sources.append(context_by_fact[f.id])
+        return sources
 
     def q(t, cp, text, gold, aliases=(), sources=(), abstain=False, kind="", proposals=()):
         aliases = list(aliases)
@@ -199,12 +216,12 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             cur = known[-1]
             text = ATTR_TEXT[attr].format(name=name)
             if len(known) == 1 and (structural or len(h) == 1):
-                sources = [cur.source]
+                sources = evidence(cur)
                 if cur.id in conflict_week and conflict_week[cur.id] <= cp:
-                    sources.append(rule_source)
+                    sources.insert(1, rule_source)
                 q("single", cp, text, cur.value, cur.aliases, sources)
             elif len(known) >= 2:
-                q("update", cp, text + " (current value)", cur.value, cur.aliases, [cur.source])
+                q("update", cp, text + " (current value)", cur.value, cur.aliases, evidence(cur))
                 # Preserve a historical split before sampling discards all but one past date.
                 split_history = [f for f in known[:-1] if f.id in split_options] if attr == "go_live" and split_options else []
                 old = r.choice(split_history) if split_history else known[r.randrange(len(known) - 1)]
@@ -213,7 +230,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                     # Ask just before the change, so late minutes can revise the same past answer.
                     nxt = known[known.index(old) + 1]
                     asked = (dt.date.fromisoformat(nxt.date) - dt.timedelta(days=1)).isoformat()
-                q("temporal", cp, f"{text[:-1]} as of {asked}?", old.value, old.aliases, [old.source])
+                q("temporal", cp, f"{text[:-1]} as of {asked}?", old.value, old.aliases, evidence(old))
             # provenance: which document first stated the current value
             first = next(f for f in known if f.value == cur.value)
             q("provenance", cp, f"Which source document first recorded that the answer to \"{text}\" is {cur.value}? Give its id or file.",
@@ -292,6 +309,8 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             need_split = not _prefer(picked, by_cp, uses_split)
         if t == "single" and conflict_week:
             _prefer(picked, by_cp, lambda x: rule_source in x.gold_sources, protect=uses_split)
+        if t == "provenance" and copies:
+            _prefer(picked, by_cp, lambda x: any(s.week <= x.checkpoint for s in copies.get(x.gold, ())))
         if t == "abstention" and tentative:
             def undecided(x):
                 return x.abstention_kind == "undecided"
@@ -302,6 +321,8 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
     r.shuffle(out)
     for i, x in enumerate(sorted(out, key=lambda x: (x.checkpoint, x.type, x.text))):
         x.id = f"Q{i + 1:04d}"
+        if structural and x.type in VALUE_TYPES:
+            x.copy_sources = [s.id for sid in x.gold_sources for s in copies.get(sid, ()) if s.week <= x.checkpoint]
     # A rejected option competes across the attribute, but never enters the ledger.
     alternatives = ({"attribute": attr, "value": v} for attr, values in rejected.items() for v in values)
     return add_distractors(sorted(out, key=lambda x: x.id), chain(world.facts, alternatives))
