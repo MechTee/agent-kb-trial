@@ -95,7 +95,7 @@ def multi_value(q: qmod.Question, a: Dict) -> bool:
 
 
 def citation_support(run_dir: Path, q: qmod.Question, a: Dict) -> Optional[float]:
-    """Share of cited files that exist at the checkpoint and contain the gold value (or are the gold source)."""
+    """Share of checkpoint citations supporting the value, its provenance or the applicable authority rule."""
     cites = [c for c in a.get("citations", []) if isinstance(c, str) and c.strip()]
     if not cites or q.abstain:
         return None
@@ -109,7 +109,10 @@ def citation_support(run_dir: Path, q: qmod.Question, a: Dict) -> Optional[float
         except subprocess.CalledProcessError:
             continue
         needles = q.gold_sources if q.type == "provenance" else [q.gold] + q.aliases
-        if any(n and (n.lower() in body.lower() or n in c) for n in needles):
+        # A contested single lists the binding source first, then the rule
+        # document. Only the latter supports the choice without naming the value.
+        rule = q.type == "single" and len(q.gold_sources) == 2 and c.endswith(f"-{q.gold_sources[1]}-doc.md")
+        if rule or any(n and (n.lower() in body.lower() or n in c) for n in needles):
             ok += 1
     return ok / len(cites)
 

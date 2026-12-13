@@ -80,6 +80,172 @@ class LegacyCorpusTest(unittest.TestCase):
 
 
 class StructuralCorpusTest(unittest.TestCase):
+    def test_authority_rule_is_delivered_even_without_conflicts_or_corrections(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rates = root / "requested.json"
+            rates.write_text('{"late_arrival": 1, "conflicts": 0, "corrections": 0}', encoding="utf-8")
+            corpus = root / "corpus"
+            gen(corpus, "structural", "--rates", rates)
+            meta = load_meta(corpus)
+            rule_source, = [s for s in meta["sources"] if s["title"] == "How we work"]
+            self.assertEqual(rule_source["week"], 1)
+            text = source_text(corpus, rule_source).lower()
+            for rule in ("decision record or confirmed minutes", "signed contract beats chat",
+                         "later correction replaces"):
+                self.assertIn(rule, text)
+            self.assertFalse(any(t["kind"] in ("conflict", "corrects", "reverses")
+                                 for turns in meta["scenes"].values() for t in turns))
+            self.assertTrue(all(f["authority"] for f in rows(corpus / "ledger.jsonl")))
+
+    def test_only_the_final_statement_of_a_decision_binds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rates = root / "requested.json"
+            rates.write_text('{"corrections": 1, "conflicts": 0}', encoding="utf-8")
+            corpus = root / "corpus"
+            gen(corpus, "structural", "--rates", rates)
+            meta = load_meta(corpus)
+            ledger = rows(corpus / "ledger.jsonl")
+            charters = [s for s in meta["sources"] if s["title"].startswith("Project charter:")]
+            self.assertEqual(len(charters), len(meta["projects"]))
+            for charter in charters:
+                text = source_text(corpus, charter)
+                self.assertIn("decision record", text)
+                for attr, label in (("tech_stack", "language"), ("cloud", "hosting")):
+                    original, corrected = re.search(
+                        rf"The {label} for .+? is (.+?)\.\n.+?: Sorry, (.+?), not \1\.", text).groups()
+                    self.assertNotEqual(original, corrected)
+                    if attr == "tech_stack":
+                        self.assertIn(f"Reversing that correction: keep {original}.", text)
+                        expected = original
+                    else:
+                        expected = corrected
+                    fact, = [f for f in ledger if f["source"] == charter["id"] and f["attribute"] == attr]
+                    self.assertEqual((fact["value"], fact["authority"]), (expected, "decision_record"))
+
+    def test_contract_and_record_beat_later_chat_and_meeting_remarks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rates = root / "requested.json"
+            rates.write_text('{"conflicts": 1, "corrections": 1, "late_arrival": 0}', encoding="utf-8")
+            corpus = root / "corpus"
+            gen(corpus, "structural", "--rates", rates, "--questions", 2000)
+            meta = load_meta(corpus)
+            sources = {s["id"]: s for s in meta["sources"]}
+            ledger = rows(corpus / "ledger.jsonl")
+            qs = questions.load(corpus / "questions.jsonl")
+            for project in meta["projects"]:
+                for attr, kind, authority, label in (
+                    ("support_window", "chat", "signed_contract", "support window"),
+                    ("tech_stack", "discussion", "decision_record", "language"),
+                ):
+                    fact, = [f for f in ledger if f["subject"] == f"project:{project}" and f["attribute"] == attr]
+                    self.assertEqual(fact["authority"], authority)
+                    binding = sources[fact["source"]]
+                    text = source_text(corpus, binding)
+                    self.assertIn(authority.replace("_", " "), text.lower())
+                    self.assertIn(fact["value"], text)
+                    other, = [s for s in sources.values() if s["project"] == project and s["kind"] == kind]
+                    self.assertGreater(other["date"], binding["date"])
+                    wrong = re.search(rf"The {label} for {re.escape(project)} is (.+?)\.",
+                                      source_text(corpus, other))[1]
+                    self.assertNotEqual(wrong, fact["value"])
+                    asked = [q for q in qs if q.type == "single" and binding["id"] in q.gold_sources
+                             and q.gold == fact["value"] and q.checkpoint >= other["week"]]
+                    self.assertTrue(asked, (project, attr))
+                    for q in asked:
+                        self.assertTrue(judge.rule_correct(q, {"answer": q.gold}))
+                        self.assertFalse(judge.rule_correct(q, {"answer": f"{wrong}, or possibly {q.gold}"}))
+
+    def test_small_sample_keeps_a_visible_conflict_and_a_split(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp)
+            gen(corpus, "structural", "--weeks", 1, "--projects", 1, "--questions", 12)
+            qs = questions.load(corpus / "questions.jsonl")
+            self.assertTrue(any(("support window" in q.text or "programming language" in q.text)
+                                and q.type == "single" for q in qs))
+            self.assertTrue(any("go-live" in q.text and q.type == "single" for q in qs))
+
+    def test_calibrating_conflicts_and_corrections_preserves_binding_facts_and_arrivals(self):
+        def generate(rate):
+            return world.generate(weeks=6, n_projects=5, difficulty="structural",
+                                  rates={"conflicts": rate, "corrections": rate, "late_arrival": 1})
+
+        plain = generate(0)
+        for rate in (0.01, 1):
+            contested = generate(rate)
+            self.assertEqual(plain.facts, contested.facts)
+            self.assertEqual([s for s in plain.sources if s.facts], [s for s in contested.sources if s.facts])
+
+    def test_multiple_splits_do_not_crowd_out_the_only_conflict_slot(self):
+        w = world.generate(seed=2, weeks=1, n_projects=3, difficulty="structural",
+                           rates={"split_facts": 1, "conflicts": 1})
+        singles = [q.text for q in questions.generate(w, n=12, seed=252) if q.type == "single"]
+        self.assertTrue(any("go-live" in text for text in singles))
+        self.assertTrue(any("programming language" in text or "support window" in text for text in singles))
+
+    def test_split_moves_to_earlier_checkpoint_to_leave_room_for_conflict(self):
+        w = world.generate(seed=2, weeks=2, n_projects=1, difficulty="structural", rates={"late_arrival": 0})
+        qs = questions.generate(w, n=12, checkpoints=(1, 2), seed=8)
+        early, late = [q for q in qs if q.type == "single"]
+        self.assertEqual((early.checkpoint, late.checkpoint), (1, 2))
+        self.assertIn("go-live", early.text)
+        self.assertRegex(late.text, "programming language|support window")
+
+    def test_rejected_chat_term_competes_across_projects(self):
+        w = world.generate(seed=8, weeks=2, n_projects=2, difficulty="structural",
+                           rates={"conflicts": 1, "late_arrival": 0})
+        q = next(q for q in questions.generate(w, checkpoints=(2,)) if q.type == "single"
+                 and "support window for the fraud scoring project" in q.text)
+        self.assertEqual(q.gold, "weekends only")
+        self.assertNotIn("business hours", {f.value for f in w.facts})
+        other = next(s for s in w.sources if s.project == "supply forecast" and s.kind == "chat")
+        self.assertEqual(w.scenes[other.id][0].options, ["business hours"])
+        hedge = {"answer": "business hours, or possibly weekends only"}
+        self.assertFalse(judge.rule_correct(q, hedge))
+        self.assertTrue(judge.multi_value(q, hedge))
+        self.assertFalse(judge.multi_value(q, {"answer": q.gold}))
+
+    def test_authority_rule_supports_only_visible_conflicts_at_the_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus, run = root / "corpus", root / "run"
+            rates = root / "rates.json"
+            rates.write_text('{"late_arrival": 0}', encoding="utf-8")
+            gen(corpus, "structural", "--weeks", 2, "--projects", 1, "--questions", 500,
+                "--checkpoints", "1,2", "--rates", rates)
+            cli("build", "--corpus", corpus, "--arm", "R0", "--harness", "fake", "--run-dir", run,
+                "--checkpoints", "1,2")
+            sources = load_meta(corpus)["sources"]
+            rule = next(s["id"] for s in sources if s["title"] == "How we work")
+            contract = next(s["id"] for s in sources if s["kind"] == "contract")
+            intro = next(s["id"] for s in sources if s["title"].startswith("Introduction:"))
+
+            def cite(sid):
+                return next((corpus / "sources").rglob(f"*-{sid}-*.md")).relative_to(corpus).as_posix()
+
+            qs = questions.load(corpus / "questions.jsonl")
+            term, = [q for q in qs if q.type == "single" and "support window" in q.text]
+            self.assertEqual(term.gold_sources, [contract, rule])
+            self.assertEqual(judge.citation_support(run, term, {"citations": [cite(contract), cite(rule)]}), 1)
+            self.assertEqual(judge.citation_support(run, term, {"citations": [cite(contract), cite(intro)]}), 0.5)
+            early, late = [q for q in qs if q.type == "single" and "programming language" in q.text]
+            self.assertNotIn(rule, early.gold_sources)
+            self.assertIn(rule, late.gold_sources)
+            self.assertEqual(judge.citation_support(run, early, {"citations": [cite(rule)]}), 0)
+            provenance, = [q for q in qs if q.type == "provenance" and "support window" in q.text]
+            self.assertEqual((provenance.gold, provenance.gold_sources), (contract, [contract]))
+
+    def test_early_chat_cannot_supply_a_late_contract_term(self):
+        w = world.generate(seed=1, weeks=6, n_projects=1, difficulty="structural", rates={"late_arrival": 1})
+        chat, = [s for s in w.sources if s.project and s.kind == "chat"]
+        contract, = [s for s in w.sources if s.kind == "contract"]
+        self.assertLess(chat.week, contract.week)
+        qs = questions.generate(w, checkpoints=(chat.week, contract.week))
+        terms = [(q.checkpoint, q.gold_sources[0]) for q in qs if q.type == "single" and "support window" in q.text]
+        self.assertEqual(terms, [(contract.week, contract.id)])
+
     def test_arrival_rate_moves_files_and_knowledge_not_events(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -271,7 +437,8 @@ class StructuralCorpusTest(unittest.TestCase):
             corpus, regenerated, minimal = (root / name for name in ("all", "again", "minimal"))
             gen(corpus, "structural", "--rates", rates)
             saved = corpus / "rates.json"
-            self.assertEqual(json.loads(saved.read_text(encoding="utf-8")), {"split_facts": 1, "late_arrival": 0.2})
+            self.assertEqual(json.loads(saved.read_text(encoding="utf-8")),
+                             {"split_facts": 1, "late_arrival": 0.2, "conflicts": 0.2, "corrections": 0.2})
             gen(regenerated, "structural", "--rates", saved)
             self.assertEqual(corpus_files(corpus), corpus_files(regenerated))
 
@@ -485,6 +652,8 @@ class StructuralCorpusTest(unittest.TestCase):
                 ('{"late_arrival": -0.1}', "between 0 and 1"),
                 ('{"late_arrival": 1.1}', "between 0 and 1"),
                 ('{"late_arrival": true}', "must be a number"),
+                ('{"conflicts": 1.1}', "between 0 and 1"),
+                ('{"corrections": -0.1}', "between 0 and 1"),
             ):
                 with self.subTest(content=content):
                     rates.write_text(content, encoding="utf-8")

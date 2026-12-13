@@ -44,7 +44,10 @@ START = dt.date(2026, 1, 5)  # a Monday
 
 _ACTION_TASKS = ["send the estimate", "update the test plan", "book the workshop", "review the contract",
                  "fix the build", "draft the cutover plan", "clarify the data model"]
-_DEFAULT_RATES = {"split_facts": 0.35, "late_arrival": 0.20}
+_DEFAULT_RATES = {"split_facts": 0.35, "late_arrival": 0.20, "conflicts": 0.20, "corrections": 0.20}
+_SUPPORT_WINDOWS = ["weekday mornings", "weekends only", "business hours", "around the clock"]
+_AUTHORITY = {"doc": "decision_record", "decision": "decision_record", "meeting": "confirmed_minutes",
+              "contract": "signed_contract"}
 _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
            "September", "October", "November", "December")
 
@@ -83,6 +86,7 @@ class Fact:
     source: str            # source document id
     supersedes: Optional[str] = None
     aliases: List[str] = field(default_factory=list)
+    authority: Optional[str] = None  # absent from legacy ledger rows
 
 
 @dataclass
@@ -90,7 +94,7 @@ class Source:
     id: str
     week: int              # arrival week
     date: str              # event date
-    kind: str              # meeting | email | chat | decision | doc
+    kind: str              # meeting | email | chat | decision | doc | contract | discussion
     title: str
     project: Optional[str]
     people: List[str]
@@ -124,17 +128,19 @@ class World:
 
     def to_json(self) -> dict:
         d = asdict(self)
+        for row in d["facts"]:
+            if row["authority"] is None:
+                del row["authority"]
         if self.difficulty != "structural":
             del d["scenes"], d["rates"]
         return d
 
     def save(self, out: Path) -> None:
         out.mkdir(parents=True, exist_ok=True)
-        with open(out / "ledger.jsonl", "w", encoding="utf-8") as f:
-            for fact in self.facts:
-                f.write(json.dumps(asdict(fact), ensure_ascii=True) + "\n")
         meta = self.to_json()
-        del meta["facts"]
+        with open(out / "ledger.jsonl", "w", encoding="utf-8") as f:
+            for row in meta.pop("facts"):
+                f.write(json.dumps(row, ensure_ascii=True) + "\n")
         if self.difficulty == "structural":
             rates = meta.pop("rates")
             (out / "rates.json").write_text(json.dumps(rates, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -188,13 +194,15 @@ class _Builder:
         self.current: Dict[tuple, Fact] = {}
         self.n_fact = 0
         self.n_src = 0
+        self.statements: Dict[str, List[Turn]] = {}
 
     # -- primitives -------------------------------------------------------
-    def source(self, week: int, kind: str, title: str, project: Optional[str], people: List[str], weekday: int) -> Source:
+    def source(self, week: int, kind: str, title: str, project: Optional[str], people: List[str], weekday: int,
+               *, kickoff: bool = False) -> Source:
         self.n_src += 1
         d = week_date(week, weekday).isoformat()
         arrival = week
-        if self.arrival_rng and week < self.weeks:
+        if self.arrival_rng and not kickoff and week < self.weeks:
             # Always draw both so raising the rate doesn't reschedule existing late sources.
             late = self.arrival_rng.random() < self.rates["late_arrival"]
             lag = self.arrival_rng.randint(1, 3)
@@ -209,6 +217,8 @@ class _Builder:
         self.n_fact += 1
         f = Fact(id=f"F{self.n_fact:05d}", week=src.week, date=src.date, subject=subject,
                  attribute=attribute, value=value, source=src.id, aliases=aliases or [])
+        if self.difficulty == "structural":
+            f.authority = _AUTHORITY.get(src.kind, src.kind)
         self.facts.append(f)
         self._record(f)
         src.facts.append(f.id)
@@ -232,16 +242,30 @@ class _Builder:
         r = self.r
         projects = list(self.projects)
         structural = self.difficulty == "structural"
+        if structural:
+            revision_rng = random.Random(self.seed * 65539 + 29)
+            corrected = self._selected(revision_rng, "corrections")
         # Week 1: kickoff docs establish stable facts for every project.
         for i, p in enumerate(projects):
             members = self.team(4)
             # Structural syncs come after their charters, including in the first week.
             week, weekday = (1, 0) if structural else (1 + i % 2, i % 5)
             src = self.source(week, "doc", f"Project charter: {p}", p, members, weekday=weekday)
+            if structural:
+                src.title += " (decision record)"
             self.fact(src, f"project:{p}", "client", self.projects[p]["client"])
             self.fact(src, f"project:{p}", "owner", members[0])
-            self.fact(src, f"project:{p}", "tech_stack", r.choice(TECH))
-            self.fact(src, f"project:{p}", "cloud", r.choice(CLOUD))
+            for attr, choices in (("tech_stack", TECH), ("cloud", CLOUD)):
+                value = r.choice(choices)
+                if structural and p in corrected:
+                    # Vary the path to the decision without changing the underlying world.
+                    other = revision_rng.choice([v for v in choices if v != value])
+                    if attr == "tech_stack":
+                        self._statement(src, attr, value, correction=other, reverse=True)
+                    else:
+                        self._statement(src, attr, other, correction=value)
+                else:
+                    self.fact(src, f"project:{p}", attr, value)
             go = week_date(r.randint(14, 30), 4)
             self._go_live(src, p, go)
             self.fact(src, f"project:{p}", "status", "active")
@@ -267,6 +291,8 @@ class _Builder:
                     attendees.insert(0, owner)
                 weekday = r.randint(1 if structural else 0, 4)
                 src = self.source(week, "meeting", f"{p} weekly sync", p, attendees, weekday=weekday)
+                if structural:
+                    src.title = "Confirmed minutes: " + src.title
                 roll = r.random()
                 if roll < 0.18 and week > 3:
                     go = week_date(min(self.weeks + 8, week + r.randint(6, 20)), 4)
@@ -315,6 +341,7 @@ class _Builder:
                     self.fact(src, f"project:{p}", "status", "done", aliases=["closed"])
 
         if structural:
+            self._authority_sources()
             # Person notes within a week are not necessarily generated in event order.
             self.current.clear()
             for f in sorted(self.facts, key=lambda f: (f.date, f.id)):
@@ -348,6 +375,63 @@ class _Builder:
                 self.last_closure_arrival[key] = max(prior, src.week)
 
     # -- structural mode ----------------------------------------------------
+    def _selected(self, rng: random.Random, feature: str) -> set:
+        rate = self.rates[feature]
+        draws = {p: rng.random() for p in self.projects}
+        selected = {p for p, draw in draws.items() if draw < rate}
+        if rate and not selected:
+            selected.add(min(draws, key=draws.get))
+        return selected
+
+    def _statement(self, src: Source, attr: str, value: str, correction: Optional[str] = None,
+                   reverse: bool = False) -> None:
+        """Resolve a contested term before it can enter any ledger history."""
+        subject = f"project:{src.project}"
+        previous = self.current.get((subject, attr))
+        speaker = src.people[0]
+        if src.kind == "discussion" or (src.kind == "chat" and previous.authority == "signed_contract"):
+            self.statements[src.id] = [Turn(speaker, "conflict", referents={"fact": previous.id}, options=[value])]
+            return
+        if correction is None:
+            self.fact(src, subject, attr, value)
+            return
+
+        turns = self.statements.setdefault(src.id, [])
+        first = len(turns)
+        turns.append(Turn(speaker, "claim", options=[value]))
+        turns.append(Turn(speaker, "corrects", referents={"turn": first}, options=[correction]))
+        if reverse:
+            turns.append(Turn(speaker, "reverses", referents={"turn": first + 1}, options=[value]))
+        # Only the last turn establishes a fact; earlier versions remain visible in the scene.
+        fact = self.fact(src, subject, attr, turns[-1].options[0])
+        for index in range(first, len(turns) - 1):
+            turns[index].referents["fact"] = fact.id
+        turns[-1].fact_ids.append(fact.id)
+
+    def _authority_sources(self) -> None:
+        rule = self.source(1, "doc", "How we work", None, [next(iter(self.people))], weekday=0, kickoff=True)
+        self.statements[rule.id] = [Turn(rule.people[0], "authority_rule")]
+        rng = random.Random(self.seed * 65543 + 31)
+        conflicts = self._selected(rng, "conflicts")
+        week = min(2, self.weeks)
+        # Issue every contract before adding optional sources: their ids and arrivals
+        # must not depend on how many other projects have conflicting statements.
+        remarks = []
+        for p, project in self.projects.items():
+            people = project["members"].split(", ")[:2]
+            contract = self.source(week, "contract", f"Signed contract: {p}", p, people, weekday=0)
+            support, alternative = rng.sample(_SUPPORT_WINDOWS, 2)
+            self._statement(contract, "support_window", support)
+            language = self.current[(f"project:{p}", "tech_stack")].value
+            other = rng.choice([v for v in TECH if v != language])
+            if p in conflicts:
+                remarks.append((p, people, alternative, other))
+        for p, people, alternative, other in remarks:
+            chat = self.source(week, "chat", f"Support rota: {p}", p, people, weekday=2)
+            self._statement(chat, "support_window", alternative)
+            meeting = self.source(week, "discussion", f"Unconfirmed meeting notes: {p}", p, people, weekday=3)
+            self._statement(meeting, "tech_stack", other)
+
     def _scenes(self) -> Dict[str, List[Turn]]:
         rate = self.rates["split_facts"]
         candidates = [f for f in self.facts if f.attribute == "go_live"]
@@ -359,9 +443,12 @@ class _Builder:
         scenes = {}
         for src in self.sources:
             speaker = src.people[0]
-            turns = []
+            turns = self.statements.get(src.id, [])
+            established = {fid for turn in turns for fid in turn.fact_ids}
             opened_here = {facts[fid].value for fid in src.facts if facts[fid].attribute == "item"}
             for fid in src.facts:
+                if fid in established:
+                    continue
                 f = facts[fid]
                 if fid in split:
                     date = dt.date.fromisoformat(f.value)

@@ -44,6 +44,8 @@ def _say(f: Fact, world: World) -> str:
             return f"{v} owns the {name} project from now on." if f.supersedes else f"{v} is the owner of the {name} project."
         if a == "tech_stack":
             return f"For {name} we build in {v}."
+        if a == "support_window":
+            return f"The support window for {name} is {v}."
         if a == "cloud":
             return f"{name} will run on {v}." if not f.supersedes else f"We are moving {name} to {v}."
         if a == "go_live":
@@ -172,8 +174,10 @@ class _Hard:
 
 def _scene(src: Source, world: World, facts: Dict[str, Fact]) -> str:
     lines = [f"# {src.title}", "", f"Date: {src.date}  "]
-    if src.kind == "meeting":
+    if src.kind in ("meeting", "discussion"):
         lines.extend([f"Attendees: {', '.join(src.people)}", "", "## Transcript"])
+    elif src.kind == "contract":
+        lines.extend([f"Signed by: {', '.join(src.people)}", "", "## Service terms"])
     elif src.kind in ("email", "chat"):
         lines.extend([f"From: {src.people[0]}  ", f"To: {', '.join(src.people[1:])}"])
     else:
@@ -181,7 +185,20 @@ def _scene(src: Source, world: World, facts: Dict[str, Fact]) -> str:
     lines.append("")
     turns = world.scenes[src.id]
     for i, t in enumerate(turns):
-        if t.kind == "topic":
+        if t.kind == "authority_rule":
+            text = ("A decision binds only in a decision record or confirmed minutes. "
+                    "A signed contract beats chat. A later correction replaces the earlier statement. "
+                    "If we reverse a correction, the original value stands.")
+        elif t.kind in ("claim", "conflict"):
+            attr = facts[t.referents["fact"]].attribute
+            label = {"support_window": "support window", "tech_stack": "language", "cloud": "hosting"}[attr]
+            text = f"The {label} for {src.project} is {t.options[0]}."
+        elif t.kind == "corrects":
+            previous = turns[t.referents["turn"]]
+            text = f"Sorry, {t.options[0]}, not {previous.options[0]}."
+        elif t.kind == "reverses":
+            text = f"Reversing that correction: keep {t.options[0]}."
+        elif t.kind == "topic":
             project = t.referents["subject"].split(":", 1)[1]
             verb = "revisit" if facts[t.fact_ids[0]].supersedes else "settle"
             text = f"We need to {verb} when {project} goes live."
