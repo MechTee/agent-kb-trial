@@ -58,10 +58,11 @@ class Question:
     abstention_kind: str = ""
     proposed_values: List[str] = field(default_factory=list)
 
-    def abstention_metadata(self) -> dict:
+    def to_json(self) -> dict:
+        row = asdict(self)
         if not self.abstention_kind:
-            return {}
-        return {"abstention_kind": self.abstention_kind, "proposed_values": self.proposed_values}
+            del row["abstention_kind"], row["proposed_values"]
+        return row
 
 
 VALUE_TYPES = ("single", "multi_hop", "temporal", "update")  # the gold is one value of a ledger attribute
@@ -262,7 +263,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             if src.week <= cp:
                 ref = turn.referents
                 name = ref["subject"].split(":", 1)[1]
-                q("abstention", cp, ATTR_TEXT[ref["attribute"]].format(name=name), "not decided",
+                q("abstention", cp, ATTR_TEXT[ref["attribute"]].format(name=name), "not in the knowledge base",
                   sources=[src.id], abstain=True, kind="undecided", proposals=turn.options)
 
     # Prefer one question about a split fact without changing the mix or checkpoint counts.
@@ -309,10 +310,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
 def save(qs: List[Question], path: Path) -> None:
     with open(path, "w", encoding="utf-8") as f:
         for x in qs:
-            row = asdict(x)
-            if not x.abstention_kind:
-                del row["abstention_kind"], row["proposed_values"]
-            f.write(json.dumps(row, ensure_ascii=True) + "\n")
+            f.write(json.dumps(x.to_json(), ensure_ascii=True) + "\n")
 
 
 def load(path: Path) -> List[Question]:

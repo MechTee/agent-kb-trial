@@ -97,6 +97,22 @@ class JudgeTest(unittest.TestCase):
         for q in qs:
             self.assertEqual(set(q.distractors), clouds - {q.gold})
 
+    def test_external_judge_gets_undecided_context_only_for_that_kind(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prompt = Path(tmp) / "prompt"
+            capture = "import sys; from pathlib import Path; Path(sys.argv[1]).write_text(sys.stdin.read())"
+            cmd = shlex.join([sys.executable, "-c", capture, str(prompt)])
+            q = self.q(type="abstention", gold="not in the knowledge base", abstain=True,
+                       abstention_kind="undecided", proposed_values=["Friday"])
+            judge.llm_correct(q, {"answer": "not in the knowledge base", "abstain": True}, cmd)
+            gold = prompt.read_text().split("Gold answer: ")[1].splitlines()[0]
+            self.assertIn("Friday", gold)
+            self.assertIn("abstention", gold)
+            self.assertIn("not decided", gold)
+            self.assertNotIn("not in the knowledge base", gold)
+            judge.llm_correct(self.q(), {"answer": "Helix Pharma"}, cmd)
+            self.assertIn("Gold answer: Helix Pharma\n", prompt.read_text())
+
     def test_parse_answer_formats(self):
         line = '{"answer": "Kotlin", "citations": ["a.md"], "abstain": false}'
         self.assertEqual(parse_answer("blah\n" + line)["answer"], "Kotlin")

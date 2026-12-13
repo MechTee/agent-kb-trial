@@ -65,8 +65,8 @@ Pass `--rates FILE` to change the defaults, e.g. `{"split_facts": 0.5, "late_arr
   and an unconfirmed meeting remark against a charter decision. Corrections change one charter term and
   reverse a change to another.
 - `tentative_statements` defaults to `0.20` per project and accepts `0` to `1` inclusive.
-  Each positive rate selects at least one project. Charters give a day for one review, leave another
-  unmentioned and, on selected projects, discuss a possible day for a third without deciding it.
+  Each positive rate selects at least one project. Charters give a day for one of three reviews.
+  Selected projects discuss a possible day for a second without deciding it. The rest go unmentioned.
 
 Structural abstentions distinguish `never_mentioned` from `undecided`. The latter keep the proposed
 values in the question file and audit sheet, not the ledger. The rule judge accepts abstention, an

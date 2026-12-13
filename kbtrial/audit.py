@@ -49,7 +49,8 @@ def write_sheet(run_dir: Path, qfile: Path, harness: str, fraction: float = FRAC
         q, a = qs[r["qid"]], answers[r["qid"]]
         rows.append({"qid": r["qid"], "run": r.get("run"), "harness": harness, "condition": condition, "arm": r.get("arm"), "type": r.get("type"), "reasons": reasons,
                      "question": q.text, "gold": q.gold, "aliases": q.aliases, "answer": a.get("answer"),
-                     **q.abstention_metadata(),
+                     **({"abstention_kind": q.abstention_kind, "proposed_values": q.proposed_values}
+                        if q.abstention_kind else {}),
                      "abstain": bool(a.get("abstain")), "citations": a.get("citations", []),
                      "correct_rule": r.get("correct_rule"), "correct_llm": r.get("correct_llm"),
                      "human": done.get(r["qid"])})

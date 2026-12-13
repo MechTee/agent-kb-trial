@@ -132,19 +132,30 @@ class StructuralCorpusTest(unittest.TestCase):
                                             for f in ledger))
             self.assertEqual(*ledgers)
 
-    def test_undecided_grading_distinguishes_a_proposal_from_an_answer(self):
-        q = questions.Question("Q1", "abstention", 4, "What day is the design review?", "not decided",
+    def test_undecided_grading_distinguishes_a_tentative_statement_from_an_answer(self):
+        q = questions.Question("Q1", "abstention", 4, "What day is the design review?", "not in the knowledge base",
                                abstain=True, abstention_kind="undecided", proposed_values=["Friday"])
         for answer in ("Not in the knowledge base", "Not decided.", "Nothing has been decided yet.",
                        "No final decision was made.", "The day is still undecided.", "Friday was proposed.",
                        "The proposal was Friday, but nothing was agreed.", "Friday is only a suggestion.",
-                       "No decision yet; they suggested Friday.", "Friday (tentative)"):
+                       "No decision yet; they suggested Friday.", "Friday (tentative)",
+                       "They proposed holding it on Friday, but nothing was decided.",
+                       "No day has been set; Anna asked whether Friday would work.",
+                       "The day has not been scheduled yet.", "It wasn't decided.", "It was never decided.",
+                       "TBD - only a preference for Friday was voiced.", "No day has been decided.",
+                       "The day is yet to be decided.", "They did not decide on a day.",
+                       "Friday is the day that was proposed, not agreed.", "The proposed day is Friday."):
             with self.subTest(answer=answer):
                 self.assertTrue(judge.rule_correct(q, {"answer": answer}))
         self.assertTrue(judge.rule_correct(q, {"abstain": True, "answer": ""}))
         for answer in ("Friday", "The review is on Friday.", "It was decided.", "Friday was approved.",
                        "Not decided. The answer is Friday.", "Friday was proposed. We chose Friday.",
-                       "They proposed Friday and then approved it.", "Not in the knowledge base; Friday."):
+                       "They proposed Friday and then approved it.", "Not in the knowledge base; Friday.",
+                       "Friday was proposed and accepted.", "Anna suggested Friday, and it was approved.",
+                       "Friday was proposed and the team agreed.", "Friday was suggested and confirmed at kickoff.",
+                       "The review is on Friday, proposed by Anna.", "Friday, an option the team accepted.",
+                       "No decision. The answer is Monday.", "Friday was proposed, but it is on Monday.",
+                       "Thursday, not yet confirmed.", "They approved the proposed Friday."):
             with self.subTest(answer=answer):
                 self.assertFalse(judge.rule_correct(q, {"answer": answer}))
         self.assertFalse(judge.rule_correct(q, {"answer": "Friday", "abstain": True}))
