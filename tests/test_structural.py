@@ -185,14 +185,66 @@ class StructuralCorpusTest(unittest.TestCase):
         self.assertTrue(any("go-live" in text for text in singles))
         self.assertTrue(any("programming language" in text or "support window" in text for text in singles))
 
+    def test_split_moves_to_earlier_checkpoint_to_leave_room_for_conflict(self):
+        w = world.generate(seed=2, weeks=2, n_projects=1, difficulty="structural", rates={"late_arrival": 0})
+        qs = questions.generate(w, n=12, checkpoints=(1, 2), seed=8)
+        early, late = [q for q in qs if q.type == "single"]
+        self.assertEqual((early.checkpoint, late.checkpoint), (1, 2))
+        self.assertIn("go-live", early.text)
+        self.assertRegex(late.text, "programming language|support window")
+
+    def test_rejected_chat_term_competes_across_projects(self):
+        w = world.generate(seed=8, weeks=2, n_projects=2, difficulty="structural",
+                           rates={"conflicts": 1, "late_arrival": 0})
+        q = next(q for q in questions.generate(w, checkpoints=(2,)) if q.type == "single"
+                 and "support window for the fraud scoring project" in q.text)
+        self.assertEqual(q.gold, "weekends only")
+        self.assertNotIn("business hours", {f.value for f in w.facts})
+        other = next(s for s in w.sources if s.project == "supply forecast" and s.kind == "chat")
+        self.assertEqual(w.scenes[other.id][0].options, ["business hours"])
+        hedge = {"answer": "business hours, or possibly weekends only"}
+        self.assertFalse(judge.rule_correct(q, hedge))
+        self.assertTrue(judge.multi_value(q, hedge))
+        self.assertFalse(judge.multi_value(q, {"answer": q.gold}))
+
+    def test_authority_rule_supports_only_visible_conflicts_at_the_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus, run = root / "corpus", root / "run"
+            rates = root / "rates.json"
+            rates.write_text('{"late_arrival": 0}', encoding="utf-8")
+            gen(corpus, "structural", "--weeks", 2, "--projects", 1, "--questions", 500,
+                "--checkpoints", "1,2", "--rates", rates)
+            cli("build", "--corpus", corpus, "--arm", "R0", "--harness", "fake", "--run-dir", run,
+                "--checkpoints", "1,2")
+            sources = load_meta(corpus)["sources"]
+            rule = next(s["id"] for s in sources if s["title"] == "How we work")
+            contract = next(s["id"] for s in sources if s["kind"] == "contract")
+            intro = next(s["id"] for s in sources if s["title"].startswith("Introduction:"))
+
+            def cite(sid):
+                return next((corpus / "sources").rglob(f"*-{sid}-*.md")).relative_to(corpus).as_posix()
+
+            qs = questions.load(corpus / "questions.jsonl")
+            term, = [q for q in qs if q.type == "single" and "support window" in q.text]
+            self.assertEqual(term.gold_sources, [contract, rule])
+            self.assertEqual(judge.citation_support(run, term, {"citations": [cite(contract), cite(rule)]}), 1)
+            self.assertEqual(judge.citation_support(run, term, {"citations": [cite(contract), cite(intro)]}), 0.5)
+            early, late = [q for q in qs if q.type == "single" and "programming language" in q.text]
+            self.assertNotIn(rule, early.gold_sources)
+            self.assertIn(rule, late.gold_sources)
+            self.assertEqual(judge.citation_support(run, early, {"citations": [cite(rule)]}), 0)
+            provenance, = [q for q in qs if q.type == "provenance" and "support window" in q.text]
+            self.assertEqual((provenance.gold, provenance.gold_sources), (contract, [contract]))
+
     def test_early_chat_cannot_supply_a_late_contract_term(self):
         w = world.generate(seed=1, weeks=6, n_projects=1, difficulty="structural", rates={"late_arrival": 1})
         chat, = [s for s in w.sources if s.project and s.kind == "chat"]
         contract, = [s for s in w.sources if s.kind == "contract"]
         self.assertLess(chat.week, contract.week)
         qs = questions.generate(w, checkpoints=(chat.week, contract.week))
-        terms = [(q.checkpoint, q.gold_sources) for q in qs if q.type == "single" and "support window" in q.text]
-        self.assertEqual(terms, [(contract.week, [contract.id])])
+        terms = [(q.checkpoint, q.gold_sources[0]) for q in qs if q.type == "single" and "support window" in q.text]
+        self.assertEqual(terms, [(contract.week, contract.id)])
 
     def test_arrival_rate_moves_files_and_knowledge_not_events(self):
         with tempfile.TemporaryDirectory() as tmp:

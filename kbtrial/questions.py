@@ -12,6 +12,7 @@ import json
 import random
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
+from itertools import chain
 from pathlib import Path
 from typing import Dict, List
 
@@ -105,15 +106,31 @@ def _prefer(picked, by_cp, matches, protect=None):
     if any(map(matches, picked)):
         return True
     sole = protect and sum(map(protect, picked)) == 1
-    for i, x in enumerate(picked):
-        if sole and protect(x):
-            continue
-        pool = by_cp[x.checkpoint]
-        for j, candidate in enumerate(pool):
-            if matches(candidate):
-                picked[i], pool[j] = candidate, x
-                return True
-    return False
+
+    def replace_one(predicate, skip):
+        for i, x in enumerate(picked):
+            if i == skip:
+                continue
+            pool = by_cp[x.checkpoint]
+            for j, candidate in enumerate(pool):
+                if predicate(candidate):
+                    picked[i], pool[j] = candidate, x
+                    return True
+        return False
+
+    slot = next(i for i, x in enumerate(picked) if protect(x)) if sole else None
+    if replace_one(matches, skip=slot):
+        return True
+    if slot is None:
+        return False
+    # The only eligible conflict slot may hold our only split. Move the
+    # split to another slot first, keeping both checkpoint quotas intact.
+    pool = by_cp[picked[slot].checkpoint]
+    candidate = next((x for x in pool if matches(x)), None)
+    if candidate is None or not replace_one(protect, skip=slot):
+        return False
+    picked[slot] = candidate
+    return True
 
 
 def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0) -> List[Question]:
@@ -129,7 +146,7 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
     split_evidence = set()
     conflict_week = {}
     rejected = defaultdict(set)
-    evidence = {}
+    rule_source = None
     if structural:
         facts = {f.id: f for f in world.facts}
         for fid, options in split_options.items():
@@ -137,21 +154,18 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             split_evidence.add((f.source, f.value))
             for option in options:
                 if option != f.value:
-                    rejected[f.subject, f.attribute].update((option, date_alias(dt.date.fromisoformat(option))))
+                    rejected[f.attribute].update((option, date_alias(dt.date.fromisoformat(option))))
         for src in world.sources:
             for t in world.scenes[src.id]:
+                if t.kind == "authority_rule":
+                    rule_source = src.id
                 if "fact" not in t.referents:
                     continue
                 f = facts[t.referents["fact"]]
                 if t.kind == "conflict":
                     conflict_week[f.id] = src.week
                 if t.options[0] != f.value:
-                    rejected[f.subject, f.attribute].add(t.options[0])
-        for key in rejected:
-            for f in hist[key]:
-                evidence[f.source, f.value] = key
-
-    contested = set()
+                    rejected[f.attribute].add(t.options[0])
 
     def q(t, cp, text, gold, aliases=(), sources=(), abstain=False):
         aliases = list(aliases)
@@ -171,9 +185,10 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
             cur = known[-1]
             text = ATTR_TEXT[attr].format(name=name)
             if len(known) == 1 and (structural or len(h) == 1):
-                q("single", cp, text, cur.value, cur.aliases, [cur.source])
+                sources = [cur.source]
                 if cur.id in conflict_week and conflict_week[cur.id] <= cp:
-                    contested.add((cp, cur.source, cur.value))
+                    sources.append(rule_source)
+                q("single", cp, text, cur.value, cur.aliases, sources)
             elif len(known) >= 2:
                 q("update", cp, text + " (current value)", cur.value, cur.aliases, [cur.source])
                 # Preserve a historical split before sampling discards all but one past date.
@@ -251,27 +266,15 @@ def generate(world: World, n: int = 300, checkpoints=(4, 12, 26), seed: int = 0)
                     picked.append(by_cp[cp].pop())
         if need_split and t in VALUE_TYPES:
             need_split = not _prefer(picked, by_cp, uses_split)
-        if t == "single" and contested:
-            # Keep a question where the later, weaker statement has actually arrived.
-            def disputed(x):
-                return (x.checkpoint, x.gold_sources[0], x.gold) in contested
-
-            _prefer(picked, by_cp, disputed, protect=uses_split)
+        if t == "single" and conflict_week:
+            _prefer(picked, by_cp, lambda x: rule_source in x.gold_sources, protect=uses_split)
         out.extend(picked)
     r.shuffle(out)
     for i, x in enumerate(sorted(out, key=lambda x: (x.checkpoint, x.type, x.text))):
         x.id = f"Q{i + 1:04d}"
-    result = add_distractors(sorted(out, key=lambda x: x.id), world.facts)
-    # A rejected option is evidence of a competing answer, never a ledger fact.
-    if rejected:
-        for x in result:
-            if x.type in VALUE_TYPES:
-                for sid in x.gold_sources:
-                    key = evidence.get((sid, x.gold))
-                    if key in rejected:
-                        competitors = rejected[key].difference(x.aliases, {x.gold})
-                        x.distractors = sorted(competitors.union(x.distractors))
-    return result
+    # A rejected option competes across the attribute, but never enters the ledger.
+    alternatives = ({"attribute": attr, "value": v} for attr, values in rejected.items() for v in values)
+    return add_distractors(sorted(out, key=lambda x: x.id), chain(world.facts, alternatives))
 
 
 def save(qs: List[Question], path: Path) -> None:
