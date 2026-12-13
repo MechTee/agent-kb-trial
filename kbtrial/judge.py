@@ -67,7 +67,13 @@ _NO_DECISION = re.compile(
     rf"no (?:final )?{_SETTLED} (?:review )?(?:day|date|schedule)|"
     rf"(?:no (?:review )?(?:day|date|schedule)|nothing) (?:(?:has|had) been |was |is )?{_SETTLED}|"
     rf"(?:not|never|wasn t|isn t|hasn t) (?:yet )?(?:been )?(?:yet )?(?:{_SETTLED}|decide|agree))\b")
-_DECISION = re.compile(rf"\b(?:{_SETTLED}|chose|picked|will be held|go with)\b")
+# Adoption may be a predicate rather than a decision verb: "is now the review day".
+# A relative clause can instead qualify the day itself ("the day that was proposed").
+_DECISION = re.compile(
+    rf"\b(?:{_SETTLED}|chose|picked|will be held|go with|"
+    r"(?:is|was|became|remains|will be) (?:now |still )?(?:final|on the calendar|"
+    r"(?:the|our) (?:actual |final )?(?:review )?(?:day|date|answer)"
+    r"(?! (?:that )?(?:was |we )?(?:proposed|suggested|discussed))))\b")
 _WEEKDAY = re.compile(r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
 _PROPOSAL_BEFORE = re.compile(
     r"\b(?:proposed|suggested|considered|discussed|floated|tentatively|whether|preference|"

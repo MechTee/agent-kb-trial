@@ -161,7 +161,9 @@ class StructuralCorpusTest(unittest.TestCase):
                        "The review is on Friday, proposed by Anna.", "Friday, an option the team accepted.",
                        "No decision. The answer is Monday.", "Friday was proposed, but it is on Monday.",
                        "Thursday, not yet confirmed.", "They approved the proposed Friday.",
-                       "No review day had been set, but the proposed Friday was approved."):
+                       "No review day had been set, but the proposed Friday was approved.",
+                       "Friday was proposed and is now the review day.", "The proposed Friday is the review day.",
+                       "They suggested Friday. It became our review date.", "Friday was proposed and is final."):
             with self.subTest(answer=answer):
                 self.assertFalse(judge.rule_correct(q, {"answer": answer}))
         self.assertFalse(judge.rule_correct(q, {"answer": "Friday", "abstain": True}))
