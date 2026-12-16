@@ -47,7 +47,8 @@ _ACTION_TASKS = ["send the estimate", "update the test plan", "book the workshop
                  "fix the build", "draft the cutover plan", "clarify the data model"]
 _DEFAULT_RATES = {"split_facts": 0.35, "late_arrival": 0.20, "conflicts": 0.20, "corrections": 0.20,
                   "tentative_statements": 0.20, "implicit_linking": 0.20, "multi_project_meetings": 0.20,
-                  "threads": 0.20, "duplicates": 0.20}
+                  "threads": 0.20, "duplicates": 0.20, "shared_names": 0.20, "reworded_questions": 0.20}
+_CONTACT_FIRST = ["Ayla", "Carlo", "Doris", "Elias", "Farah", "Ida", "Jan", "Mina"]
 _SUPPORT_WINDOWS = ["weekday mornings", "weekends only", "business hours", "around the clock"]
 _AUTHORITY = {"doc": "decision_record", "decision": "decision_record", "meeting": "confirmed_minutes",
               "contract": "signed_contract"}
@@ -164,6 +165,23 @@ def week_date(week: int, weekday: int = 0) -> dt.date:
     return START + dt.timedelta(weeks=week - 1, days=weekday)
 
 
+def _share_names(people: List[str], seed: int, rate: float) -> None:
+    """Pair distinct identities without changing the staffing or event draws."""
+    if not rate:
+        return
+    rng = random.Random(f"{seed}:shared_names")
+    half = len(people) // 2
+    draws = [rng.random() for _ in range(half)]
+    for rank, i in enumerate(sorted(range(half), key=draws.__getitem__)):
+        if rank >= 2 and draws[i] >= rate:
+            break
+        first, last = people[i].split()
+        surname = people[i + half].split()[1]
+        if surname == last:
+            surname = LAST[(LAST.index(last) + 1) % len(LAST)]
+        people[i + half] = f"{first} {surname}"
+
+
 class _Builder:
     def __init__(self, seed: int, weeks: int, n_people: int, n_clients: int, n_projects: int,
                  difficulty: str, rates: Dict[str, float]):
@@ -181,14 +199,23 @@ class _Builder:
         self.r.shuffle(names)
         seen_first = set()
         people = []
-        for n in names:  # unique first names keep questions unambiguous
+        for n in names:  # Start with unique first names in all modes.
             if n.split()[0] not in seen_first:
                 people.append(n)
                 seen_first.add(n.split()[0])
             if len(people) == n_people:
                 break
+        if difficulty == "structural":
+            staff = len(people)
+            rng = random.Random(f"{seed}:contacts")
+            people.extend(f"{first} {rng.choice(LAST)}" for first in _CONTACT_FIRST[:n_clients])
+            _share_names(people, seed, rates["shared_names"])
+            people, contacts = people[:staff], people[staff:]
         self.people = {p: {"role": self.r.choice(ROLES)} for p in people}
         self.clients = {c: {} for c in self.r.sample(CLIENTS, n_clients)}
+        if difficulty == "structural":
+            for client, contact in zip(self.clients, contacts):
+                self.clients[client]["contact"] = contact
         self.projects: Dict[str, Dict[str, str]] = {}
         for pname in self.r.sample(PROJECT_WORDS, n_projects):
             self.projects[pname] = {"client": self.r.choice(list(self.clients))}
@@ -251,6 +278,11 @@ class _Builder:
         if structural:
             revision_rng = random.Random(self.seed * 65539 + 29)
             corrected = self._selected(revision_rng, "corrections")
+            # Keep the codename independent of charter id, kickoff slot and CR meaning.
+            codes = ["Swift" if c == "Kestrel" else c for c in CODENAMES]  # avoid Kestrel Insurance
+            roles = ["client representative", "change reviewer"] * ((len(projects) + 1) // 2)
+            random.Random(f"{self.seed}:codenames").shuffle(codes)
+            random.Random(f"{self.seed}:cr_roles").shuffle(roles)
         # Week 1: kickoff docs establish stable facts for every project.
         for i, p in enumerate(projects):
             members = self.team(4)
@@ -277,6 +309,12 @@ class _Builder:
             self.fact(src, f"project:{p}", "status", "active")
             if self.difficulty == "hard":
                 self.fact(src, f"project:{p}", "codename", CODENAMES[i % len(CODENAMES)])
+            elif structural:
+                contact = self.clients[self.projects[p]["client"]]["contact"]
+                members.append(contact)
+                self.fact(src, f"project:{p}", "codename", codes[i])
+                self.fact(src, f"project:{p}", "cr_role", roles[i])
+                self.fact(src, f"project:{p}", "cr_contact", contact)
             self.projects[p]["members"] = ", ".join(members)
         # A one-week trial needs Thursday and Friday for follow-ups before the query.
         last_intro = 2 if structural and self.weeks == 1 else 4
@@ -284,6 +322,10 @@ class _Builder:
             src = self.source(1, "email", f"Introduction: {c}", None, self.team(2), weekday=min(r.randint(0, 4), last_intro))
             contact = r.choice(list(self.people))
             self.fact(src, f"client:{c}", "account_lead", contact)
+            if structural:
+                client_contact = self.clients[c]["contact"]
+                src.people.append(client_contact)
+                self.fact(src, f"client:{c}", "contact", client_contact)
 
         if structural:
             self.arrival_rng = random.Random(self.seed * 65537 + 23)
@@ -332,7 +374,10 @@ class _Builder:
                 who = r.choice(list(self.people))
                 kind = r.choice(["email", "chat"])
                 recipient = [r.choice([p for p in self.people if p != who])] if structural else self.team(1)
-                src = self.source(week, kind, f"Note about {who.split()[0]}", None, [who] + recipient,
+                name = who.split()[0]
+                if structural and recipient[0].split()[0] == name:
+                    name = who
+                src = self.source(week, kind, f"Note about {name}", None, [who] + recipient,
                                   weekday=r.randint(0, 4))
                 attr = r.choice(["role", "location", "role"])
                 if attr == "role":
@@ -355,6 +400,9 @@ class _Builder:
             self._link_contracts()
             self._duplicates()
             never = self._review_days()
+            # Only consultancy staff can be sampled for internal roles and tasks.
+            for client, details in self.clients.items():
+                self.people[details["contact"]] = {"client": client}
             # Person notes within a week are not necessarily generated in event order.
             self.current.clear()
             for f in sorted(self.facts, key=lambda f: (f.date, f.id)):
@@ -423,7 +471,12 @@ class _Builder:
 
     def _authority_sources(self) -> None:
         rule = self.source(1, "doc", "How we work", None, [next(iter(self.people))], weekday=0, arrival=1)
-        self.statements[rule.id] = [Turn(rule.people[0], "authority_rule")]
+        # A short run may never schedule a meeting with some members of a pair.
+        # The week-one distribution list makes every staff identity visible.
+        self.statements[rule.id] = [
+            Turn(rule.people[0], "authority_rule"),
+            Turn(rule.people[0], "distribution", referents={"staff": ", ".join(sorted(self.people))}),
+        ]
         rng = random.Random(self.seed * 65543 + 31)
         conflicts = self._selected(rng, "conflicts")
         week = min(2, self.weeks)
@@ -524,7 +577,7 @@ class _Builder:
         for sid, original in originals.items():
             if sid not in selected:
                 continue
-            sender, recipient = original.people
+            sender, recipient = original.people[:2]
             colleague = rng.choice([p for p in self.people if p not in original.people])
             week, day = (2, 0) if self.weeks > 1 else (1, 3)
             arrivals = random.Random(f"{self.seed}:copies:{sid}")
@@ -564,8 +617,10 @@ class _Builder:
             split.add(candidates[0].id)
         facts = {f.id: f for f in self.facts}
         scenes = {}
+        first_names = Counter(p.split()[0] for p in self.people)
         for src in self.sources:
             speaker = src.people[0]
+            mentioned = set(src.people)
             turns = self.statements.get(src.id, [])
             established = {fid for turn in turns for fid in turn.fact_ids}
             opened_here = {facts[fid].value for fid in src.facts if facts[fid].attribute == "item"}
@@ -591,9 +646,23 @@ class _Builder:
                         owner = item.value.partition(" to ")[0]
                         reporter = next(p for p in src.people if p != owner)
                         referents["item"] = item.id
+                        mentioned.add(owner)
                     turns.append(Turn(reporter, "closes_item", [fid], referents))
                 else:
+                    if f.attribute == "account_lead":
+                        mentioned.add(f.value)
                     turns.append(Turn(speaker, "fact", [fid]))
+            # Even a later turn can name an absent namesake, e.g. an action's owner.
+            for turn in turns:
+                if turn.kind != "fact":
+                    continue
+                fact = facts[turn.fact_ids[0]]
+                if fact.attribute not in ("owner", "cr_contact", "contact"):
+                    continue
+                first = fact.value.split()[0]
+                if first_names[first] > 1 and fact.value in src.people and not any(
+                        p != fact.value and p.split()[0] == first for p in mentioned):
+                    turn.referents["mention"] = first
             scenes[src.id] = turns or [Turn(speaker, "context")]
         return scenes
 

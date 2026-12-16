@@ -34,12 +34,18 @@ FILLER = [
 ]
 
 
-def _say(f: Fact, world: World) -> str:
+def _say(f: Fact, world: World, mention: str = "") -> str:
     kind, _, name = f.subject.partition(":")
-    a, v = f.attribute, f.value
+    a, v = f.attribute, mention or f.value
     if kind == "project":
         if a == "client":
             return f"The {name} project is for {v}."
+        if a == "codename":
+            return f"The codename for {name} is {v}."
+        if a == "cr_role":
+            return f"On {name}, CR means {v}."
+        if a == "cr_contact":
+            return f"{v} is our CR on the client side."
         if a == "owner":
             return f"{v} owns the {name} project from now on." if f.supersedes else f"{v} is the owner of the {name} project."
         if a == "tech_stack":
@@ -69,6 +75,8 @@ def _say(f: Fact, world: World) -> str:
         if a == "state":
             return f"Action item {name} is done." if v == "done" else f"Action item {name} is open."
     if kind == "client":
+        if a == "contact":
+            return f"{v} is the contact on the {name} side."
         if a == "account_lead":
             return f"{v} is our account lead for {name}."
     if kind == "person":
@@ -196,6 +204,8 @@ def _scene(src: Source, world: World, facts: Dict[str, Fact]) -> str:
             text = ("A decision binds only in a decision record or confirmed minutes. "
                     "A signed contract beats chat. A later correction replaces the earlier statement. "
                     "If we reverse a correction, the original value stands.")
+        elif t.kind == "distribution":
+            text = f"Staff distribution list: {t.referents['staff']}."
         elif t.kind == "kickoff":
             text = f"These are the decisions from our {t.referents['time']} kickoff."
         elif t.kind == "terms":
@@ -262,7 +272,7 @@ def _scene(src: Source, world: World, facts: Dict[str, Fact]) -> str:
             elif f.subject == f"person:{t.speaker}" and f.attribute == "location":
                 text = f"I'm based in {f.value} from now on."
             else:
-                text = _say(f, world)
+                text = _say(f, world, t.referents.get("mention", ""))
         if src.kind == "meeting":
             minutes, seconds = divmod(2 * i, 60)
             lines.append(f"[{minutes:02d}:{seconds:02d}] {t.speaker}: {text}")

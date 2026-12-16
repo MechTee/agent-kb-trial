@@ -16,7 +16,7 @@ from statistics import mean
 from typing import Dict, List
 
 from . import audit as auditmod
-from .questions import TYPES
+from .questions import TYPES, check_recorded, load as load_questions
 
 
 def _load(paths: List[Path], pattern: str) -> List[Dict]:
@@ -27,9 +27,34 @@ def _load(paths: List[Path], pattern: str) -> List[Dict]:
     return rows
 
 
-def _key(r: Dict) -> str:
-    """Question identity across runs: ids restart per corpus, so namespace them by corpus."""
-    return f"{r.get('corpus', '')}/{r['qid']}"
+def _recover_wording(rows: List[Dict], runs: Dict[str, Dict]) -> None:
+    """Only mixed reports need the original prompts to pair old grades with new ones."""
+    modern = {r["corpus"] for r in rows if "question" in r}
+    missing = defaultdict(list)
+    for row in rows:
+        if "question" not in row and row.get("corpus") in modern:
+            missing[row["_dir"], row["corpus"]].append(row)
+
+    for (directory, corpus), historical in missing.items():
+        # judge records "<corpus>:seed<seed>:<question filename>", including subsets.
+        name = corpus.rpartition(":")[2]
+        if directory not in runs or ":" not in corpus or not name or Path(name).name != name:
+            raise SystemExit(f"{directory}: cannot locate original questions for {corpus}; rejudge before combining runs")
+        path = Path(runs[directory]["corpus"]) / name
+        if not path.is_file():
+            raise SystemExit(f"restore the original question file {path} before combining historical and new grades")
+        questions = {q.id: q for q in load_questions(path)}
+        check_recorded(questions, historical, Path(directory), path)
+        for row in historical:
+            q = questions[row["qid"]]
+            if q.type != row["type"]:
+                raise SystemExit(f"{path}: {q.id}: question type changed; restore the original question file")
+            row["question"] = q.text
+
+
+def _key(r: Dict) -> tuple:
+    """Rewording can change a prompt without changing its corpus name or id."""
+    return r.get("corpus", ""), r["qid"], r.get("checkpoint"), r.get("question")
 
 
 CEILING = 0.95  # a full-context baseline this accurate leaves no room to rank arms on that corpus
@@ -131,12 +156,14 @@ def report(run_dirs: List[Path], out: Path) -> Path:
         if r.get("error"):
             errors[label(r)] += 1
     health = _load(run_dirs, "health.jsonl")
+    metadata = {str(d.resolve()): json.loads((d / "run.json").read_text(encoding="utf-8"))
+                for d in run_dirs if (d / "run.json").is_file()}
+    _recover_wording(rows, metadata)
     # human audit: a checked verdict replaces the judge's
     sheet = auditmod.load(run_dirs)
     auditmod.apply(rows, sheet)
     arms = sorted({label(r) for r in rows})  # one row per arm and query condition
-    runs = [json.loads(p.read_text(encoding="utf-8")) for d in run_dirs
-            if (p := d / "run.json").is_file()]
+    runs = metadata.values()
     lines = ["# Trial report", "", f"Runs: {len(runs)}; judged answers: {len(rows)}; harness failures excluded: "
              f"{sum(errors.values())}" + (f" ({', '.join(f'{a} {n}' for a, n in sorted(errors.items()))})" if errors else ""), ""]
     if runs:
@@ -181,7 +208,7 @@ def report(run_dirs: List[Path], out: Path) -> Path:
         lines.append(f"| {a} | " + " | ".join(cells) + " |")
 
     # paired comparison on majority-correct per question
-    maj: Dict[str, Dict[str, bool]] = defaultdict(dict)
+    maj: Dict[str, Dict[tuple, bool]] = defaultdict(dict)
     tmp = defaultdict(list)
     for r in rows:
         tmp[(label(r), _key(r))].append(r["correct"])

@@ -69,6 +69,29 @@ class JudgeTest(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.assertFalse(judge.rule_correct(q, {"answer": answer, "citations": ["S0013-email.md"]}))
 
+    def test_provenance_distinguishes_codename_context_from_competing_sources(self):
+        q = self.q(type="provenance", gold="S0042", gold_sources=["S0042"],
+                   text="Which source first recorded the support window for the Falcon project?")
+        for answer in ("S0042 recorded the support window; S0001 establishes the Falcon codename.",
+                       "S0001 defines the codename Falcon. The original source is S0042.",
+                       "S0042; the Falcon codename was established in S0001."):
+            self.assertTrue(judge.rule_correct(q, {"answer": answer}), answer)
+        for answer in ("S0001 establishes the Falcon codename.", "S0001, not S0042.",
+                       "S0042 or S0001", "S0042 or possibly S0001 establishes the Falcon codename.",
+                       "S0001 originally recorded it; S0042 defines the codename."):
+            self.assertFalse(judge.rule_correct(q, {"answer": answer, "citations": ["S0042"]}), answer)
+
+    def test_charter_can_both_explain_a_codename_and_record_the_answer(self):
+        q = self.q(type="provenance", gold="S0001", gold_sources=["S0001"],
+                   text="Which source first recorded that CR means change reviewer on Falcon?")
+        for answer in ("S0001 defines the codename Falcon and records that CR means change reviewer.",
+                       "The Falcon codename was established in S0001, which also states the CR role."):
+            self.assertTrue(judge.rule_correct(q, {"answer": answer}), answer)
+        for answer in ("S0001 defines the codename Falcon.",
+                       "S0001 defines the codename Falcon and S0002 records the CR role.",
+                       "S0002 defines the codename Falcon and records the CR role; S0001 is a copy."):
+            self.assertFalse(judge.rule_correct(q, {"answer": answer, "citations": ["S0001"]}), answer)
+
     def test_aggregation_grades_the_leading_count(self):
         q = self.q(type="aggregation", gold="1", aliases=["one"])
         self.assertFalse(judge.rule_correct(q, {"answer": "3 open; 1 is ambiguous"}))
@@ -546,6 +569,32 @@ class JudgeAuditTest(unittest.TestCase):
         body = text.split(f"## {section}", 1)[1].split("\n## ", 1)[0]
         return next([c.strip() for c in l.strip("|").split("|")] for l in body.splitlines() if l.startswith(f"| {arm} |"))
 
+    def test_mixed_report_recovers_historical_wording_from_the_original_file(self):
+        from kbtrial.report import report
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            old = self.make_run(t, llm=False)
+            new = self.make_run(t, name="R0-x", arm="R0", llm=False)
+            historical = list(self.rows(old).values())
+            for row in historical:
+                del row["question"]
+            grades = old / "judged-fake.jsonl"
+            grades.write_text("".join(json.dumps(r) + "\n" for r in historical))
+            text = report([old, new], t / "report.md").read_text()
+            self.assertIn("| R0 | W2 | 4 | 0 | 0 |", text)
+
+            qfile = t / "c" / "questions.jsonl"
+            original = questions.load(qfile)
+            for field, value in (("id", "Q9999"), ("checkpoint", 12), ("type", "update")):
+                changed = questions.Question(**{**original[0].to_json(), field: value})
+                questions.save([changed, *original[1:]], qfile)
+                with self.subTest(field=field), self.assertRaises(SystemExit):
+                    report([old, new], t / "invalid.md")
+            qfile.unlink()
+            with self.assertRaisesRegex(SystemExit, "restore the original question file .*questions.jsonl"):
+                report([old, new], t / "missing.md")
+            self.assertIn("judged answers: 4", report([old], t / "historical.md").read_text())
+
     def test_report_shows_both_judges_and_the_audit(self):
         from kbtrial.report import report
         with tempfile.TemporaryDirectory() as tmp:
@@ -747,6 +796,21 @@ class BaselinesTest(unittest.TestCase):
         self.assertEqual(fc("h1"), ["h1", "20", "0.950", "yes", "no: the full-context baseline is at ceiling"])
         self.assertEqual(fc("h2"), ["h2", "20", "0.900", "no", "yes"])
         self.assertIn("| W2 | W2 curated-only | 20 | 6 | 0 |", text)
+
+    def test_report_does_not_pair_different_questions_with_the_same_id(self):
+        from kbtrial.report import report
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            a = self.judged_run(t, "a", "R0", "tools", "s1", 1, n=2)
+            b = self.judged_run(t, "b", "W2", "tools", "s1", 1, n=2)
+            for run, project in ((a, "billing migration"), (b, "Falcon")):
+                path = run / "judged-fake.jsonl"
+                rows = self.answers(path)
+                rows[0]["question"] = f"Who owns the {project} project?"
+                rows[1]["question"] = "Who owns the customer portal project?"
+                path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            text = report([a, b], t / "report.md").read_text()
+            self.assertIn("| R0 | W2 | 1 | 0 | 0 |", text)
 
     def test_curated_only_needs_a_curated_layer(self):
         from kbtrial import runner

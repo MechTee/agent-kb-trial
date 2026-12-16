@@ -32,9 +32,16 @@ def write_sheet(run_dir: Path, qfile: Path, harness: str, fraction: float = FRAC
     qs = {q.id: q for q in qmod.load(qfile)}
     answers = {a["qid"]: a for a in read_jsonl(run_dir / f"answers-{name}.jsonl")}
     judged = [r for r in read_jsonl(run_dir / f"judged-{name}.jsonl") if not r.get("error")]
+    qmod.check_recorded(qs, answers.values(), run_dir, qfile)
+    qmod.check_recorded(qs, judged, run_dir, qfile)
     out = run_dir / f"audit-{name}.jsonl"
     # a verdict belongs to one answer: it is kept only while what was graded is unchanged
-    done = {r["qid"]: r["human"] for r in _checked(_valid(out)) if _same(r, answers.get(r["qid"]))} if out.exists() else {}
+    done = {}
+    if out.exists():
+        for row in _checked(_valid(out)):
+            q = qs.get(row["qid"])
+            if q and row["question"] == q.text and _same(row, answers.get(q.id)):
+                done[q.id] = row["human"]
 
     ids = sorted(r["qid"] for r in judged)
     rnd = random.Random(f"{seed}:{run_dir.resolve().name}:{name}")
@@ -48,7 +55,8 @@ def write_sheet(run_dir: Path, qfile: Path, harness: str, fraction: float = FRAC
             continue
         q, a = qs[r["qid"]], answers[r["qid"]]
         rows.append({"qid": r["qid"], "run": r.get("run"), "harness": harness, "condition": condition, "arm": r.get("arm"), "type": r.get("type"), "reasons": reasons,
-                     "question": q.text, "gold": q.gold, "aliases": q.aliases, "answer": a.get("answer"),
+                     "question": q.text, "checkpoint": q.checkpoint, "gold": q.gold, "aliases": q.aliases,
+                     "answer": a.get("answer"),
                      **({"abstention_kind": q.abstention_kind, "proposed_values": q.proposed_values}
                         if q.abstention_kind else {}),
                      "abstain": bool(a.get("abstain")), "citations": a.get("citations", []),
@@ -69,10 +77,17 @@ def _valid(sheet: Path) -> List[Dict]:
     return rows
 
 
+def _same_question(row: Dict, record: Dict) -> bool:
+    # Historical answers have no question text and historical sheets no checkpoint.
+    return (row.get("question") == record.get("question", row.get("question"))
+            and row.get("checkpoint", record.get("checkpoint")) == record.get("checkpoint"))
+
+
 def _same(row: Dict, a: Optional[Dict]) -> bool:
-    """The sheet row still shows the answer as it is graded: its text, its citations and whether it abstains."""
-    return a is not None and (row.get("answer"), bool(row.get("abstain")), row.get("citations") or []) == \
-        (a.get("answer"), bool(a.get("abstain")), a.get("citations") or [])
+    """Match both the question and the answer that was checked."""
+    return a is not None and _same_question(row, a) and (
+        row.get("answer"), bool(row.get("abstain")), row.get("citations") or []
+    ) == (a.get("answer"), bool(a.get("abstain")), a.get("citations") or [])
 
 
 def _checked(rows: List[Dict]) -> List[Dict]:
@@ -107,9 +122,14 @@ def apply(judged: List[Dict], sheet: List[Dict]) -> int:
     repeat across corpora, and one run directory holds answers of several conditions.
     """
     key = lambda x: (x.get("_dir", x.get("run")), x.get("harness"), x.get("condition") or "tools", x["qid"])  # noqa: E731
-    human = {key(a): a["human"] for a in _checked(sheet)}
+    human = {key(a): a for a in _checked(sheet)}
+    applied = 0
     for r in judged:
         r["correct_judge"] = r["correct"]
-        if key(r) in human:
-            r["correct"] = human[key(r)]
-    return len(human)
+        row = human.get(key(r))
+        if row and _same_question(row, r):
+            r["correct"] = row["human"]
+            applied += 1
+        elif row:
+            row.update(human=None, stale=True)
+    return applied

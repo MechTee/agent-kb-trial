@@ -141,6 +141,16 @@ _SOURCE_AFTER = re.compile(
     rf"(?:(?:only|just|merely) )?(?:(?:a|an|the) )?(?:(?:later|earlier) )?{_SECONDARY})\b")
 
 
+_CODENAME_AFTER = re.compile(
+    r"^(?:(?:only|just|merely) )?(?:establishes|established|defines|defined|explains|explained|gives|gave) "
+    r"(?:the )?(?:[a-z]+ )?codename\b")
+_CODENAME_BEFORE = re.compile(r"\bcodename(?: mapping)? (?:is |was )?(?:defined |established )?(?:in|by)$")
+_ALSO_RECORDS = re.compile(
+    r"\b(?:and|which|that) (?:it )?(?:also )?(?:first |originally )?"
+    r"(?:records?|recorded|states?|stated|confirms?|confirmed|establishes|established|"
+    r"documents?|documented|defines|defined|(?:is|was) the (?:original|first|source))\b")
+
+
 def _provenance_correct(gold: str, answer: str, citations: List[str]) -> bool:
     """Only fall back to citations when the answer itself names no source."""
     text = re.sub(r"n['’]t\b", " not", answer.lower())
@@ -151,6 +161,10 @@ def _provenance_correct(gold: str, answer: str, citations: List[str]) -> bool:
             before, after = norm(clause[:match.start()]), norm(clause[match.end():])
             if _SOURCE_BEFORE.search(before) or _SOURCE_AFTER.match(after):
                 continue
+            if _CODENAME_BEFORE.search(before) or _CODENAME_AFTER.match(after):
+                # The same charter may both explain the name and record the answer.
+                if not _ALSO_RECORDS.search(after) and not re.search(r"\bor(?: possibly)?$", before):
+                    continue
             if match[0].upper() != gold:
                 return False
             asserted = True
@@ -259,11 +273,14 @@ def judge(run_dir: Path, qfile: Path, harness: str, condition: str = "tools") ->
         qmod.add_distractors(qlist, auditmod.read_jsonl(ledger))
     qs = {q.id: q for q in qlist}
     rows: List[Dict] = []
-    for a in auditmod.read_jsonl(src):
+    answers = auditmod.read_jsonl(src)
+    qmod.check_recorded(qs, answers, run_dir, qfile)
+    for a in answers:
         q = qs[a["qid"]]
         r = rule_correct(q, a)
         l = llm_correct(q, a, cmd) if cmd else None
         rows.append({**{k: a[k] for k in ("qid", "arm", "harness", "run", "checkpoint", "type")}, "condition": a.get("condition") or "tools", "corpus": corpus_id,
+                     "question": q.text,
                      "correct_rule": r, "correct_llm": l, "correct": l if l is not None else r,
                      "disagree": (l is not None and l != r), "multi_value": multi_value(q, a),
                      "judge_cmd": cmd if l is not None else None,
