@@ -1,0 +1,123 @@
+"""What is in a curated layer, and which layer did a reader use? Both without a model.
+
+`coverage` takes every statement that holds after a week and looks for it in the curated files: stated, only an earlier
+value stated (stale), or missing. A statement counts as found if a line gives the value while the line, its headings, the
+page title or the path name the subject. It is a text search: it can miss a paraphrase, so compare arms, not absolutes.
+
+    python3 -m kbtrial.coverage RUN_DIR ...      one line per run and checkpoint
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Dict, Iterator, List, Tuple
+
+from . import layouts, lexicon
+from .runner import load_arm, snapshot
+
+_IGNORED = {"AGENTS.md", "CLAUDE.md", "GEMINI.md"}
+_STATE = {"open": ("open", "offen", "pending", "todo", "in progress", "[ ]", "active"),
+          "done": ("done", "closed", "complete", "finished", "delivered", "fulfilled", "kept", "resolved", "erledigt", "[x]", "✓", "abgeschlossen", "erfüllt", "geliefert")}
+_STATE["delivered"] = _STATE["done"]
+_STATE["withdrawn"] = ("withdrawn", "dropped", "cancelled", "canceled", "no longer", "zurückgezogen", "gestrichen", "closed")
+_ROLE_WORDS = {"Owner": ("own", "verantwort", "responsib", "hand"), "Account lead": ("account",)}
+
+
+def curated_files(store: Path, arm: Dict) -> List[Path]:
+    skip = tuple(f"{d}/" for d in arm.get("curated_exclude", []))
+    return [p for p in sorted(store.rglob("*")) if p.is_file() and p.name not in _IGNORED
+            and not (rel := p.relative_to(store).as_posix()).startswith(skip + (".",)) and "/." not in rel]
+
+
+def lines(store: Path, arm: Dict) -> Iterator[Tuple[str, str]]:
+    """(context, line) in lower case for everything the curated layer says."""
+    for p in curated_files(store, arm):
+        rel = p.relative_to(store).as_posix()
+        if p.suffix == ".db":
+            out = subprocess.run([sys.executable, "_tools/facts.py", "export"], cwd=store, capture_output=True, text=True).stdout
+            for row in map(json.loads, out.splitlines()):
+                if not row["invalid_at"]:
+                    yield "", f"{row['source']} {row['relation'].replace('_', ' ')} {row['target']} {row['fact']}".lower()
+            continue
+        try:
+            text = p.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        title = " ".join(re.findall(r"^(?:# |title: |aliases: )(.+)$", text, re.M)[:3])
+        page = f"{rel.replace('-', ' ').replace('_', ' ')} {title}".lower()
+        heads: Dict[int, str] = {}
+        for line in text.splitlines():
+            if m := re.match(r"(#{1,6}) (.+)", line):
+                heads = {k: v for k, v in heads.items() if k < len(m[1])} | {len(m[1]): m[2].lower()}
+            yield f"{page} {' '.join(heads.values())}", line.lower()
+
+
+def coverage(store: Path, arm: Dict, corpus: Path, week: int) -> Dict:
+    known = layouts.Known(corpus, week)
+    said = list(lines(store, arm))
+    by_statement = defaultdict(list)
+    for page, what, value, date, source, until in known.rows:
+        by_statement[page, what].append(value.partition(" (moved because")[0])
+
+    def stated(page, what, value) -> bool:
+        item = re.match(r"(?:Action item|Commitment) ([AC]\d+)", what)
+        names = [item[1].lower()] if item else [page[1].lower(), *([known.codes[page[1]].lower()] if page[1] in known.codes else [])]
+        if item:
+            forms = _STATE[value]
+        else:
+            forms = [v.lower() for v in (value, *lexicon.aliases(value))]
+            if re.fullmatch(r"\d{4}-\d\d-\d\d", value):
+                forms += [lexicon.date(value, language).lower() for language in ("en", "de")]
+        words = _ROLE_WORDS.get(what)
+        return any(any(f in line for f in forms) and any(n in context or n in line for n in names)
+                   and (not words or any(w in line or w in context for w in words)) for context, line in said)
+
+    result: Dict[str, Counter] = defaultdict(Counter)
+    for (page, what), values in by_statement.items():
+        kind = "items" if what.startswith(("Action item", "Commitment")) else "properties"
+        found = stated(page, what, values[-1])
+        result[kind]["stated" if found else "stale" if any(stated(page, what, v) for v in set(values[:-1])) else "missing"] += 1
+    out = {kind: {k: c[k] / sum(c.values()) for k in ("stated", "stale", "missing")} | {"n": sum(c.values())} for kind, c in result.items()}
+    total = sum(result.values(), Counter())
+    out["all"] = {k: total[k] / sum(total.values()) for k in ("stated", "stale", "missing")} | {"n": sum(total.values())}
+    out["words"] = sum(len(line.split()) for _, line in said)
+    out["files"] = len(curated_files(store, arm))
+    return out
+
+
+def layers(trace: Path, store: Path, arm: Dict) -> Tuple[bool, bool]:
+    """(curated seen, raw seen): does a file of the layer show up in what the reader opened or got back?"""
+    with gzip.open(trace, "rt", encoding="utf-8") as f:
+        text = f.read()
+    raw = any(re.search(rf"\b{re.escape(d)}/[\w./-]*S\d{{4}}", text) for d in arm.get("raw", []))
+    curated = any(re.search(rf"(?<![\w-]){re.escape(p.relative_to(store).as_posix())}", text) for p in curated_files(store, arm))
+    return curated or "facts.py" in text or "search.py" in text, raw
+
+
+def main() -> None:
+    for run in map(Path, sys.argv[1:]):
+        meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
+        arm = load_arm(meta["arm"])
+        tags = subprocess.run(["git", "tag"], cwd=run / "store", capture_output=True, text=True).stdout.split()
+        for tag in sorted(tags):
+            with tempfile.TemporaryDirectory() as tmp:
+                store = snapshot(run / "store", tag, Path(tmp) / "s")
+                c = coverage(store, arm, Path(meta["corpus"]), int(tag[3:]))
+                seen = []
+                for traces in sorted((run / "traces").glob("*")) if (run / "traces").exists() else []:
+                    used = [layers(t, store, arm) for t in sorted(traces.glob("*.gz"))[:40]]
+                    if used:
+                        seen.append(f"{traces.name}: curated {sum(u[0] for u in used) / len(used):.2f} raw {sum(u[1] for u in used) / len(used):.2f}")
+                print(f"{run.name:22} {tag}  stated {c['all']['stated']:.2f} (properties {c['properties']['stated']:.2f}, items {c.get('items', {}).get('stated', 0):.2f})"
+                      f"  stale {c['all']['stale']:.2f}  missing {c['all']['missing']:.2f}  {c['files']} files {c['words']} words  {'; '.join(seen)}")
+
+
+if __name__ == "__main__":
+    main()

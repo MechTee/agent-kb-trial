@@ -1,0 +1,245 @@
+"""Run a whole plan: build every store, ask every question, as many at once as limits allow.
+
+A plan (benchmark/plan.json) lists blocks in order of priority. Each block crosses corpora, arms and query conditions
+for one agent. Questions of a checkpoint are asked as soon as a store reaches it, in one random order that is the same
+for every arm: question 1 on all arms, then question 2 on all arms, and so on. If a budget ends a block early, what
+is left out is therefore the same for every arm.
+
+The run stops an agent's new work, not work in progress, when its budget is used up: money for API keys, a share of the
+quota for subscriptions. Everything resumes where it stopped.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import subprocess
+import threading
+import time
+import traceback
+from collections import defaultdict
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from . import runner
+
+
+def _free_mb() -> int:
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) // 1024
+    return 0
+
+
+def spent(root: Path, agent: str) -> float:
+    """List-price USD of everything an agent did under `root`, failed attempts included."""
+    files = [f for f in root.glob(f"*-{agent}/logs/*.json")] + [f for f in root.glob(f"*/answers-{agent}*.jsonl")]
+    return sum((json.loads(line).get("usage") or {}).get("cost_usd") or 0
+               for f in files for line in (f.read_text().splitlines() if f.suffix == ".jsonl" else [f.read_text()]))
+
+
+class Matrix:
+    def __init__(self, plan: Dict[str, Any], corpora: Path, root: Path):
+        self.plan, self.corpora, self.root = plan, corpora, root
+        self.agents = {name: dict(a, busy_builds=0, busy_asks=0, usd=spent(root, name), used=None, paused_until=0.0, failures=0, why="")
+                       for name, a in plan["agents"].items()}
+        self.lock = threading.Lock()
+        self.builds: List[Dict[str, Any]] = []
+        self.queues: List[Dict[str, Any]] = []
+        self.askers: Dict[tuple, runner.Asker] = {}
+        self.stop = False
+        seen = set()
+        for prio, block in enumerate(plan["blocks"]):
+            for corpus in block["corpora"]:
+                for order, arm in enumerate(block["arms"]):
+                    run = (corpus, arm, block["agent"])
+                    if run not in seen:
+                        seen.add(run)
+                        self.builds.append({"run": run, "prio": prio, "weeks": block.get("weeks"), "state": "waiting", "tries": 0})
+                    for condition in block.get("conditions", ["tools"]):
+                        for cp in block["checkpoints"]:
+                            self.queues.append({"run": run, "agent": block.get("reader", block["agent"]), "prio": prio, "order": order, "condition": condition, "cp": cp,
+                                                "per_checkpoint": block.get("questions_per_checkpoint"), "todo": None, "asked": 0})
+        # Builds in parallel are limited by the slowest one, so the plan names the slow arms first, across all blocks.
+        order = plan.get("build_order", [])
+        self.builds.sort(key=lambda b: (order.index(b["run"][1]) if b["run"][1] in order else len(order), b["prio"]))
+
+    def dir(self, run) -> Path:
+        return self.root / "-".join(run)
+
+    # ---- guards
+    def allowed(self, agent: str) -> bool:
+        a = self.agents[agent]
+        a["why"] = ""
+        if a.get("max_usd") is not None and a["usd"] >= a["max_usd"]:
+            a["why"] = "budget"
+        elif a.get("max_used") is not None and a["used"] is not None and a["used"] >= a["max_used"]:
+            a["why"] = "quota"
+        elif time.time() < a["paused_until"]:
+            a["why"] = "pause"
+        elif _free_mb() < self.plan.get("min_free_mb", 2500):
+            a["why"] = "memory"
+        return not a["why"]
+
+    def report(self, agent: str, usage: Optional[Dict[str, Any]], failed: bool) -> None:
+        a = self.agents[agent]
+        with self.lock:
+            a["usd"] += (usage or {}).get("cost_usd") or 0
+            a["failures"] = a["failures"] + 1 if failed else 0
+            if a["failures"] >= 8:  # a limit or an outage: wait instead of burning attempts
+                a["paused_until"], a["failures"] = time.time() + 600, 0
+
+    def meter(self) -> None:
+        """Poll the subscriptions' own usage numbers."""
+        while not self.stop:
+            try:
+                out = subprocess.run(["omp", "usage", "--json", "--redact"], capture_output=True, text=True, timeout=60).stdout
+                used = {}
+
+                def walk(o):
+                    if isinstance(o, dict):
+                        if o.get("provider") and o.get("limits"):
+                            used[o["provider"]] = max(l["amount"]["used"] for l in o["limits"] if (l.get("amount") or {}).get("used") is not None)
+                        for v in o.values():
+                            walk(v)
+                    elif isinstance(o, list):
+                        for v in o:
+                            walk(v)
+
+                walk(json.loads(out))
+                for a in self.agents.values():
+                    if a.get("meter") in used:
+                        a["used"] = used[a["meter"]]
+            except Exception:  # noqa: BLE001  a missing reading must not stop the run; the last one stays valid
+                pass
+            time.sleep(60)
+
+    # ---- builds
+    def build_worker(self, agent: str) -> None:
+        while not self.stop:
+            job = None
+            if self.allowed(agent):
+                with self.lock:
+                    job = next((b for b in self.builds if b["run"][2] == agent and b["state"] == "waiting"), None)
+                    if job:
+                        job["state"] = "building"
+            if job is None:
+                if not any(b["state"] in ("waiting", "building") for b in self.builds if b["run"][2] == agent):
+                    return
+                time.sleep(5)
+                continue
+            corpus, arm, _ = job["run"]
+            d = self.dir(job["run"])
+            before = self._build_cost(d)
+            try:
+                done = (d / "store" / ".git").is_dir() and runner._last_week(d / "store") >= (job["weeks"] or 26)
+                if not done:
+                    runner.build(self.corpora / corpus, arm, agent, d, weeks=job["weeks"], timeout=self.plan.get("ingest_timeout", 2400),
+                                 resume=(d / "store").exists(), retries=2, retry_wait=300)
+                job["state"] = "built"
+                self.report(agent, {"cost_usd": self._build_cost(d) - before}, False)
+            except (SystemExit, Exception) as e:  # noqa: BLE001
+                job["tries"] += 1
+                job["state"] = "waiting" if job["tries"] < 5 else "failed"
+                self.log(f"BUILD {'-'.join(job['run'])} stopped ({job['tries']}): {type(e).__name__} {str(e)[-300:]}")
+                self.report(agent, {"cost_usd": self._build_cost(d) - before}, True)
+                time.sleep(20)
+
+    @staticmethod
+    def _build_cost(d: Path) -> float:
+        return sum((json.loads(f.read_text()).get("usage") or {}).get("cost_usd") or 0 for f in d.glob("logs/*.json"))
+
+    # ---- questions
+    def _load(self, q: Dict[str, Any]) -> bool:
+        """Fill a queue once its store has reached the checkpoint."""
+        if q["todo"] is not None:
+            return bool(q["todo"])
+        tag = self.dir(q["run"]) / "store" / ".git" / "refs" / "tags" / f"cp-{q['cp']:02d}"
+        if not tag.exists():
+            return False
+        key = (q["run"], q["agent"], q["condition"])
+        if key not in self.askers:
+            self.askers[key] = runner.Asker(self.dir(q["run"]), self.corpora / q["run"][0] / "questions.jsonl", q["agent"], q["condition"],
+                                            timeout=self.plan.get("query_timeout", 900), retries=2, retry_wait=30, patience=20)
+        asker = self.askers[key]
+        questions = [x for x in asker.questions if x.checkpoint == q["cp"]]
+        random.Random(f"{q['run'][0]}:{q['cp']}").shuffle(questions)
+        ranked = list(enumerate(questions))
+        if q["per_checkpoint"]:  # a subset that keeps the mix of question types
+            by_type = defaultdict(list)
+            for pos, x in ranked:
+                by_type[x.type].append((pos, x))
+            share = q["per_checkpoint"] / len(questions)
+            ranked = sorted((p for rows in by_type.values() for p in rows[:max(1, round(len(rows) * share))]), key=lambda p: p[0])
+        q["todo"] = [(pos, x) for pos, x in ranked if x.id not in asker.done]
+        return bool(q["todo"])
+
+    def ask_worker(self, agent: str) -> None:
+        while not self.stop:
+            pick = None
+            if self.allowed(agent):
+                with self.lock:
+                    ready = [q for q in self.queues if q["agent"] == agent and self._load(q)]
+                    if ready:
+                        best = min(ready, key=lambda q: (q["prio"], q["todo"][0][0], q["order"], q["cp"]))
+                        pick = best, best["todo"].pop(0)[1]
+            if pick is None:
+                with self.lock:
+                    mine = [q for q in self.queues if q["agent"] == agent]
+                    open_runs = {b["run"] for b in self.builds if b["state"] in ("waiting", "building")}
+                    if not any(self._load(q) or (q["todo"] is None and q["run"] in open_runs) for q in mine):
+                        return
+                time.sleep(3)
+                continue
+            q, question = pick
+            try:
+                row = self.askers[q["run"], agent, q["condition"]].answer(question)
+                self.report(agent, {"cost_usd": (row["usage"].get("cost_usd") or 0) + row["lost_usd"]}, row["error"])
+                q["asked"] += 1
+                if row["error"]:
+                    self.log(f"ASK {'-'.join(q['run'])} {q['condition']} {question.id}: {row['stderr_tail'][-200:]!r}")
+            except Exception:  # noqa: BLE001
+                self.log(f"ASK {'-'.join(q['run'])} {question.id} crashed: {traceback.format_exc()[-400:]}")
+                self.report(agent, None, True)
+
+    # ---- status
+    def log(self, line: str) -> None:
+        with open(self.root / "matrix.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%H:%M:%S')} {line}\n")
+
+    def status(self) -> str:
+        parts = []
+        for name, a in self.agents.items():
+            builds = [b for b in self.builds if b["run"][2] == name]
+            answered = sum(len(x.done) for (_, reader, _), x in self.askers.items() if reader == name)
+            left = sum(len(q["todo"]) for q in self.queues if q["agent"] == name and q["todo"])
+            states = defaultdict(int)
+            for b in builds:
+                states[b["state"]] += 1
+            parts.append(f"{name}: builds {dict(states)}, answers {answered} (+{left} ready), ${a['usd']:.2f}"
+                         f"{'' if a['used'] is None else ', quota %.1f%%' % a['used']}{' [' + a['why'] + ']' if a['why'] else ''}")
+        return " | ".join(parts) + f" | free {_free_mb()} MB"
+
+    def run(self) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        threads = [threading.Thread(target=self.meter, daemon=True)]
+        workers = []
+        for name, a in self.agents.items():
+            workers += [threading.Thread(target=self.build_worker, args=(name,)) for _ in range(a["builds"])]
+            workers += [threading.Thread(target=self.ask_worker, args=(name,)) for _ in range(a["asks"])]
+        for t in threads + workers:
+            t.start()
+        while any(t.is_alive() for t in workers):
+            self.log(self.status())
+            for _ in range(30):
+                if (self.root / "STOP").exists():
+                    self.stop = True
+                time.sleep(1)
+        self.stop = True
+        for a in self.askers.values():
+            a.close()
+        self.log("done: " + self.status())
+
+
+def run(plan: Path, corpora: Path, root: Path) -> None:
+    Matrix(json.loads(plan.read_text(encoding="utf-8")), corpora, root).run()

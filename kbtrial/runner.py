@@ -5,18 +5,20 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import manifest
+from . import agents, contextual, layouts, manifest, sandbox
 from . import questions as qmod
 from .world import week_date
 
@@ -127,13 +129,15 @@ def run_agent(cmd: List[str], cwd: Path, timeout: int, path_prepend: Optional[Pa
 
 
 # --------------------------------------------------------------------------- build
-LIMIT_RE = re.compile(r"usage limit|hit your [^\n]*limit|rate limit|out of usage credits|overloaded", re.I)
+LIMIT_RE = re.compile(r"usage limit|hit your [^\n]*limit|rate.limit|out of usage credits|overloaded", re.I)
 BUILD_LOG_RE = re.compile(r"(?:setup|(?:ingest-w\d{2,}(?:-s\d+)?|post-w\d{2,})(?:-try\d+)?)\.json")
 
 
 def agent_failed(r: Dict[str, Any]) -> bool:
     """A harness run failed: non-zero exit, or a JSON result flagged as an error (claude -p reports usage
     limits with is_error true)."""
+    if "error" in r:  # a sandboxed agent; its parser has already looked at the events
+        return r["error"] is not None
     if r["rc"] != 0:
         return True
     try:
@@ -144,7 +148,14 @@ def agent_failed(r: Dict[str, Any]) -> bool:
 
 
 def _limited(r: Dict[str, Any]) -> bool:
-    return bool(LIMIT_RE.search((r.get("stdout") or "")[-2000:] + (r.get("stderr") or "")))
+    return bool(LIMIT_RE.search((r.get("stdout") or "")[-2000:] + (r.get("stderr") or "") + str(r.get("error") or "")))
+
+
+def _in_sandbox(cmd: List[str], cwd: Path, timeout: int) -> Dict[str, Any]:
+    """Run an arm's own script on a store, without network."""
+    argv, env = sandbox.wrap(cmd, cwd, True, {}, network=False)
+    p = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    return {"rc": p.returncode, "stdout": p.stdout, "stderr": p.stderr[-4000:]}
 
 
 def corpus_id(corpus: Path) -> str:
@@ -154,15 +165,6 @@ def corpus_id(corpus: Path) -> str:
         f = corpus / name
         h.update(name.encode() + b"\0" + (f.read_bytes() if f.exists() else b"") + b"\0")
     return h.hexdigest()[:16]
-
-
-def _add_usage(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
-    """Sum two usage records (tokens, cost, turns); None stays None only if both are None."""
-    out = {}
-    for k in ("input_tokens", "output_tokens", "cost_usd", "turns"):
-        x, y = a.get(k), b.get(k)
-        out[k] = None if x is None and y is None else (x or 0) + (y or 0)
-    return out
 
 
 def _last_week(store: Path) -> int:
@@ -263,6 +265,8 @@ def _build(corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], ar
         meta = {"arm": arm_id, "harness": harness, "corpus": str(original_corpus),
                 "corpus_id": corpus_id(corpus), "corpus_sha256": corpus_sha256, "weeks": weeks,
                 "checkpoints": list(checkpoints), "ingest_model": model}
+        if "sandbox" in h:
+            meta.update(harness_label=h["label"], harness_version=_version(h), seed=world["seed"], size_rung=world.get("size_rung"))
         if world.get("difficulty") == "structural":
             rates = json.loads((corpus / "rates.json").read_text(encoding="utf-8"))
             if "reworded_questions" in rates:
@@ -296,10 +300,35 @@ def _build(corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], ar
             return None
         shutil.copytree(src, dst)
         fmt = dict(week=week, inbox=arm["inbox"], date_from=week_date(week, 0).isoformat(),
-                   date_to=week_date(week, 6).isoformat())
+                   date_to=week_date(week, 6).isoformat(), count=len(list(dst.iterdir())),
+                   files="\n".join(p.name for p in sorted(dst.iterdir())))
         calls = []
-        if arm["ingest"] == "agent":
-            prompt = prompt_t.format(**fmt) + ("\n" + arm["ingest_instruction"] if arm.get("ingest_instruction") else "")
+        prompt = prompt_t.format(**fmt) + ("\n" + arm["ingest_instruction"] if arm.get("ingest_instruction") else "")
+        name = f"ingest-w{week:02d}{sfx}"
+        if arm["ingest"] == "ledger":
+            layouts.write(arm["layout"], store, corpus, min(week, arm.get("stops_after", week)))
+        elif arm["ingest"] == "context" or ("sandbox" in h and arm["ingest"] == "agent"):
+            if arm["ingest"] == "context":
+                r = contextual.situate(store, week, h)
+                (logs / f"{name}.json").write_text(json.dumps(r, indent=1))
+                return r if agent_failed(r) else None
+            with tempfile.TemporaryDirectory(prefix="home-", dir=run_dir) as home:  # kept for this week's sessions only
+                message, thread, review = prompt, {}, h.get("second_pass", False)
+                for turn in range(MAX_TURNS):
+                    part = f"{name}-part{turn + 1}" if turn else name
+                    r = agents.work(h, message, store, True, tbin.parent if tbin else None, timeout,
+                                    logs / f"{part}.trace.jsonl.gz", Path(home), resume=turn > 0)
+                    if h["format"] == "codex":  # counts a resumed session from its start
+                        r["usage"], thread = agents.used_since(r["usage"], thread), r["usage"]
+                    r["complete"] = bool(_COMPLETE.search(r.get("text") or ""))
+                    (logs / f"{part}.json").write_text(json.dumps(r, indent=1))
+                    if agent_failed(r):
+                        return r
+                    if r["complete"] and not review:
+                        break
+                    message = REVIEW if r["complete"] else CONTINUE
+                    review = review and not r["complete"]
+        elif arm["ingest"] == "agent":
             calls.append((f"ingest-w{week:02d}", _cmd(h["cmd"], prompt, tools, model, h.get("model_flag")), tbin))
         elif arm["ingest"] == "stages":
             for i, stage in enumerate(arm["stages"], 1):
@@ -335,6 +364,16 @@ def _build(corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], ar
 
 
 # --------------------------------------------------------------------------- ask
+# An agent may end its turn before a week's work is done. Then it gets the reply a user would give, in the same session.
+# The rule is the same for every arm and agent, and every turn counts towards the cost.
+MAX_TURNS = 12
+_COMPLETE = re.compile(r"STATUS:\W*complete\b", re.I)
+CONTINUE = """The work is not finished. Go on now: read what you have not read in full, and process every remaining file by the rules
+in `AGENTS.md`. End your turn with the status line again."""
+# An agent whose harness entry says `second_pass` reports work as complete that is not; it goes over every week once more.
+REVIEW = """Check your work: go through the new files once more, one after the other, and compare each with the knowledge base. Add
+every fact that is missing and correct what is wrong, by the rules in `AGENTS.md`. End your turn with the status line again."""
+
 ANSWER_RE = re.compile(r"\{[^{}]*\"answer\"[^{}]*\}", re.S)
 
 
@@ -370,18 +409,28 @@ def parse_answer(text: str) -> Dict[str, Any]:
                 a = json.loads(m)
             except ValueError:
                 continue
-            return {"answer": str(a.get("answer", "")), "citations": list(a.get("citations", []) or []),
+            value = a.get("answer", "")
+            return {"answer": "; ".join(map(str, value)) if isinstance(value, list) else str(value),
+                    "note": str(a.get("note") or ""), "citations": list(a.get("citations", []) or []),
                     "abstain": bool(a.get("abstain", False)), "parsed": True}
-    return {"answer": text[-500:], "citations": [], "abstain": False, "parsed": False}
+    return {"answer": text[-500:], "note": "", "citations": [], "abstain": False, "parsed": False}
 
 
-def full_context(snap: Path) -> str:
+def _version(h: Dict[str, Any]) -> str:
+    out = subprocess.run([h["cmd"][0], "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return out.stdout.strip().splitlines()[-1] if out.stdout.strip() else "unknown"
+
+
+def full_context(snap: Path, only: Optional[List[str]] = None) -> str:
     """Every file of a snapshot, headed by its relative path, in path order. AGENTS.md and hidden files are
-    left out: they tell an agent how to use tools, and the full-context condition has none."""
+    left out: they tell an agent how to use tools, and the full-context condition has none. `only` limits the
+    files to these source ids."""
     parts = []
     for p in sorted(snap.rglob("*")):
         rel = p.relative_to(snap)
         if not p.is_file() or rel.as_posix() == "AGENTS.md" or any(x.startswith(".") for x in rel.parts):
+            continue
+        if only is not None and not re.search(rf"-(?:{'|'.join(only)})-", p.name):
             continue
         parts.append(f"=== {rel.as_posix()} ===\n{p.read_text(encoding='utf-8', errors='replace').rstrip()}\n")
     return "\n".join(parts)
@@ -395,7 +444,9 @@ def snapshot(store: Path, tag: str, dest: Path) -> Path:
     return dest
 
 
-CONDITIONS = ("tools", "curated-only", "full-context")
+CONDITIONS = ("tools", "curated-only", "full-context", "oracle", "closed-book")
+CHAT_CONDITIONS = ("full-context", "oracle", "closed-book")  # one prompt, no tools
+NOT_IN_ORACLE = ("provenance", "abstention")  # the evidence would be the answer, or there is none
 
 
 def stem(harness: str, condition: str = "tools") -> str:
@@ -405,92 +456,156 @@ def stem(harness: str, condition: str = "tools") -> str:
     return harness if condition == "tools" else f"{harness}-{condition}"
 
 
+class Asker:
+    """The questions of one run under one condition.
+
+    Failed harness runs are kept in the answer file (flagged `error`) but do not count as done, so a rerun asks
+    them again; the rerun replaces them.
+
+    `condition`: "tools" (the agent searches the snapshot), "curated-only" (as tools, with the arm's raw folders,
+    `curated_exclude`, removed from the snapshot), or one prompt without tools: "full-context" (every file of the
+    snapshot), "oracle" (only the sources a question's gold rests on) and "closed-book" (no file at all).
+
+    A sandboxed agent cannot write to a snapshot, so all its questions share one. Other harnesses get a copy each."""
+
+    def __init__(self, run_dir: Path, qfile: Path, harness: str, condition: str = "tools", model: Optional[str] = None,
+                 timeout: int = 900, retries: int = 0, retry_wait: int = 900, patience: int = 0):
+        """`patience`: how many times to wait out a provider's rate limit without using up a retry."""
+        self.run_dir, self.harness, self.condition = run_dir, harness, condition
+        self.timeout, self.retries, self.retry_wait, self.patience = timeout, retries, retry_wait, patience
+        self.h = h = load_harness(harness)
+        self.sandboxed = "sandbox" in h
+        self.model = h["model"] if self.sandboxed else model
+        self.meta = json.loads((run_dir / "run.json").read_text())
+        self.arm = arm = load_arm(self.meta["arm"])
+        self.out_path = run_dir / f"answers-{stem(harness, condition)}.jsonl"
+        if condition == "curated-only" and not arm.get("curated_exclude"):
+            raise SystemExit(f"arm {arm['id']} has no curated layer (empty curated_exclude); curated-only does not apply")
+        if condition in CHAT_CONDITIONS and arm.get("curated_exclude"):
+            raise SystemExit(f"{condition} rests on the raw sources alone: run it on a raw-dump arm (R0), not {arm['id']}, "
+                             f"whose curated pages would enter the prompt and the ceiling verdict")
+        self.chat = condition in CHAT_CONDITIONS
+        if self.chat and "chat" not in h and "full_cmd" not in h:
+            raise SystemExit(f"harness {harness} has no full_cmd in harnesses.json; {condition} cannot run with it")
+        self.questions = [q for q in qmod.load(qfile) if condition != "oracle" or q.type not in NOT_IN_ORACLE]
+        name = {"full-context": "query-full.md", "oracle": "query-full.md", "closed-book": "query-closed.md"}.get(condition, "query.md")
+        self.prompt = (ROOT / "prompts" / name).read_text(encoding="utf-8")
+        self.snaps: Dict[int, Path] = {}
+        self.contexts: Dict[int, str] = {}
+        self.locks: Dict[int, threading.Lock] = {q.checkpoint: threading.Lock() for q in self.questions}
+        self.writing = threading.Lock()
+        self.tmp = Path(tempfile.mkdtemp(prefix="snapshots-", dir=run_dir)).resolve()  # /tmp is often RAM
+        kept: List[Dict[str, Any]] = []
+        if self.out_path.exists():
+            rows = [json.loads(l) for l in self.out_path.read_text().splitlines() if l.strip()]
+            other = sorted({str(r.get("query_model")) for r in rows if r.get("query_model") != self.model})
+            if other:
+                raise SystemExit(f"{self.out_path} holds answers from query model {', '.join(other)}, not {self.model}; "
+                                 f"answers from different models must not be mixed: move that file away or use another run directory")
+            kept = [r for r in rows if not r.get("error") and r.get("rc", 0) == 0]
+            qmod.check_recorded({q.id: q for q in self.questions}, kept, run_dir, qfile)
+            if len(kept) != len(rows):  # drop failed rows; they are asked again
+                self.out_path.write_text("".join(json.dumps(r, ensure_ascii=True) + "\n" for r in kept), encoding="utf-8")
+        self.done = {r["qid"] for r in kept}
+
+    def ready(self) -> List[qmod.Question]:
+        """Questions without an answer whose checkpoint the store has reached."""
+        tags = set(_git(self.run_dir / "store", "tag").split())
+        return [q for q in self.questions if f"cp-{q.checkpoint:02d}" in tags and q.id not in self.done]
+
+    def snapshot(self, cp: int) -> Path:
+        with self.locks[cp]:
+            if cp not in self.snaps:
+                snap = snapshot(self.run_dir / "store", f"cp-{cp:02d}", self.tmp / f"snap-{cp:02d}")
+                if self.condition == "curated-only":
+                    for d in self.arm["raw"]:  # the source documents only; the arm keeps its tools and working files
+                        shutil.rmtree(snap / d, ignore_errors=True)
+                for cmd in self.arm.get("prepare", ()):
+                    r = _in_sandbox(cmd, snap, 1800)
+                    if r["rc"] != 0:
+                        raise SystemExit(f"{' '.join(cmd)} failed on {self.run_dir.name} cp-{cp:02d}: {r['stderr'][-500:]}")
+                if self.condition == "full-context":
+                    self.contexts[cp] = full_context(snap)
+                self.snaps[cp] = snap
+            return self.snaps[cp]
+
+    def _call(self, q: qmod.Question, snap: Optional[Path], attempt: int) -> Dict[str, Any]:
+        context = full_context(snap, q.gold_sources) if self.condition == "oracle" else self.contexts.get(q.checkpoint, "")
+        prompt = self.prompt.format(question=q.text, today=week_date(q.checkpoint, 4).isoformat(), context=context)
+        if self.condition == "curated-only":
+            prompt += ("\nThe source documents have been removed. Everything you can use is in the curated part of the knowledge base; "
+                       "a source can still be named by the id that the curated part gives.")
+        if self.arm.get("query_instruction") and not self.chat:
+            prompt += "\n" + self.arm["query_instruction"]
+        if self.chat and "chat" in self.h:
+            before, mark, after = prompt.rpartition("\nQuestion: ")
+            return agents.chat(self.h, mark + after, before, self.timeout)
+        tools = _tools_bin(self.run_dir)
+        if self.sandboxed:
+            trace = self.run_dir / "traces" / stem(self.harness, self.condition) / f"{q.id}{f'-try{attempt}' if attempt else ''}.jsonl.gz"
+            return agents.work(self.h, prompt, snap, False, tools.parent if tools else None, self.timeout, trace)
+        work = self.tmp / f"q-{q.id}"
+        try:
+            if self.chat:  # the prompt is too large for argv; the agent runs in an empty directory
+                work.mkdir()
+                return run_agent(_cmd(self.h["full_cmd"], "", None, self.model, self.h.get("model_flag")), work, self.timeout, None, stdin=prompt)
+            shutil.copytree(snap, work)
+            return run_agent(_cmd(self.h["query_cmd"], prompt, _extra_tools(self.arm, self.harness, "query"), self.model,
+                                  self.h.get("model_flag")), work, self.timeout, tools)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def answer(self, q: qmod.Question) -> Dict[str, Any]:
+        """Ask one question and append its row to the answer file."""
+        snap = None if self.condition == "closed-book" else self.snapshot(q.checkpoint)
+        usage: Dict[str, Any] = {}
+        seconds = lost = 0.0
+        attempts = waits = 0
+        while True:
+            r = self._call(q, snap, attempts + waits)
+            if agent_failed(r) and _limited(r) and waits < self.patience:
+                # The load of this experiment, not the arm, hit the limit: the attempt counts neither as a try nor as its cost.
+                waits += 1
+                lost += (r["usage"] or {}).get("cost_usd") or 0
+                time.sleep(self.retry_wait * random.uniform(0.5, 1.5))
+                continue
+            attempts += 1
+            usage = agents.add_usage(usage, r["usage"] or {})  # failed attempts cost tokens and time too
+            seconds += r["seconds"]
+            if not agent_failed(r) or attempts > self.retries:
+                break
+            time.sleep(self.retry_wait if _limited(r) else 5)  # waiting is not counted in seconds
+        row = {"qid": q.id, "arm": self.meta["arm"], "harness": self.harness, "run": self.run_dir.name, "checkpoint": q.checkpoint,
+               "question": q.text,
+               "type": q.type, "condition": self.condition, **parse_answer(r["text"] if "text" in r else r["stdout"]),
+               "query_model": self.model, "ingest_model": self.meta.get("ingest_model"),
+               "rc": r["rc"], "error": agent_failed(r), "seconds": round(seconds, 2),
+               "attempts": attempts, "waits": waits, "lost_usd": round(lost, 6), "usage": usage, "stderr_tail": (r["stderr"] or str(r.get("error") or ""))[-300:]}
+        with self.writing:
+            with open(self.out_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=True) + "\n")
+            if not row["error"]:
+                self.done.add(q.id)
+        return row
+
+    def close(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
 def ask(run_dir: Path, qfile: Path, harness: str, jobs: int = 1, timeout: int = 900, limit: Optional[int] = None,
         retries: int = 0, retry_wait: int = 900, model: Optional[str] = None, condition: str = "tools") -> Path:
-    """Ask each question once in a fresh snapshot. Failed harness runs are kept in the file (flagged
-    `error`) but do not count as done, so a rerun asks them again; the rerun replaces them.
-
-    `condition`: "tools" (the agent searches the snapshot), "curated-only" (as tools, with the arm's raw
-    folders, `curated_exclude`, removed from the snapshot) or "full-context" (every file of the snapshot is
-    put into the prompt and the agent gets no tools)."""
-    h = load_harness(harness)
-    store = run_dir / "store"
-    meta = json.loads((run_dir / "run.json").read_text())
-    arm = load_arm(meta["arm"])
-    out_path = run_dir / f"answers-{stem(harness, condition)}.jsonl"
-    if condition == "curated-only" and not arm.get("curated_exclude"):
-        raise SystemExit(f"arm {meta['arm']} has no curated layer (empty curated_exclude); curated-only does not apply")
-    if condition == "full-context" and arm.get("curated_exclude"):
-        raise SystemExit(f"full-context is the raw sources alone: run it on a raw-dump arm (R0), not {meta['arm']}, "
-                         f"whose curated pages would enter the prompt and the ceiling verdict")
-    full = condition == "full-context"
-    if full and "full_cmd" not in h:
-        raise SystemExit(f"harness {harness} has no full_cmd in harnesses.json; full-context cannot run with it")
-    tools = [] if full else _extra_tools(arm, harness, "query")
-    tbin = None if full else _tools_bin(run_dir)
-    qs = qmod.load(qfile)
-    tags = set(_git(store, "tag").split())
-    prompt_t = (ROOT / "prompts" / ("query-full.md" if full else "query.md")).read_text(encoding="utf-8")
-    kept: List[Dict[str, Any]] = []
-    if out_path.exists():
-        rows = [json.loads(l) for l in out_path.read_text().splitlines() if l.strip()]
-        other = sorted({str(r.get("query_model")) for r in rows if r.get("query_model") != model})
-        if other:
-            raise SystemExit(f"{out_path} holds answers from query model {', '.join(other)}, not {model}; "
-                             f"answers from different models must not be mixed: move that file away or use another run directory")
-        kept = [r for r in rows if not r.get("error") and r.get("rc", 0) == 0]
-        qmod.check_recorded({q.id: q for q in qs}, kept, run_dir, qfile)
-        if len(kept) != len(rows):  # drop failed rows; they are asked again below
-            out_path.write_text("".join(json.dumps(r, ensure_ascii=True) + "\n" for r in kept), encoding="utf-8")
-    done = {r["qid"] for r in kept}
-    todo = [q for q in qs if f"cp-{q.checkpoint:02d}" in tags and q.id not in done]
-    if limit:
-        todo = todo[:limit]
-    snaps: Dict[int, Path] = {}
-    tmp_root = Path(tempfile.mkdtemp(prefix="kbt-"))
-    for cp in sorted({q.checkpoint for q in todo}):
-        snaps[cp] = snapshot(store, f"cp-{cp:02d}", tmp_root / f"snap-{cp:02d}")
-        if condition == "curated-only":
-            for d in arm["curated_exclude"]:
-                shutil.rmtree(snaps[cp] / d, ignore_errors=True)
-    contexts = {cp: full_context(s) for cp, s in snaps.items()} if full else {}
-
-    def call(prompt: str, work: Path) -> Dict[str, Any]:
-        if full:  # the prompt is too large for argv; the agent runs in an empty directory
-            return run_agent(_cmd(h["full_cmd"], "", None, model, h.get("model_flag")), work, timeout, None, stdin=prompt)
-        return run_agent(_cmd(h["query_cmd"], prompt, tools, model, h.get("model_flag")), work, timeout, tbin)
-
-    def one(q):
-        work = tmp_root / f"q-{q.id}"
-        if full:
-            work.mkdir()
-        else:
-            shutil.copytree(snaps[q.checkpoint], work)
-        prompt = prompt_t.format(question=q.text, today=week_date(q.checkpoint, 4).isoformat(),
-                                 context=contexts.get(q.checkpoint, ""))
-        usage: Dict[str, Any] = {}
-        seconds = 0.0
-        attempts = 0
-        for n in range(retries + 1):
-            r = call(prompt, work)
-            attempts += 1
-            usage = _add_usage(usage, r["usage"] or {})  # failed attempts cost tokens and time too
-            seconds += r["seconds"]
-            if not agent_failed(r):
-                break
-            if n < retries:
-                time.sleep(retry_wait if _limited(r) else 5)  # waiting is not counted in seconds
-        shutil.rmtree(work, ignore_errors=True)
-        a = parse_answer(r["stdout"])
-        return {"qid": q.id, "arm": meta["arm"], "harness": harness, "run": run_dir.name, "checkpoint": q.checkpoint,
-                "question": q.text,
-                "type": q.type, "condition": condition, **a, "query_model": model, "ingest_model": meta.get("ingest_model"),
-                "rc": r["rc"], "error": agent_failed(r), "seconds": round(seconds, 2),
-                "attempts": attempts, "usage": usage, "stderr_tail": r["stderr"][-300:]}
-
-    with open(out_path, "a", encoding="utf-8") as f, ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
-        for res in ex.map(one, todo):
-            f.write(json.dumps(res, ensure_ascii=True) + "\n")
-            f.flush()
-    shutil.rmtree(tmp_root, ignore_errors=True)
-    return out_path
+    """Ask every open question of a run once (see Asker)."""
+    asker = Asker(run_dir, qfile, harness, condition, model, timeout, retries, retry_wait)
+    try:
+        todo = asker.ready()[:limit or None]
+        with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
+            for done in as_completed([ex.submit(asker.answer, q) for q in todo]):
+                done.result()
+        # answers arrive in any order; the file keeps the order of the questions
+        order = {q.id: i for i, q in enumerate(asker.questions)}
+        rows = [json.loads(l) for l in asker.out_path.read_text().splitlines()] if asker.out_path.exists() else []
+        asker.out_path.write_text("".join(json.dumps(r, ensure_ascii=True) + "\n" for r in sorted(rows, key=lambda r: order[r["qid"]])),
+                                  encoding="utf-8")
+    finally:
+        asker.close()
+    return asker.out_path
