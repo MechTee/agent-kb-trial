@@ -319,10 +319,9 @@ class MatrixTest(unittest.TestCase):
         self.assertNotEqual(calls[1][1], calls[2][1])  # every week starts with an empty home
         self.assertFalse(calls[2][1].exists())
 
-    def test_the_second_pass_and_its_tokens(self):
+    def test_a_resumed_codex_session_is_not_paid_twice(self):
         done = "All filed.\nSTATUS: complete"
-        calls, logs = self.ingest("luna", "STATUS: incomplete", done, done, done, done)
-        self.assertEqual([prompt for prompt, _, _ in calls[1:3]], [runner.CONTINUE, runner.REVIEW])
+        _, logs = self.ingest("luna", "STATUS: incomplete", "STATUS: incomplete", done, done)
         self.assertEqual([r["usage"]["input_tokens"] for r in logs], [100, 100, 100])  # Codex reports 100, 200, 300
         self.assertEqual([r["usage"]["tool_calls"] for r in logs], [3, 3, 3])
 

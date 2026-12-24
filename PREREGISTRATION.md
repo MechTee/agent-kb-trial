@@ -146,4 +146,11 @@ listed below.
 
 ## Amendments
 
-None.
+**25 December 2026, 00:40.** Part A was running, and no curated store of part B had been finished or questioned.
+
+1. Luna does not go over each week a second time. Its pilot showed that one sentence about the output limit of Codex's shell tool
+   (`ingest_note` in `harnesses.json`) makes it finish a week in one or two turns, and a second pass on top of that would have
+   exceeded the quota. The sentence is the same for all of luna's arms.
+2. The instructions of W1 name the directory of its skills, and its setup leaves the configuration file that a normal installation
+   has. Without them Luna did not find the skills and read a false warning that the tool had never been set up. The builds of W1
+   that had started were deleted and started again for both agents.

@@ -39,7 +39,7 @@ VAULT="$PWD"
 while [ "$VAULT" != / ] && [ ! -e "$VAULT/_raw" ]; do VAULT="$(dirname "$VAULT")"; done
 exec bwrap --die-with-parent --unshare-user --unshare-net --unshare-ipc --unshare-uts --ro-bind /usr /usr \
   --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 --dev /dev --tmpfs /tmp \
-  --dir /home/agent/.config --ro-bind "$TOOLS/lib" /lib-owiki --bind "$VAULT" "$VAULT" --chdir "$PWD" --clearenv \
+  --dir /home/agent/.config --ro-bind-try "$TOOLS/config" /home/agent/.config/obsidian-wiki --ro-bind "$TOOLS/lib" /lib-owiki --bind "$VAULT" "$VAULT" --chdir "$PWD" --clearenv \
   --setenv PATH /usr/bin --setenv HOME /home/agent --setenv LANG C.UTF-8 --setenv PYTHONPATH /lib-owiki \
   --setenv PYTHONDONTWRITEBYTECODE 1 --setenv OBSIDIAN_WIKI_NO_UPDATE_CHECK 1 --setenv OBSIDIAN_AUTO_SYNC 0 \
   python3 -m obsidian_wiki "$@"
@@ -49,5 +49,8 @@ chmod +x "$TOOLS/bin/obsidian-wiki"
 mkdir -p _raw
 "$TOOLS/bin/obsidian-wiki" setup --vault . --project . --project-only --copy --no-hooks </dev/null
 printf 'OBSIDIAN_VAULT_PATH=.\n' > .env
+# What a normal setup leaves in the home directory; without it every command warns that setup has never been run.
+mkdir -p "$TOOLS/config"
+printf 'OBSIDIAN_VAULT_PATH=.\nOBSIDIAN_WIKI_VERSION=%s\n' "$VERSION" > "$TOOLS/config/config"
 "$TOOLS/bin/obsidian-wiki" --version 2>/dev/null || true
 rm -f setup.sh

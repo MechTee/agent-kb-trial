@@ -303,7 +303,7 @@ def _build(corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], ar
                    date_to=week_date(week, 6).isoformat(), count=len(list(dst.iterdir())),
                    files="\n".join(p.name for p in sorted(dst.iterdir())))
         calls = []
-        prompt = prompt_t.format(**fmt) + ("\n" + arm["ingest_instruction"] if arm.get("ingest_instruction") else "")
+        prompt = "\n".join([prompt_t.format(**fmt), *filter(None, [arm.get("ingest_instruction"), h.get("ingest_note")])])
         name = f"ingest-w{week:02d}{sfx}"
         if arm["ingest"] == "ledger":
             layouts.write(arm["layout"], store, corpus, min(week, arm.get("stops_after", week)))
@@ -313,10 +313,10 @@ def _build(corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], ar
                 (logs / f"{name}.json").write_text(json.dumps(r, indent=1))
                 return r if agent_failed(r) else None
             with tempfile.TemporaryDirectory(prefix="home-", dir=run_dir) as home:  # kept for this week's sessions only
-                message, thread, review = prompt, {}, h.get("second_pass", False)
+                thread: Dict[str, Any] = {}
                 for turn in range(MAX_TURNS):
                     part = f"{name}-part{turn + 1}" if turn else name
-                    r = agents.work(h, message, store, True, tbin.parent if tbin else None, timeout,
+                    r = agents.work(h, CONTINUE if turn else prompt, store, True, tbin.parent if tbin else None, timeout,
                                     logs / f"{part}.trace.jsonl.gz", Path(home), resume=turn > 0)
                     if h["format"] == "codex":  # counts a resumed session from its start
                         r["usage"], thread = agents.used_since(r["usage"], thread), r["usage"]
@@ -324,10 +324,8 @@ def _build(corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], ar
                     (logs / f"{part}.json").write_text(json.dumps(r, indent=1))
                     if agent_failed(r):
                         return r
-                    if r["complete"] and not review:
+                    if r["complete"]:
                         break
-                    message = REVIEW if r["complete"] else CONTINUE
-                    review = review and not r["complete"]
         elif arm["ingest"] == "agent":
             calls.append((f"ingest-w{week:02d}", _cmd(h["cmd"], prompt, tools, model, h.get("model_flag")), tbin))
         elif arm["ingest"] == "stages":
@@ -370,9 +368,6 @@ MAX_TURNS = 12
 _COMPLETE = re.compile(r"STATUS:\W*complete\b", re.I)
 CONTINUE = """The work is not finished. Go on now: read what you have not read in full, and process every remaining file by the rules
 in `AGENTS.md`. End your turn with the status line again."""
-# An agent whose harness entry says `second_pass` reports work as complete that is not; it goes over every week once more.
-REVIEW = """Check your work: go through the new files once more, one after the other, and compare each with the knowledge base. Add
-every fact that is missing and correct what is wrong, by the rules in `AGENTS.md`. End your turn with the status line again."""
 
 ANSWER_RE = re.compile(r"\{[^{}]*\"answer\"[^{}]*\}", re.S)
 

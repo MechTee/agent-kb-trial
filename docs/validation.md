@@ -39,12 +39,13 @@ support.
 
 **G6 found that the harness, not the method, decided what a store held.** Codex CLI cuts long tool output. With its default
 limit GPT-6 Luna read the week's documents only in part and stopped: the temporal fact store held 29% of the current values after
-four weeks. With a higher limit it stated 99% of the first week's. Three more changes followed, for every arm alike:
+four weeks. With a higher limit it stated 99% of the first week's. Three more changes followed:
 
 - An agent that ends its turn before it reports the week as complete is told to go on, in the same session. In a new session it
   had forgotten what it had read.
-- Luna often reported weeks as complete that were not. It now goes over every week a second time.
-- One arm's instructions named its skills without their path, which Luna then did not find. The path is now given.
+- Codex shows its model at most 10,000 tokens per call unless the model asks for more. Luna read forty files at once, saw a cut-off
+  result and gave up. Its prompt now names the limit and how to raise it.
+- One arm's instructions named its skills without their directory, which Luna then did not find. The directory is now given.
 
 **G7 and the first pilots** made the prompt ask for a bare value with remarks in a separate field, so that most answers can be
 compared as values.

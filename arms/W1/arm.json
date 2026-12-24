@@ -7,7 +7,7 @@
     "setup.sh"
   ],
   "setup_note": "setup.sh unpacks obsidian-wiki 2026.12.5 (pinned by sha256) into ../tools and runs its project-local setup; AGENTS.md comes from obsidian-wiki itself. Its command-line tool always runs in a sandbox of its own, without network and with nothing but the vault",
-  "ingest_instruction": "Use the obsidian-wiki skills: run the wiki-ingest skill on the new files in _raw/, then the wiki-lint skill.",
+  "ingest_instruction": "Use the obsidian-wiki skills in `.agents/skills/`: run the wiki-ingest skill on the new files in _raw/, then the wiki-lint skill.",
   "curated_exclude": [
     "_raw",
     "_archives",
@@ -33,7 +33,7 @@
     "projects": "projects"
   },
   "type_key": "category",
-  "query_instruction": "Use the obsidian-wiki skill wiki-query.",
+  "query_instruction": "Use the obsidian-wiki skill wiki-query (`.agents/skills/wiki-query/SKILL.md`).",
   "extra_allowed_tools": {
     "claude": {
       "ingest": [

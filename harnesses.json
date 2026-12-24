@@ -210,7 +210,7 @@
     "family": "openai",
     "model": "gpt-6-luna",
     "effort": "high",
-    "second_pass": true,
+    "ingest_note": "Your shell tool shows at most 10,000 tokens of output per call unless you ask for more. When you read several files in one call, start its input with the line `// @exec: {\"max_output_tokens\": 60000}` and read about ten files per call.",
     "format": "codex",
     "cmd": [
       "/usr/lib/openai-codex/bin/codex",

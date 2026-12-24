@@ -6,7 +6,8 @@ for every arm: question 1 on all arms, then question 2 on all arms, and so on. I
 is left out is therefore the same for every arm.
 
 The run stops an agent's new work, not work in progress, when its budget is used up: money for API keys, a share of the
-quota for subscriptions. Everything resumes where it stopped.
+quota for subscriptions. Everything resumes where it stopped. A file control.json in the runs directory lowers the numbers
+of the plan while it runs, e.g. {"min_free_mb": 6000, "agents": {"haiku": {"asks": 4}}}.
 """
 
 from __future__ import annotations
@@ -68,8 +69,17 @@ class Matrix:
         return self.root / "-".join(run)
 
     # ---- guards
-    def allowed(self, agent: str) -> bool:
-        a = self.agents[agent]
+    def control(self) -> Dict[str, Any]:
+        try:
+            return json.loads((self.root / "control.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def allowed(self, agent: str, kind: str) -> bool:
+        """May the agent start another job of this kind ("builds" or "asks")?"""
+        a, control = self.agents[agent], self.control()
+        if a["busy_" + kind] >= control.get("agents", {}).get(agent, {}).get(kind, a[kind]):
+            return False
         a["why"] = ""
         if a.get("max_usd") is not None and a["usd"] >= a["max_usd"]:
             a["why"] = "budget"
@@ -77,7 +87,7 @@ class Matrix:
             a["why"] = "quota"
         elif time.time() < a["paused_until"]:
             a["why"] = "pause"
-        elif _free_mb() < self.plan.get("min_free_mb", 2500):
+        elif _free_mb() < control.get("min_free_mb", self.plan.get("min_free_mb", 2500)):
             a["why"] = "memory"
         return not a["why"]
 
@@ -118,11 +128,12 @@ class Matrix:
     def build_worker(self, agent: str) -> None:
         while not self.stop:
             job = None
-            if self.allowed(agent):
-                with self.lock:
+            with self.lock:
+                if self.allowed(agent, "builds"):
                     job = next((b for b in self.builds if b["run"][2] == agent and b["state"] == "waiting"), None)
-                    if job:
-                        job["state"] = "building"
+                if job:
+                    job["state"] = "building"
+                    self.agents[agent]["busy_builds"] += 1
             if job is None:
                 if not any(b["state"] in ("waiting", "building") for b in self.builds if b["run"][2] == agent):
                     return
@@ -144,6 +155,9 @@ class Matrix:
                 self.log(f"BUILD {'-'.join(job['run'])} stopped ({job['tries']}): {type(e).__name__} {str(e)[-300:]}")
                 self.report(agent, {"cost_usd": self._build_cost(d) - before}, True)
                 time.sleep(20)
+            finally:
+                with self.lock:
+                    self.agents[agent]["busy_builds"] -= 1
 
     @staticmethod
     def _build_cost(d: Path) -> float:
@@ -177,12 +191,13 @@ class Matrix:
     def ask_worker(self, agent: str) -> None:
         while not self.stop:
             pick = None
-            if self.allowed(agent):
-                with self.lock:
+            with self.lock:
+                if self.allowed(agent, "asks"):
                     ready = [q for q in self.queues if q["agent"] == agent and self._load(q)]
                     if ready:
                         best = min(ready, key=lambda q: (q["prio"], q["todo"][0][0], q["order"], q["cp"]))
                         pick = best, best["todo"].pop(0)[1]
+                        self.agents[agent]["busy_asks"] += 1
             if pick is None:
                 with self.lock:
                     mine = [q for q in self.queues if q["agent"] == agent]
@@ -201,6 +216,9 @@ class Matrix:
             except Exception:  # noqa: BLE001
                 self.log(f"ASK {'-'.join(q['run'])} {question.id} crashed: {traceback.format_exc()[-400:]}")
                 self.report(agent, None, True)
+            finally:
+                with self.lock:
+                    self.agents[agent]["busy_asks"] -= 1
 
     # ---- status
     def log(self, line: str) -> None:
