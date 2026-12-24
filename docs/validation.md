@@ -1,0 +1,50 @@
+# Is the design right? Gates before the main runs
+
+The main runs (`benchmark/plan.json`) start only when these gates have been worked through. The criteria were written before
+the checks ran. When a gate failed, the design was changed and the check repeated. All checks use the development world
+(seed 1), whose answers never enter the results.
+
+| Gate | Question it settles | Passes if | Result |
+| --- | --- | --- | --- |
+| G1 Golds | Do the golds follow from the documents? | the prover derives 100% of the golds of every main world; no oracle failure shared by two model families comes from a wrong or ambiguous gold; 30 golds of the main worlds hold up in a check by hand | passed: 2,494 of 2,494 golds in 14 worlds derived; five oracle failures shared by Haiku and Luna, read one by one, all rest on correct golds (four times both missed that a codename and a project are the same thing, once both gave only a first name); 30 of 30 golds hold in the check by hand (`proof/handcheck.md`), which first found four kinds of unfair questions, see below |
+| G2 Talk | Does the added talk stay free of tracked facts? | no line of talk names a value of a tracked attribute; a model that reads a sample of lines finds none that states one | passed: 0 of 285,359 lines name one; none of 400 lines read by a model states one |
+| G3 Positive control | Can the benchmark show a benefit of structure? | a store written from the ledger beats the raw folder by at least 10 points, 95% interval above zero | passed: Haiku 99.4% against 78.1%, difference +21 points [+15, +28]; Luna 100% against 77.5%, difference +23 points [+13, +32] |
+| G4 Harm control | Can it show harm? | a store that stopped being updated in week 4 scores below the perfect store on update questions, interval above zero | passed: 29% against 100% on update questions, difference −71 points [−84, −58] |
+| G5 A/A test | Does it report differences where there are none? | the raw folder asked twice: interval includes zero | passed: 79.0% and 79.0% of 300 questions, difference 0.0 [−4.0, +4.0] |
+| G6 Manipulation | Do the arms differ in what they are meant to differ in? | four-week pilot: each curated layer holds at least 60% of the current values, is opened for at least 80% of the questions, and every ingest session reads the arm's own instructions | Haiku passed: the six stores hold 82 to 100% of the current values, readers open the curated layer for every question. Luna's builds start only when its stores have passed; the result is added here |
+| G7 Judge | Is the grading right? | rule judge and a judge of another family agree on at least 97% of the calibration answers; every contradiction has been read and no systematic error of the rule judge is left | passed: 99.3% of 742 answers; of the 5 contradictions the rule judge was right in 4, the fifth was a bare first name, after which the prompt asks for a full name |
+| G8 Statistics | Does the analysis find what is there and nothing else? | on simulated runs: at most 5% false alarms without an effect, about 95% coverage, and at least 80% power for a difference of 5 points | partly: false alarms at most 4%, coverage 95 to 97%; a 5-point difference of the six packages together is found in 82 to 100% of simulated studies, of a single arm only in 22 to 76%. The study therefore rests on the group comparison, and a single arm without a difference counts as undecided |
+| G9 Review | What did we not see? | an independent model reviews the design as an adversary; no fatal flaw stays open | passed after changes: GPT-6.3 Astra raised 2 fatal and 13 serious points, all answered below |
+
+`analysis/gates.py` computes G3 to G5 and the oracle failures (G3 on the final wording of the questions), `python3 -m kbtrial.coverage` the first part of G6,
+`analysis/simulate.py` G8, `proof/solve.py` the proof of the golds.
+
+## What the gates changed
+
+**G9 split the study in two.** The first design compared the published methods only as complete packages, each with its own
+layout, instructions and tools. A difference could not have been traced to the structure. Part A now holds the facts constant
+and varies only the layout; part B compares packages and claims nothing about causes. The world became the unit of
+replication, the primary test became a comparison of groups, and the hypotheses lost everything that one build per arm cannot
+support.
+
+**G1 found unfair questions four times.** The golds followed from the documents, but the questions left room:
+
+- "What day is the security review for X?" had the gold "not in the knowledge base" where somebody had proposed a day that
+  nobody confirmed. Both model families answered with the proposal and noted that it was one. The questions now ask which day
+  *was agreed*.
+- "Answer with one of: QA lead; UX lead; …" left out the way out, so agents picked a role and noted "inferred, not stated". Every
+  choice list now ends with "not in the knowledge base".
+- Values with several good translations, such as roles and risks, now come with the list of choices.
+- Counts now ask for numbered items, because the added talk contains unnumbered promises.
+
+**G6 found that the harness, not the method, decided what a store held.** Codex CLI cuts long tool output. With its default
+limit GPT-6 Luna read the week's documents only in part and stopped: the temporal fact store held 29% of the current values after
+four weeks. With a higher limit it stated 99% of the first week's. Three more changes followed, for every arm alike:
+
+- An agent that ends its turn before it reports the week as complete is told to go on, in the same session. In a new session it
+  had forgotten what it had read.
+- Luna often reported weeks as complete that were not. It now goes over every week a second time.
+- One arm's instructions named its skills without their path, which Luna then did not find. The path is now given.
+
+**G7 and the first pilots** made the prompt ask for a bare value with remarks in a separate field, so that most answers can be
+compared as values.

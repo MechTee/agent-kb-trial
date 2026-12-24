@@ -1,48 +1,149 @@
-# Pre-registration (DRAFT, not frozen)
+# Pre-registration v1
 
-Freeze by tagging `prereg-v1` before phase 2. After that, changes go in a dated amendments section, never in place.
+Frozen by the commit that adds this text, before the first main run. The timestamp is our own: no registry holds a copy.
+Later changes go under Amendments with a date, never in place.
 
 ## Question
 
-Which knowledge-base structure lets coding agents keep the most facts findable and correct over 26 weeks of
-ingest, at the lowest cost per question?
+An agent answers questions about a company from documents that arrive over 26 weeks. Two things are often mixed up:
 
-## Hypotheses
+- **Part A, form.** If two stores hold the same correct facts, does it matter how the facts are laid out?
+- **Part B, packages.** If an agent curates the documents itself by one of the published methods, are its later answers
+  better or cheaper than with the raw files? A method is a package of layout, instructions and tools. Part B compares
+  packages; it cannot say which of these three caused a difference. Part A isolates the layout.
 
-1. H1 raw access: arms with searchable verbatim sources (R0, R1, W2, O1, I1) beat W1 on single-fact and provenance accuracy.
-2. H2 time: W2, O1, I1 beat W1 on temporal and update questions.
-3. H3 cost: curated arms cost less per question than R0 at equal or better accuracy (non-inferiority margin 3 points).
-4. H4 schema: W2 and O1 have fewer schema violations, one-way links and near-duplicates per 100 pages than W1 at week 26.
-5. H5 staged ingest: I1 has lower fact loss and fewer schema violations than W2, at higher ingest cost.
-6. H6 human methods (optional arms): PARA and Johnny.Decimal do not beat W2 and have more misfiled notes.
+## What was known when this was written
 
-## Primary outcome
+Everything below comes from the development world (seed 1), which is not analysed. `docs/validation.md` has the details.
 
-Answer accuracy (judge-confirmed) over all question types at the week-26 checkpoint.
+- The raw folder scores 0.79 with Haiku, falling from 0.93 in week 4 to 0.74 in week 26, and about 0.8 with Luna. A store written
+  from the ledger scores between 0.98 and 1.00.
+- In a pilot of part A all five layouts scored between 0.92 and 1.00, so part A may end in "no difference that matters".
+- Curated arms were built for four weeks to test that they work and hold what the documents say. Their answers at week 4
+  were seen: with Haiku 0.92 to 0.99, the raw folder 0.93. No curated arm has been graded at a later week or in another world
+  of this generator version.
+- An earlier pilot (h1, 21,000 words, one run per arm) could not separate the arms.
 
-## Secondary outcomes
+## Worlds
 
-Per-type accuracy, citation support, false abstentions, query cost, ingest cost, fact recall, store health, drift
-from week 4 to 26.
+- `kbtrial gen --difficulty structural --rates benchmark/rates.json`. All text comes from templates. Facts, questions and
+  golds come from one ledger. Source ids are random numbers, so that they give nothing away.
+- Part A: seeds 21 to 26, a company with 48 projects, 24 clients and 120 people; 149 questions each.
+- Part B: seeds 2 to 5, a company with 12 projects, 6 clients and 40 people; about 400,000 words in 830 documents, most of it talk
+  without a recorded fact; 200 questions each.
+- Questions are spread over weeks 4, 12 and 26 and over nine types: single fact 10%, multi-hop 15%, temporal 10%,
+  update 15%, count 10%, set 10%, cause 10%, provenance 10%, not in the knowledge base 10%.
+- `proof/solve.py`, which shares no code with the generator, must derive every gold from the documents that have arrived by
+  the question's week. A question that it cannot derive is not used.
 
-## Design
+## Arms
 
-- Corpus: seed-fixed synthetic world (`kbtrial gen`), rendered by a model from a family not under test.
-- Arms: R0, R1, W1, W2, O1, I1 (core); P1, Z1, J1 (optional).
-- Runs: 3 per arm in phase 2, one harness (Claude Code) and one pinned model; phase 3 repeats the best two arms and
-  W1 on Codex and Pi.
-- Queries: fresh session per question, snapshot without git history, answer JSON with citations.
-- Judge: rule judge plus an LLM judge from a third family; human audit of a random 10% and all disagreements.
+**Part A.** Written from the ledger by `kbtrial/layouts.py`; same statements, dates and sources in all five. The source
+documents are removed.
 
-## Analysis
+| Arm | Layout |
+| --- | --- |
+| L1 | pages: one per project, client and person, current values first, tables across projects |
+| L2 | notes: one file per project, client and person, dated lines in the order of events |
+| L3 | journal: one file per week |
+| L4 | table: one CSV file, each row with the period in which it held |
+| L5 | fact base: the same rows in SQLite behind a search command |
 
-- Mixed-effects logistic regression: correct ~ arm * type + checkpoint + (1 | question) + (1 | run).
-- Comparisons: each core arm vs W1 and vs R0; Holm correction over H1 to H5.
-- Bootstrap 95% intervals over questions.
-- Minimum detectable difference about 7 points (300 paired questions, alpha 0.05, power 0.8, 20% discordance).
-- All runs, including failed ones, are reported.
+**Part B.** Every arm keeps the source documents. R0 to C1 add nothing that an agent curates.
+
+| Arm | Adds |
+| --- | --- |
+| R0 | nothing; the agent's own shell and file tools |
+| R2 | a BM25 search command over passages |
+| C1 | R2 with a model-written context in front of every passage (contextual retrieval, lexical half) |
+| M1 | one growing memory file |
+| T1 | temporal fact store with the edge schema of Graphiti |
+| W1 | obsidian-wiki 2026.12.5 with its own skills |
+| W2 | agent-first wiki, the design of the authors of this study |
+| O1 | Open Knowledge Format bundle with its official skills |
+| I1 | ICM workspace: a record library filled by a staged pipeline |
+| L1 | reference, not a candidate: the perfect pages of part A next to the source documents |
+
+M1, T1, W1, W2, O1 and I1 are the six curated packages. Each uses its authors' instructions. No template or prompt of any arm
+mentions the rule by which some sources outrank others. The rule stands in one document of week 1.
+
+## Agents
+
+| Name | Builds with | Answers with | Model, effort |
+| --- | --- | --- | --- |
+| haiku | Claude Code | Claude Code | Claude Haiku 5.5, low |
+| luna | Codex CLI | Oh My Pi | GPT-6 Luna, high |
+
+Luna's answers run on an API key that Codex CLI does not accept, hence the second harness. Each agent reads the stores that it
+built itself. Arms are compared within agents; there is no conclusion about models or harnesses. Every session runs in a sandbox
+that shows the store and nothing else.
+
+A week of ingest ends when the agent reports it as complete. If it ends its turn earlier, it is told in the same session to go on,
+up to twelve turns per week. Luna often reports work as complete that is not, so it is also told once per week to compare every new
+file with the store again. This belongs to the agent, like its model: it holds for all of luna's arms, and arms are only compared
+within an agent. Every turn counts towards the cost.
+
+## Runs, in order of priority (`benchmark/plan.json`)
+
+1. Part A: 6 worlds × 5 layouts × 2 agents × 149 questions.
+2. Part B: 4 worlds × 10 arms × 2 agents × 200 questions, world by world. One build per arm, agent and world.
+3. The six curated packages with the source documents removed: about 100 of the 200 questions, the same for every arm.
+4. Controls without tools on worlds 2 and 3: evidence only (oracle) and no documents (closed book) with about 100 questions, all
+   documents in the prompt with 60.
+5. Exploratory: R0 and R2 at 30,000 and 1.8 million words on worlds 2 and 3 with about 100 questions; Gemini 4 Hydrogen as a third
+   reader of part A in two worlds with 60 questions.
+
+Each question is one fresh session on a read-only snapshot. A session that fails is repeated up to two times; if no answer
+comes, the answer is wrong. An attempt that hits a provider's rate limit is repeated and does not count, because the load comes
+from this experiment and not from the arm. These runs stop at 150 USD for haiku, 55 USD for luna's answers and 49% of a
+weekly subscription quota for luna's builds. All runs stop at 06:15 on 25 December 2026, whatever is complete by then.
+
+What counts is settled without looking at any result: an arm that is not complete in at least three worlds for both agents is
+reported as unfinished and leaves the tests. After that a world counts only if every remaining arm of the part is complete in it
+for both agents.
+
+## Outcomes and tests
+
+The unit of replication is the world. An arm's score in a world is its accuracy there, averaged over the two agents.
+Arms are compared inside worlds (randomised complete blocks, one pooled error; `analysis/stats.py`). Accuracy is in
+percentage points.
+
+| Test | Statement | Decision |
+| --- | --- | --- |
+| A1 | Layouts differ in accuracy | Tukey's intervals for all ten pairs. A pair differs if its interval excludes 0; it is equivalent if its interval lies within ±5 points; otherwise open |
+| A2 | Layouts differ in cost per question | same, on the logarithm of the cost at list prices |
+| **B1** | **The six curated packages together differ from R0** | **primary test of part B: mean of six minus R0, two-sided 5%** |
+| B2 | A single arm differs from R0 | eight contrasts (R2, C1, six packages), Holm |
+| B3 | One package is the best | Tukey over all nine arms; without a clear winner we report the group that cannot be told apart |
+| B4 | Curated packages answer more cheaply and are at most 3 points worse than R0 | both one-sided tests must pass; the larger p-value counts |
+| B5 | Agents lose part of what a perfect store offers | L1 minus mean of six |
+| B6 | Curated packages lose more than R0 from week 4 to week 26 | difference of differences over the six question types that have at least ten questions at every checkpoint, equal weights |
+| B7 | Curation helps more where several statements must be combined | gain over R0 on temporal, update, count, set, cause and multi-hop questions minus gain on single-fact, provenance and "not in the knowledge base" questions |
+
+B4 to B7 are secondary and share one Holm correction. Everything else is descriptive: results per agent, per type and
+per week, the question bootstrap for these very stores, curated layer alone, how much of the current facts each store
+states, how often readers open which layer, build cost and the number of questions after which a build has paid off.
+
+What this can detect (`analysis/simulate.py`): with four worlds and moderate build luck, a difference of 5 points of the six
+packages together almost surely, of a single arm in about half to two thirds of the studies, and 8 points of a single arm in
+more than nine of ten. A single arm that shows no difference may still have one of 5 points.
+
+What it cannot show: anything about text that people wrote, about larger or slower-moving companies, about stronger
+models, or about packages in versions other than the pinned ones. Four worlds from one generator are a narrow population.
+
+## Judging
+
+- A deterministic rule judge decides. The prompt asks for a bare value, and questions whose values have several good
+  translations name the choices, so most answers are compared as values.
+- A model of the other family grades every answer without seeing the verdict (luna's answers by Haiku, haiku's by Luna).
+  Agreement is reported per arm. Every contradiction is read. If they show a bug in the rule judge, it is fixed for all
+  arms, all answers are graded again, and the change is listed below with its effect.
 
 ## Exclusions
 
-A run is excluded only if the harness crashed before week 4; it is then re-run once with a new seed and both are
-reported.
+No question, arm or world is removed after its answers have been graded, except through a proven error in a gold, which is
+listed below.
+
+## Amendments
+
+None.
