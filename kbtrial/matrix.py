@@ -7,7 +7,8 @@ is left out is therefore the same for every arm.
 
 The run stops an agent's new work, not work in progress, when its budget is used up: money for API keys, a share of the
 quota for subscriptions. Everything resumes where it stopped. A file control.json in the runs directory lowers the numbers
-of the plan while it runs, e.g. {"min_free_mb": 6000, "agents": {"haiku": {"asks": 4}}}.
+of the plan while it runs, e.g. {"min_free_mb": 6000, "agents": {"haiku": {"asks": 4}}}. Two processes can share a runs
+directory if one only builds and the others only ask; the plan's "control" then names a file for each.
 """
 
 from __future__ import annotations
@@ -71,7 +72,7 @@ class Matrix:
     # ---- guards
     def control(self) -> Dict[str, Any]:
         try:
-            return json.loads((self.root / "control.json").read_text(encoding="utf-8"))
+            return json.loads((self.root / self.plan.get("control", "control.json")).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
 

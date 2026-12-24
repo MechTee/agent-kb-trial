@@ -28,7 +28,7 @@ def rows(worlds, arms, accuracy, condition="tools", questions=90, seed=1):
     rng = random.Random(seed)
     return [{"world": w, "arm": a, "agent": g, "builder": g, "condition": condition, "qid": f"Q{i:04d}", "type": TYPES[i % 9],
              "week": (4, 12, 26)[i // 9 % 3], "correct": rng.random() < accuracy(w, a), "error": None,
-             "cost": 0.002 if a in analyze.CURATED else 0.004, "tokens": 1000, "calls": 3, "run": "r", "verdict": {"false_abstain": False}}
+             "cost": 0.002 if a in analyze.CURATED else 0.004, "tokens": 1000, "calls": 3, "run": "r", "verdict": {"false_abstain": False}, "second": None}
             for w in worlds for a in arms for g in analyze.AGENTS for i in range(questions)]
 
 

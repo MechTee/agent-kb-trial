@@ -1,0 +1,90 @@
+"""Grade a whole runs directory: the rule judge, a judge of another model family, and what every store holds.
+
+    python3 -m kbtrial.grade runs/main [--no-panel] [--no-stores]
+
+Incremental: verdicts and store measurements that exist are kept, so it can run again while new answers arrive.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import tempfile
+from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+from . import coverage, judge, panel, questions
+from .runner import load_arm, load_harness, snapshot, stem
+
+JUDGE = {"anthropic": "luna", "openai": "haiku", "google": "haiku"}  # no model grades its own family
+CONDITIONS = ("curated-only", "full-context", "oracle", "closed-book")
+SAMPLE = 30  # traces per checkpoint that are searched for the layer a reader opened
+
+
+def answer_files(root: Path) -> List[Tuple[Path, str, str]]:
+    """(run directory, reader, condition) of every answer file."""
+    out = []
+    for path in sorted(root.glob("*/answers-*.jsonl")):
+        name = path.stem[len("answers-"):]
+        condition = next((c for c in CONDITIONS if name.endswith("-" + c)), "tools")
+        out.append((path.parent, name if condition == "tools" else name[:-len(condition) - 1], condition))
+    return out
+
+
+def _corpus(run: Path) -> Path:
+    return Path(json.loads((run / "run.json").read_text(encoding="utf-8"))["corpus"])
+
+
+def measure(run: Path) -> None:
+    """stores.json: what the curated layer states at each checkpoint, and which layer readers opened."""
+    arm, corpus, out = load_arm(json.loads((run / "run.json").read_text(encoding="utf-8"))["arm"]), _corpus(run), run / "stores.json"
+    known: Dict[str, Dict] = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
+    weeks = {q.id: q.checkpoint for q in questions.load(corpus / "questions.jsonl")}
+    tags = subprocess.run(["git", "tag"], cwd=run / "store", capture_output=True, text=True).stdout.split()
+    for tag in sorted(tags):
+        week = int(tag[3:])
+        readers = {}
+        for folder in sorted((run / "traces").glob("*")) if (run / "traces").exists() else []:
+            traces = [t for t in sorted(folder.glob("Q*.jsonl.gz")) if "-try" not in t.name and weeks.get(t.name.split(".")[0]) == week][:SAMPLE]
+            if traces:
+                readers[folder.name] = traces
+        entry = known.get(tag)
+        if entry and all(entry["read"].get(r, {}).get("n", 0) >= len(t) for r, t in readers.items()):
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            store = snapshot(run / "store", tag, Path(tmp) / "s")
+            entry = known.setdefault(tag, coverage.coverage(store, arm, corpus, week) if not entry else entry)
+            entry["read"] = {}
+            for reader, traces in readers.items():
+                seen = [coverage.layers(t, store, arm) for t in traces]
+                entry["read"][reader] = {"n": len(seen), "curated": sum(c for c, _ in seen) / len(seen), "raw": sum(r for _, r in seen) / len(seen)}
+    out.write_text(json.dumps(known, indent=1) + "\n", encoding="utf-8")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("runs", type=Path)
+    ap.add_argument("--no-panel", action="store_true")
+    ap.add_argument("--no-stores", action="store_true")
+    args = ap.parse_args()
+    files = answer_files(args.runs)
+    for run, reader, condition in files:
+        judge.judge(run, _corpus(run) / "questions.jsonl", reader, condition)
+    print(f"rule judge: {len(files)} answer files")
+    if not args.no_panel:
+        def ask(job):
+            run, reader, condition = job
+            return panel.judge(run, _corpus(run) / "questions.jsonl", reader, JUDGE[load_harness(reader)["family"]], condition, jobs=4)
+        with ThreadPoolExecutor(8) as pool:
+            print(f"panel: {len(list(pool.map(ask, files)))} answer files")
+    if not args.no_stores:
+        runs = [r.parent for r in sorted(args.runs.glob("*/run.json")) if load_arm(json.loads(r.read_text(encoding="utf-8"))["arm"]).get("curated_exclude")]
+        with ProcessPoolExecutor(8) as pool:
+            print(f"stores: {len(list(pool.map(measure, runs)))} measured")
+
+
+if __name__ == "__main__":
+    main()

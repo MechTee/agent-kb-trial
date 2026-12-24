@@ -16,7 +16,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from . import agents, contextual, layouts, manifest, sandbox
 from . import questions as qmod
@@ -431,11 +431,13 @@ def full_context(snap: Path, only: Optional[List[str]] = None) -> str:
     return "\n".join(parts)
 
 
-def snapshot(store: Path, tag: str, dest: Path) -> Path:
-    """Export a tag without .git, so agents cannot read history."""
+def snapshot(store: Path, tag: str, dest: Path, without: Iterable[str] = ()) -> Path:
+    """Export a tag without .git, so agents cannot read history. `without` names top-level folders to leave out."""
     dest.mkdir(parents=True, exist_ok=True)
-    archive = subprocess.run(["git", "archive", tag], cwd=store, check=True, capture_output=True).stdout
-    subprocess.run(["tar", "-x", "-C", str(dest)], input=archive, check=True)
+    names = [n for n in _git(store, "ls-tree", "-z", "--name-only", tag).split("\0") if n and n not in without]
+    if names:
+        archive = subprocess.run(["git", "archive", tag, "--", *names], cwd=store, check=True, capture_output=True).stdout
+        subprocess.run(["tar", "-x", "-C", str(dest)], input=archive, check=True)
     return dest
 
 
@@ -511,10 +513,9 @@ class Asker:
     def snapshot(self, cp: int) -> Path:
         with self.locks[cp]:
             if cp not in self.snaps:
-                snap = snapshot(self.run_dir / "store", f"cp-{cp:02d}", self.tmp / f"snap-{cp:02d}")
-                if self.condition == "curated-only":
-                    for d in self.arm["raw"]:  # the source documents only; the arm keeps its tools and working files
-                        shutil.rmtree(snap / d, ignore_errors=True)
+                # curated-only drops the source documents; the arm keeps its tools and working files
+                snap = snapshot(self.run_dir / "store", f"cp-{cp:02d}", self.tmp / f"snap-{cp:02d}",
+                                self.arm["raw"] if self.condition == "curated-only" else ())
                 for cmd in self.arm.get("prepare", ()):
                     r = _in_sandbox(cmd, snap, 1800)
                     if r["rc"] != 0:

@@ -2,8 +2,9 @@
 # requires-python = ">=3.10"
 # dependencies = ["numpy==2.3.5", "scipy==1.16.3"]
 # ///
-"""The preregistered analysis. Reads judged answers, writes every number that the paper and the article use.
+"""The preregistered analysis. Reads graded answers, writes every number that the paper and the article use.
 
+    python3 -m kbtrial.grade runs/main
     uv run analysis/analyze.py runs/main --out analysis/results.json
 
 An answer that never came (timeouts and errors after all retries) is wrong. An arm that is not complete in at least three
@@ -36,6 +37,8 @@ def load(runs: Path) -> list:
     for judged in sorted(runs.glob("*/judged-*.jsonl")):
         meta = json.loads((judged.parent / "run.json").read_text(encoding="utf-8"))
         lines = lambda path: map(json.loads, path.read_text(encoding="utf-8").splitlines())
+        second = {v["qid"]: v for p in judged.parent.glob(judged.name.replace("judged-", "panel-").replace(".jsonl", "-*.jsonl"))
+                  if p.stem.rpartition("-")[2] in ("haiku", "luna") for v in lines(p)}
         answers = {a["qid"]: a for a in lines(judged.with_name(judged.name.replace("judged-", "answers-")))}
         for j in lines(judged):
             a = answers[j["qid"]]
@@ -44,7 +47,7 @@ def load(runs: Path) -> list:
                          "condition": a["condition"], "qid": a["qid"], "type": a["type"], "week": a["checkpoint"],
                          "correct": bool(j["correct"]) and not a["error"], "error": a["error"], "cost": use.get("cost_usd") or 0.0,
                          "tokens": (use.get("input_tokens") or 0) + (use.get("output_tokens") or 0), "calls": use.get("tool_calls") or 0,
-                         "run": judged.parent.name, "verdict": j})
+                         "run": judged.parent.name, "verdict": j, "second": second.get(a["qid"])})
     return rows
 
 
@@ -150,6 +153,54 @@ def part_b(rows, prefix="b") -> dict:
     return out
 
 
+def judges(rows) -> dict:
+    """Agreement of the rule judge with the judge of the other family, per arm and overall, and every contradiction."""
+    seen = [r for r in rows if r["second"] and not r["error"]]
+    share = lambda rs: {"n": len(rs), "agree": 100 * float(np.mean([r["correct"] == r["second"]["correct"] for r in rs]))}
+    return {"all": share(seen), "by_arm": {a: share([r for r in seen if r["arm"] == a]) for a in sorted({r["arm"] for r in seen})},
+            "contradictions": [{"run": r["run"], "agent": r["agent"], "condition": r["condition"], "qid": r["qid"], "rule": r["correct"],
+                                "reason": r["second"]["reason"]} for r in seen if r["correct"] != r["second"]["correct"]]}
+
+
+def stores(runs: Path) -> dict:
+    """Per built store: what the build cost, how it went and what the store states at each checkpoint."""
+    out = {}
+    for meta_file in sorted(runs.glob("*/run.json")):
+        run, meta = meta_file.parent, json.loads(meta_file.read_text(encoding="utf-8"))
+        logs = [json.loads(f.read_text(encoding="utf-8")) | {"week": int(f.stem.split("-")[1][1:]), "file": f.stem} for f in sorted(run.glob("logs/ingest-w*.json"))]
+        if not logs:
+            continue
+        measured = run / "stores.json"
+        weeks = {}
+        for r in logs:
+            weeks.setdefault(r["week"], []).append(r)
+        out[run.name] = {"world": Path(meta["corpus"]).name, "arm": meta["arm"], "agent": meta["harness"], "weeks": len(weeks),
+                         "cost": sum((r.get("usage") or {}).get("cost_usd") or 0 for r in logs), "minutes": sum(r.get("seconds") or 0 for r in logs) / 60,
+                         "turns": len(logs), "unfinished_weeks": sum(not any(r.get("complete", True) for r in w) for w in weeks.values()),
+                         "checkpoints": {tag: {k: c[k] for k in ("all", "words", "files", "read")} for tag, c in
+                                         (json.loads(measured.read_text(encoding="utf-8")) if measured.exists() else {}).items()}}
+    return out
+
+
+def packages(built: dict, part: dict) -> dict:
+    """Per curated package and agent: build cost, the questions after which it has paid for itself, and what its stores state."""
+    out = {}
+    for arm in CURATED + ["C1"]:
+        for agent in AGENTS:
+            mine = [s for s in built.values() if s["arm"] == arm and s["agent"] == agent and s["world"] in part["worlds"]]
+            if not mine or arm not in part["arms"]:
+                continue
+            cost = float(np.mean([s["cost"] for s in mine]))
+            saved = part["arms"]["R0"]["by_agent"][agent]["cost_per_1000"] - part["arms"][arm]["by_agent"][agent]["cost_per_1000"]
+            states = {tag: {k: float(np.mean([s["checkpoints"][tag]["all"][k] for s in mine])) for k in ("stated", "stale", "missing")}
+                      | {"words": float(np.mean([s["checkpoints"][tag]["words"] for s in mine]))}
+                      for tag in ("cp-04", "cp-12", "cp-26") if all(tag in s["checkpoints"] for s in mine)}
+            out[f"{arm} {agent}"] = {"build_cost": cost, "build_minutes": float(np.mean([s["minutes"] for s in mine])), "turns": float(np.mean([s["turns"] for s in mine])),
+                                     "unfinished_weeks": float(np.mean([s["unfinished_weeks"] for s in mine])), "saved_per_1000": saved,
+                                     "break_even_questions": 1000 * cost / saved if saved > 0 else None, "states": states}
+    return out
+
+
 def controls(rows) -> dict:
     out = defaultdict(dict)
     for r in rows:
@@ -164,7 +215,12 @@ def main():
     ap.add_argument("--out", type=Path, default=Path(__file__).with_name("results.json"))
     args = ap.parse_args()
     rows = load(args.runs)
-    result = {"answers": len(rows), "part_a": part_a(rows), "part_b": part_b(rows), "controls": controls(rows)}
+    result = {"answers": len(rows), "part_a": part_a(rows), "part_b": part_b(rows), "controls": controls(rows), "judges": judges(rows), "stores": stores(args.runs)}
+    if len(result["part_b"]["worlds"]) > 1:
+        result["packages"] = packages(result["stores"], result["part_b"])
+    # The same tests with the verdicts of the other judge; an answer that it has not graded keeps the first verdict.
+    second = [r | {"correct": r["second"]["correct"] if r["second"] and not r["error"] else r["correct"]} for r in rows]
+    result["second_judge"] = {"part_a": part_a(second).get("A1_accuracy_pairs"), "part_b": {k: v for k, v in part_b(second).items() if k.startswith("B")}}
     args.out.write_text(json.dumps(result, indent=1, default=float) + "\n", encoding="utf-8")
     for part in ("part_a", "part_b"):
         print(part, "worlds:", result[part]["worlds"], {a: round(v["accuracy"], 1) for a, v in result[part].get("arms", {}).items()})

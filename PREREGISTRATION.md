@@ -154,3 +154,9 @@ listed below.
 2. The instructions of W1 name the directory of its skills, and its setup leaves the configuration file that a normal installation
    has. Without them Luna did not find the skills and read a false warning that the tool had never been set up. The builds of W1
    that had started were deleted and started again for both agents.
+
+**25 December 2026, 00:55.** Part A was running, and no curated store of part B had been questioned.
+
+3. Luna answers 45 questions per checkpoint of part B, 135 per world, instead of 200, and 10 instead of 20 per checkpoint with
+   all documents in the prompt. Its provider limits the tokens per minute. The sample keeps the mix of question types and is the
+   same for every arm. `benchmark/plan.json` said so when this text was frozen; the text did not.
