@@ -1,0 +1,24 @@
+{
+  "name": "T1 Temporal fact store",
+  "inbox": "sources",
+  "ingest": "agent",
+  "curated_exclude": [
+    "sources"
+  ],
+  "required_frontmatter": [],
+  "type_folders": {},
+  "setup": [
+    "python3",
+    "_tools/facts.py",
+    "init"
+  ],
+  "export": [
+    "python3",
+    "_tools/facts.py",
+    "export"
+  ],
+  "note": "Bi-temporal knowledge graph edges after Graphiti/Zep (arXiv:2501.13956): its edge schema and extraction rules on SQLite, written by the agent under test. It is not Graphiti: no graph database, no embeddings, no separate extraction pipeline.",
+  "raw": [
+    "sources"
+  ]
+}
