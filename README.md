@@ -1,13 +1,14 @@
 # agent-kb-trial
 
 A controlled trial of knowledge bases that coding agents build and read. Agents file 26 weeks of a synthetic consultancy's
-documents by different published methods, then answer questions whose answers follow from a hidden ledger. A second part
+documents by six methods, then answer questions whose answers follow from a hidden ledger. A second part
 gives them the same correct facts in five layouts, so that form and curation can be told apart.
 
 - Article: `site/src/pages/form-or-facts.astro`, published with the [results site](https://mechtee.github.io/agent-kb-trial/)
 - Whitepaper: [`site/public/form-or-facts.pdf`](site/public/form-or-facts.pdf), source in [`paper/`](paper/paper.typ)
 - What was fixed in advance: [`PREREGISTRATION.md`](PREREGISTRATION.md) and [`benchmark/plan.json`](benchmark/plan.json)
 - Why the design can be trusted, and where not: [`docs/validation.md`](docs/validation.md)
+- Which approaches there are, and why some were not run: [`docs/approaches.md`](docs/approaches.md)
 - What was installed and how it was checked: [`docs/security-review.md`](docs/security-review.md)
 
 ## Status

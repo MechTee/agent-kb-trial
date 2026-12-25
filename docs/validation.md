@@ -49,3 +49,16 @@ four weeks. With a higher limit it stated 99% of the first week's. Three more ch
 
 **G7 and the first pilots** made the prompt ask for a bare value with remarks in a separate field, so that most answers can be
 compared as values.
+
+## What the gates missed
+
+The main runs brought up three faults that no gate had caught.
+
+- **A systematic error of the rule judge.** It marked "supply-forecast" wrong where the gold was "supply forecast". 29 of 7,899 answers were
+  affected, all of them right and 28 of them from the same layout (L2). The second judge contradicted the rule there; since then the rule ignores hyphens in
+  names. The calibration answers of G7 had contained no such case. A judge of another kind is worth its cost during the main runs too.
+- **Rate limits.** The pilots ran few sessions at a time. In the main runs Luna's provider limited the tokens per minute, and Anthropic the
+  number of simultaneous requests. The sample for Luna became smaller, sessions lost to a limit were repeated from the last good state
+  (PREREGISTRATION.md, items 8 and 9).
+- **A package that guards its own files.** The cross-linker of obsidian-wiki (W1) does not write into a git repository with uncommitted changes. The
+  runner keeps every store in git and commits after each week, so some weeks went without that step.
