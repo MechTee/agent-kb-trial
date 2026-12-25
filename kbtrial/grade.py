@@ -11,7 +11,6 @@ import argparse
 import json
 import subprocess
 import tempfile
-from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Tuple

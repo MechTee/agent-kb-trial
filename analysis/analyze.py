@@ -324,35 +324,6 @@ def told_answers(rows) -> dict:
     return out
 
 
-def contents_and_answers(rows, built: dict) -> dict:
-    """Exploratory: one point per store, the share of current facts that it states against its accuracy without the documents."""
-    cells = defaultdict(list)
-    for r in rows:
-        if r["condition"] == "curated-only" and r["arm"] in CURATED and r["agent"] in AGENTS and r["world"].startswith("b"):
-            cells[r["world"], r["arm"], r["agent"], r["week"]].append(correct(r))
-    points = []
-    for (world, arm, agent) in sorted({k[:3] for k in cells}):
-        checkpoints = built.get(f"{world}-{arm}-{agent}", {}).get("checkpoints", {})
-        seen = [(len(cells[world, arm, agent, w]), np.mean(cells[world, arm, agent, w]), 100 * checkpoints[f"cp-{w:02d}"]["all"]["stated"])
-                for w in (4, 12, 26) if cells.get((world, arm, agent, w)) and f"cp-{w:02d}" in checkpoints]
-        if len(seen) == 3:
-            n, accuracy, stated = map(np.array, zip(*seen))
-            points.append({"world": world, "arm": arm, "agent": agent, "accuracy": float((n * accuracy).sum() / n.sum()), "stated": float((n * stated).sum() / n.sum())})
-    if len(points) < 12:
-        return {"points": points}
-    y, x = np.array([p["accuracy"] for p in points]), np.array([p["stated"] for p in points])
-
-    def r2(*groups, line=None):  # share of the variance explained by group means and, if given, a line
-        columns = [np.ones(len(y))] + [np.array([p[g] == v for p in points], float) for g in groups for v in sorted({p[g] for p in points})[1:]]
-        fit = np.column_stack(columns + ([line] if line is not None else []))
-        rest = y - fit @ np.linalg.lstsq(fit, y, rcond=None)[0]
-        return float(1 - (rest @ rest) / ((y - y.mean()) @ (y - y.mean())))
-
-    slope, start = np.polyfit(x, y, 1)
-    return {"points": points, "r": float(np.corrcoef(x, y)[0, 1]), "slope": float(slope), "intercept": float(start),
-            "r2_stated": r2(line=x), "r2_package": r2("arm"), "r2_both": r2("arm", line=x)}
-
-
 def size_curve(rows) -> dict:
     """Raw files and search on the same two seeds and the same questions at three sizes of the document pile."""
     seeds, arms = ({"S": "s2-S", "M": "b2-M", "L": "s2-L"}, {"S": "s3-S", "M": "b3-M", "L": "s3-L"}), ("R0", "R2")
@@ -486,7 +457,6 @@ def main():
         result["part_b_week_12"] = part_b([r for r in rows if r["week"] <= 12], agents=TESTED)
     if "arms" in result["part_b"]:
         result["packages"] = packages(result["stores"], result["part_b"], rows)
-    result["contents_and_answers"] = contents_and_answers(rows, result["stores"])
     result["asked_facts"] = asked_facts(rows, result["stores"], args.corpora)
     result["codenames"] = codenames(rows, result["stores"], args.corpora)
     result["told"] = told(result["stores"]) | {"answers": told_answers(rows + followed)}
