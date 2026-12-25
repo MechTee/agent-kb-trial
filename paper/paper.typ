@@ -251,7 +251,7 @@ An AI agent (Claude Opus 5.6) wrote the generator, the arms, the analysis and th
 Haiku belongs to the same model family as that agent; Luna and the review model come from another vendor. The two contestants also grade each other's answers, but the rule decides.
 The review model also read the finished draft together with the data, twice. Its 18 and 14 points led to the analyses that we mark as not planned, to the repair of the rule and to more careful wording.
 
-The repository contains the generator with all seeds, the solver, the arms with pinned versions, the preregistration with its amendments, the checks and the analysis, but not the single answers and the session logs. Every number in the results is read from one file that the analysis writes. Prices are list prices of December 2026. We make no claims about time, because the machine was shared.
+The repository contains the generator with all seeds, the solver, the arms with pinned versions, the preregistration with its amendments, the checks and the analysis, but not the single answers and the session logs. Every number in the results is read from one file that the analysis writes. Prices are list prices of December 2026.
 
 #set text(size: 8pt)
 #bibliography("refs.yml", title: "References", style: "ieee")
