@@ -110,5 +110,425 @@
       "full",
       "-"
     ]
+  },
+  "_agents": "haiku, luna and hydrogen are the agents of the benchmark: one harness, one model and one reasoning effort each, run in a bubblewrap sandbox (kbtrial/sandbox.py). cmd: ingest, on a writable store; query_cmd: a question, on a read-only store. sandbox.secrets are read from local key files and passed in the environment; sandbox.files are private copies in the agent's empty home. price: public list price in USD per million tokens on 2026-12-24 (see docs/method.md); subscription runs are costed at the same price. Verified with Claude Code 2.1.345, Codex CLI and Oh My Pi as installed on that date; run.json records the versions.",
+  "haiku": {
+    "label": "Claude Code / Haiku 5.5, low effort",
+    "family": "anthropic",
+    "model": "claude-haiku-5-5",
+    "effort": "low",
+    "format": "claude",
+    "cmd": [
+      "/usr/lib/claude-code/claude",
+      "-p",
+      "{prompt}",
+      "--model",
+      "claude-haiku-5-5",
+      "--effort",
+      "low",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--tools",
+      "Bash,Read,Edit,Write,Glob,Grep,Skill",
+      "--permission-mode",
+      "bypassPermissions",
+      "--strict-mcp-config",
+      "--setting-sources",
+      "project,local",
+      "--max-turns",
+      "300"
+    ],
+    "resume_cmd": [
+      "/usr/lib/claude-code/claude",
+      "-p",
+      "{prompt}",
+      "--model",
+      "claude-haiku-5-5",
+      "--effort",
+      "low",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--tools",
+      "Bash,Read,Edit,Write,Glob,Grep,Skill",
+      "--permission-mode",
+      "bypassPermissions",
+      "--strict-mcp-config",
+      "--setting-sources",
+      "project,local",
+      "--max-turns",
+      "300",
+      "--continue"
+    ],
+    "query_cmd": [
+      "/usr/lib/claude-code/claude",
+      "-p",
+      "{prompt}",
+      "--model",
+      "claude-haiku-5-5",
+      "--effort",
+      "low",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--tools",
+      "Bash,Read,Glob,Grep,Skill",
+      "--permission-mode",
+      "bypassPermissions",
+      "--strict-mcp-config",
+      "--setting-sources",
+      "project,local",
+      "--no-session-persistence",
+      "--max-turns",
+      "60"
+    ],
+    "sandbox": {
+      "env": {
+        "DISABLE_UPDATES": "1",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "IS_SANDBOX": "1"
+      },
+      "secrets": {
+        "ANTHROPIC_API_KEY": "~/.config/kbtrial/anthropic.key"
+      }
+    },
+    "chat": {
+      "api": "anthropic",
+      "key": "~/.config/kbtrial/anthropic.key",
+      "tokens_per_minute": 4000000
+    },
+    "price": {
+      "input": 0.1,
+      "cached": 0.01,
+      "cache_write": 0.125,
+      "output": 0.5,
+      "long": {
+        "above": 100000,
+        "input": 0.5,
+        "cached": 0.05,
+        "cache_write": 0.625,
+        "output": 2.5
+      }
+    }
+  },
+  "luna": {
+    "label": "Codex / GPT-6 Luna, high effort",
+    "family": "openai",
+    "model": "gpt-6-luna",
+    "effort": "high",
+    "ingest_note": "Your shell tool shows at most 10,000 tokens of output per call unless you ask for more. When you read several files in one call, start its input with the line `// @exec: {\"max_output_tokens\": 60000}` and read about ten files per call.",
+    "format": "codex",
+    "cmd": [
+      "/usr/lib/openai-codex/bin/codex",
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "-m",
+      "gpt-6-luna",
+      "-c",
+      "model_reasoning_effort=high",
+      "-c",
+      "web_search=disabled",
+      "-c",
+      "tool_output_token_limit=60000",
+      "{prompt}"
+    ],
+    "resume_cmd": [
+      "/usr/lib/openai-codex/bin/codex",
+      "exec",
+      "resume",
+      "--last",
+      "--json",
+      "--skip-git-repo-check",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "-m",
+      "gpt-6-luna",
+      "-c",
+      "model_reasoning_effort=high",
+      "-c",
+      "web_search=disabled",
+      "-c",
+      "tool_output_token_limit=60000",
+      "{prompt}"
+    ],
+    "query_cmd": [
+      "/usr/lib/openai-codex/bin/codex",
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "-m",
+      "gpt-6-luna",
+      "-c",
+      "model_reasoning_effort=high",
+      "-c",
+      "web_search=disabled",
+      "{prompt}"
+    ],
+    "sandbox": {
+      "files": {
+        "/home/agent/.codex/auth.json": "~/.cache/kbtrial/codex-auth.json"
+      }
+    },
+    "chat": {
+      "api": "openai",
+      "key": "~/.config/kbtrial/openai.key",
+      "tokens_per_minute": 1800000
+    },
+    "price": {
+      "input": 0.1,
+      "cached": 0.01,
+      "cache_write": 0.125,
+      "output": 0.5,
+      "long": {
+        "above": 272000,
+        "input": 0.2,
+        "cached": 0.02,
+        "cache_write": 0.25,
+        "output": 0.75
+      }
+    }
+  },
+  "hydrogen": {
+    "label": "Oh My Pi / Gemini 4 Hydrogen, medium effort",
+    "family": "google",
+    "model": "gemini-4-hydrogen",
+    "effort": "medium",
+    "format": "omp",
+    "cmd": [
+      "/usr/lib/oh-my-pi/bin/omp",
+      "-p",
+      "--no-session",
+      "--no-extensions",
+      "--no-rules",
+      "--no-lsp",
+      "--no-title",
+      "--offline",
+      "--no-judge",
+      "--no-spotlight",
+      "--mode",
+      "json",
+      "--auto-approve",
+      "--model",
+      "google-ai-ultra/gemini-4-hydrogen",
+      "--thinking",
+      "medium",
+      "--tools",
+      "read,grep,glob,bash,edit,write",
+      "{prompt}"
+    ],
+    "query_cmd": [
+      "/usr/lib/oh-my-pi/bin/omp",
+      "-p",
+      "--no-session",
+      "--no-extensions",
+      "--no-rules",
+      "--no-lsp",
+      "--no-title",
+      "--offline",
+      "--no-judge",
+      "--no-spotlight",
+      "--mode",
+      "json",
+      "--auto-approve",
+      "--model",
+      "google-ai-ultra/gemini-4-hydrogen",
+      "--thinking",
+      "medium",
+      "--tools",
+      "read,grep,glob,bash",
+      "{prompt}"
+    ],
+    "sandbox": {
+      "files": {
+        "/home/agent/.omp/agent": "~/.cache/kbtrial/omp-home/.omp/agent"
+      },
+      "binds": {
+        "/home/agent/.omp/natives": "~/.cache/kbtrial/omp-home/.omp/natives"
+      }
+    },
+    "chat": {
+      "api": "cli",
+      "cmd": [
+        "/usr/lib/oh-my-pi/bin/omp",
+        "-p",
+        "--no-session",
+        "--no-extensions",
+        "--no-rules",
+        "--no-lsp",
+        "--no-title",
+        "--offline",
+        "--no-judge",
+        "--no-spotlight",
+        "--mode",
+        "json",
+        "--auto-approve",
+        "--model",
+        "google-ai-ultra/gemini-4-hydrogen",
+        "--thinking",
+        "medium",
+        "--no-tools"
+      ]
+    },
+    "price": {
+      "input": 1.5,
+      "cached": 0.075,
+      "cache_write": 1.5,
+      "output": 7.5
+    }
+  },
+  "luna-api": {
+    "label": "Oh My Pi / GPT-6 Luna, high effort",
+    "family": "openai",
+    "model": "gpt-6-luna",
+    "effort": "high",
+    "format": "omp",
+    "cmd": [
+      "/usr/lib/oh-my-pi/bin/omp",
+      "-p",
+      "--no-session",
+      "--no-extensions",
+      "--no-rules",
+      "--no-lsp",
+      "--no-title",
+      "--offline",
+      "--no-judge",
+      "--no-spotlight",
+      "--mode",
+      "json",
+      "--auto-approve",
+      "--model",
+      "openai/gpt-6-luna",
+      "--thinking",
+      "high",
+      "--tools",
+      "read,grep,glob,bash,edit,write",
+      "{prompt}"
+    ],
+    "query_cmd": [
+      "/usr/lib/oh-my-pi/bin/omp",
+      "-p",
+      "--no-session",
+      "--no-extensions",
+      "--no-rules",
+      "--no-lsp",
+      "--no-title",
+      "--offline",
+      "--no-judge",
+      "--no-spotlight",
+      "--mode",
+      "json",
+      "--auto-approve",
+      "--model",
+      "openai/gpt-6-luna",
+      "--thinking",
+      "high",
+      "--tools",
+      "read,grep,glob,bash",
+      "{prompt}"
+    ],
+    "sandbox": {
+      "files": {
+        "/home/agent/.omp/agent/config.yml": "benchmark/omp-retries.yml"
+      },
+      "binds": {
+        "/home/agent/.omp/natives": "~/.cache/kbtrial/omp-home/.omp/natives"
+      },
+      "secrets": {
+        "OPENAI_API_KEY": "~/.config/kbtrial/openai.key"
+      }
+    },
+    "chat": {
+      "api": "openai",
+      "key": "~/.config/kbtrial/openai.key",
+      "tokens_per_minute": 1800000
+    },
+    "price": {
+      "input": 0.1,
+      "cached": 0.01,
+      "cache_write": 0.125,
+      "output": 0.5,
+      "long": {
+        "above": 272000,
+        "input": 0.2,
+        "cached": 0.02,
+        "cache_write": 0.25,
+        "output": 0.75
+      }
+    }
+  },
+  "luna-sub": {
+    "label": "Oh My Pi / GPT-6 Luna, high effort, on a ChatGPT subscription",
+    "family": "openai",
+    "model": "gpt-6-luna",
+    "effort": "high",
+    "format": "omp",
+    "cmd": [
+      "/usr/lib/oh-my-pi/bin/omp",
+      "-p",
+      "--no-session",
+      "--no-extensions",
+      "--no-rules",
+      "--no-lsp",
+      "--no-title",
+      "--offline",
+      "--no-judge",
+      "--no-spotlight",
+      "--mode",
+      "json",
+      "--auto-approve",
+      "--model",
+      "openai-codex/gpt-6-luna",
+      "--thinking",
+      "high",
+      "--tools",
+      "read,grep,glob,bash,edit,write",
+      "{prompt}"
+    ],
+    "query_cmd": [
+      "/usr/lib/oh-my-pi/bin/omp",
+      "-p",
+      "--no-session",
+      "--no-extensions",
+      "--no-rules",
+      "--no-lsp",
+      "--no-title",
+      "--offline",
+      "--no-judge",
+      "--no-spotlight",
+      "--mode",
+      "json",
+      "--auto-approve",
+      "--model",
+      "openai-codex/gpt-6-luna",
+      "--thinking",
+      "high",
+      "--tools",
+      "read,grep,glob,bash",
+      "{prompt}"
+    ],
+    "sandbox": {
+      "files": {
+        "/home/agent/.omp/agent": "~/.cache/kbtrial/omp-codex/.omp/agent"
+      },
+      "binds": {
+        "/home/agent/.omp/natives": "~/.cache/kbtrial/omp-home/.omp/natives"
+      }
+    },
+    "price": {
+      "input": 0.1,
+      "cached": 0.01,
+      "cache_write": 0.125,
+      "output": 0.5,
+      "long": {
+        "above": 272000,
+        "input": 0.2,
+        "cached": 0.02,
+        "cache_write": 0.25,
+        "output": 0.75
+      }
+    }
   }
 }

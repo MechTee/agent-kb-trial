@@ -20,6 +20,7 @@ import subprocess
 from pathlib import Path
 from typing import Dict, List
 
+from . import lexicon
 from .world import Fact, Source, World
 
 FILLER = [
@@ -187,92 +188,256 @@ class _Hard:
         return ""
 
 
-def _scene(src: Source, world: World, facts: Dict[str, Fact]) -> str:
-    lines = [f"# {src.title}", "", f"Date: {src.date}  "]
+_TITLES_DE = [("Confirmed minutes: ", "Bestätigtes Protokoll: "), (" weekly sync", " Weekly"),
+              ("portfolio risk review", "Risikorunde Portfolio"),
+              ("Unconfirmed meeting notes: ", "Unbestätigte Mitschrift: "),
+              ("Signed contract: ", "Unterzeichneter Vertrag: "), ("support terms", "Supportbedingungen"),
+              ("Decision record: close ", "Beschlussprotokoll: Abschluss "),
+              ("Steering committee slides: ", "Lenkungskreis-Folien: "), ("Milestone plan", "Meilensteinplan"),
+              ("(decision record)", "(Beschlussprotokoll)"), ("Ticket export: ", "Ticket-Export: ")]
+_ATTRIBUTE = {"support_window": ("support window", "Supportfenster"), "tech_stack": ("language", "Programmiersprache"),
+              "cloud": ("hosting", "Hosting"), "role": ("role", "Rolle"), "location": ("location", "Standort"),
+              "top_risk": ("top risk", "größtes Risiko"), "owner": ("owner", "verantwortlich")}
+
+
+class _Speech:
+    """Words the turns of structural scenes. A wording never depends on another source's draw, so the same turn
+    reads the same on every size rung."""
+
+    def __init__(self, world: World, facts: Dict[str, Fact]):
+        self.world, self.facts = world, facts
+        self.varied = world.rates.get("varied_wording", 0)
+        self.codes = {f.subject.split(":", 1)[1]: f.value for f in world.facts if f.attribute == "codename"}
+        self.by_codename = set(world.codename_sources)
+        self.items = {(f.subject, f.attribute): f.value for f in world.facts
+                      if f.subject.startswith(("action:", "commitment:")) and f.attribute != "state"}
+
+    def project(self, src: Source, name: str) -> str:
+        return self.codes[name] if src.id in self.by_codename else name
+
+    def _rng(self, src: Source, key: str) -> random.Random:
+        """Alternatives to the plain wording, or an rng that always picks the plain one."""
+        rng = random.Random(f"{self.world.seed}:wording:{src.id}:{key}")
+        return rng if rng.random() < self.varied else _First()
+
+    def fact(self, src: Source, f: Fact, lang: str, mention: str = "", speaker: str = "") -> str:
+        kind, _, name = f.subject.partition(":")
+        rng = self._rng(src, f.id)
+        if kind == "project":
+            name = self.project(src, name)
+        if kind == "review":
+            if lang == "en":
+                return _say(f, self.world)
+            return lexicon.review(name, f.value, lang, rng)
+        if kind == "action":
+            project = self.project(src, self.items[f.subject, "project"])
+            text = self.items[f.subject, "item"]
+            if f.attribute == "state" and f.value == "done":
+                return self._pick(rng, lexicon.ACTIONS["done"][lang], id=name)
+            if lang == "en" and f.attribute != "state" or not self.varied and lang == "en":
+                return _say(f, self.world) if f.attribute != "project" else f"({name} belongs to {project}.)"
+            if f.attribute == "item":
+                return f"Aufgabe {name}: {lexicon.item(text, lang)}."
+            if f.attribute == "project":
+                return f"({name} gehört zu {project}.)"
+            return f"Aufgabe {name} ist offen." if lang == "de" else f"Action item {name} is open."
+        if kind == "person" and name == speaker:
+            return lexicon.say_self(f.attribute, f.value, lang)
+        return lexicon.say(kind, f.attribute, name, mention or f.value, bool(f.supersedes), lang, rng)
+
+    @staticmethod
+    def _pick(rng: random.Random, wordings: List[str], **slots) -> str:
+        return rng.choice(wordings).format(**slots)
+
+    def promise(self, src: Source, t, lang: str) -> str:
+        subject = t.referents["subject"]
+        what = self.items[subject, "promise"]
+        slots = {"id": subject.split(":")[1], "client": self.items[subject, "client"],
+                 "what": lexicon.DELIVERABLES[what] if lang == "de" else what}
+        kind = {"promise": "open", "withdraws": "withdrawn"}.get(t.kind, "delivered")
+        if t.referents.get("unnamed"):
+            kind = "delivered_unnamed"
+        return self._pick(self._rng(src, t.kind), lexicon.PROMISES[kind][lang], **slots)
+
+    def turn(self, src: Source, turns, i: int) -> str:
+        t = turns[i]
+        facts, lang = self.facts, t.language
+        de = lang == "de"
+        if t.kind == "talk":
+            return t.text
+        if t.kind == "authority_rule":
+            text = ("A decision binds only in a decision record or confirmed minutes. "
+                    "A signed contract beats chat. A later correction replaces the earlier statement. "
+                    "If we reverse a correction, the original value stands.")
+            if self.world.size_rung is None:
+                return text
+            return text + (" What counts is the day something was decided, not the day the paper reached you. "
+                           "The ticket system is the record for whether an action item is open or done. "
+                           "A written promise to a client is an open commitment until it is delivered or withdrawn in writing. "
+                           "In German, a decision record is a Beschlussprotokoll, confirmed minutes are a bestätigtes "
+                           "Protokoll and a signed contract is an unterzeichneter Vertrag.")
+        if t.kind == "distribution":
+            return f"Staff distribution list: {t.referents['staff']}."
+        if t.kind == "kickoff":
+            return f"These are the decisions from our {t.referents['time']} kickoff."
+        if t.kind == "terms":
+            value = lexicon.value(facts[t.fact_ids[0]].value, lang)
+            if de:
+                return (f"Für das Projekt, das wir am {t.referents['date']} um {t.referents['time']} gestartet haben, "
+                        f"gilt dieses Supportfenster: {value}.")
+            return (f"For the project we kicked off at {t.referents['time']} on {t.referents['date']}, "
+                    f"the support window is {value}.")
+        if t.kind == "request":
+            first, second = (lexicon.value(o, lang) for o in t.options)
+            return f"{self.request(t)} " + (f"Zur Wahl: {first} oder {second}?" if de else f"Options: {first} or {second}?")
+        if t.kind == "reply":
+            request = next(x for x in self.world.scenes[t.referents["source"]] if x.kind == "request")
+            second = request.options.index(facts[t.fact_ids[0]].value)
+            return f"Nimm {('den ersten', 'den zweiten')[second]}." if de else f"Use the {('first', 'second')[second]} one."
+        if t.kind == "near_duplicate":
+            statement = self.fact(src, facts[t.referents["original_fact"]], lang)
+            return ("Ich nehme das Übergabeteam in die ursprüngliche Nachricht auf. " if de
+                    else "Adding the handover team to the original note. ") + statement
+        if t.kind == "forward":
+            original = facts[t.referents["original_fact"]]
+            origin = next(s for s in self.world.sources if s.id == t.referents["source"])
+            said = next(x for x in self.world.scenes[origin.id] if original.id in x.fact_ids)
+            statement = self.fact(origin, original, said.language)
+            return ("Zur Übergabe des Kontos weitergeleitet.\n\n" if de else "Passing this along for the account handover.\n\n") + \
+                (f"Weitergeleitete Nachricht von {said.speaker} vom" if de else f"Forwarded message from {said.speaker} on") + \
+                f" {original.date}:\n> {said.speaker}: {statement}"
+        if t.kind in ("claim", "conflict"):
+            label = _ATTRIBUTE[facts[t.referents["fact"]].attribute][de]
+            value = lexicon.value(t.options[0], lang)
+            return f"{label} für {src.project}: {value}." if de else f"The {label} for {src.project} is {value}."
+        if t.kind == "corrects":
+            old, new = (lexicon.value(v, lang) for v in (turns[t.referents["turn"]].options[0], t.options[0]))
+            return f"Entschuldigung, {new}, nicht {old}." if de else f"Sorry, {new}, not {old}."
+        if t.kind == "reverses":
+            value = lexicon.value(t.options[0], lang)
+            return f"Die Korrektur nehmen wir zurück: Es bleibt bei {value}." if de else f"Reversing that correction: keep {value}."
+        if t.kind == "tentative":
+            return lexicon.tentative(t.referents["subject"].split(":", 1)[1], t.options[0],
+                                     random.Random(f"{self.world.seed}:{src.id}"))
+        if t.kind == "topic":
+            project = self.project(src, t.referents["subject"].split(":", 1)[1])
+            again = bool(facts[t.fact_ids[0]].supersedes)
+            if de:
+                return f"Wir müssen {'neu ' if again else ''}festlegen, wann {project} live geht."
+            return f"We need to {'revisit' if again else 'settle'} when {project} goes live."
+        if t.kind == "cause":
+            return lexicon.CAUSE_TEXT[facts[t.fact_ids[0]].value][lang][t.referents["variant"]]
+        if t.kind == "not_cause":
+            return lexicon.NOT_CAUSE_TEXT[t.options[0]][lang]
+        if t.kind == "proposal":
+            earlier, later = t.options
+            return f"Zur Auswahl stehen {earlier} und {later}." if de else f"The two available dates are {earlier} and {later}."
+        if t.kind == "decision":
+            is_later = facts[t.fact_ids[0]].value != turns[t.referents["turn"]].options[0]
+            if de:
+                return f"Dann nehmen wir den {('früheren', 'späteren')[is_later]} Termin."
+            return f"Let's go with the {('earlier', 'later')[is_later]} one."
+        if t.kind == "closes_item" and "item" in t.referents:
+            owner, _, task = facts[t.referents["item"]].value.partition(" to ")
+            return self._pick(_First(), lexicon.ACTIONS["done_unnamed"][lang], owner=owner,
+                              task=lexicon.TASKS_DE[task] if de else task)
+        if t.kind in ("promise", "delivers", "withdraws"):
+            return self.promise(src, t, lang)
+        if t.kind == "context":
+            return ("Bitte schickt die Agenda vor dem nächsten Termin, damit sich alle vorbereiten können." if de
+                    else "Please send the agenda ahead of the next call so people know what to prepare.")
+        f = facts[t.fact_ids[0]]
+        return self.fact(src, f, lang, t.referents.get("mention", ""), t.speaker)
+
+    @staticmethod
+    def request(t) -> str:
+        """The question of a directory request, as its reply quotes it."""
+        attribute = t.referents["attribute"]
+        if t.language == "de":
+            return f"Welchen Eintrag soll ich bei dir übernehmen ({_ATTRIBUTE[attribute][1]})?"
+        return f"Which entry should I use for your new {attribute}?"
+
+
+class _First:
+    """Stands in for an rng where the plain wording is wanted."""
+
+    @staticmethod
+    def choice(options):
+        return options[0]
+
+    @staticmethod
+    def random() -> float:
+        return 0.0
+
+
+def _table(src: Source, turns, speech: _Speech, de: bool) -> List[str]:
+    if src.kind == "tickets":
+        rows = [["Ticket", "Aufgabe" if de else "Summary", "Zuständig" if de else "Assignee", "Status" if de else "State"]]
+        for t in turns:
+            owner, _, task = t.options[0].partition(" to ")
+            state = {"open": "offen", "done": "erledigt"}[t.options[1]] if de else t.options[1]
+            rows.append([t.referents["subject"].split(":")[1], lexicon.TASKS_DE[task] if de else task, owner, state])
+    else:
+        rows = [["Projekt", "Start Abnahmetest", "Code Freeze", "Go-live", "Grund der Verschiebung"] if de else
+                ["Project", "Acceptance test starts", "Code freeze", "Go-live", "Reason for the move"]]
+        for t in turns:
+            project = t.referents["subject"].split(":", 1)[1]
+            go = dt.date.fromisoformat(t.options[0])
+            rng = random.Random(f"{speech.world.seed}:plan:{src.id}:{project}")
+            test, freeze = go - dt.timedelta(days=rng.choice((25, 32, 39))), go - dt.timedelta(days=rng.choice((8, 11, 15)))
+            why = ("unverändert" if de else "unchanged") if not t.fact_ids else lexicon.value(
+                speech.facts[t.fact_ids[1]].value, "de" if de else "en")
+            rows.append([project, test.isoformat(), freeze.isoformat(), go.isoformat(), why])
+    return [f"| {' | '.join(rows[0])} |", "|" + " --- |" * len(rows[0])] + [f"| {' | '.join(r)} |" for r in rows[1:]]
+
+
+def _slides(src: Source, turns, speech: _Speech) -> List[str]:
+    """Bullets without a speaker. Slides mention what has not changed only by name."""
+    lines = []
+    for t in turns:
+        f, de = speech.facts[t.fact_ids[0]], t.language == "de"
+        label = _ATTRIBUTE[f.attribute][de]
+        value = lexicon.value(f.value, t.language)
+        old = f" ({'bisher' if de else 'was'} {lexicon.value(t.options[0], t.language)})" if t.options else ""
+        others = {"top_risk", "owner", "cloud"} - {f.attribute}
+        lines += [f"- {label[0].upper() + label[1:]}: {value}{old}"]
+        lines += [f"- {_ATTRIBUTE[a][de][0].upper() + _ATTRIBUTE[a][de][1:]}: {'keine Änderung' if de else 'no change'}"
+                  for a in sorted(others)]
+        lines += ["- Go-live: " + ("siehe Meilensteinplan und Protokolle" if de else "see milestone plan and minutes")]
+        random.Random(f"{speech.world.seed}:slides:{src.id}").shuffle(lines)
+    return lines
+
+
+def _scene(src: Source, world: World, speech: _Speech) -> str:
+    turns = world.scenes[src.id]
+    title = src.title
+    de = turns[0].language == "de"
+    if de:
+        for english, german in _TITLES_DE:
+            title = title.replace(english, german)
+    lines = [f"# {title}", "", f"Date: {src.date}  "]
     if src.kind in ("meeting", "discussion"):
         lines.extend([f"Attendees: {', '.join(src.people)}", "", "## Transcript"])
     elif src.kind == "contract":
         lines.extend([f"Signed by: {', '.join(src.people)}", "", "## Service terms"])
     elif src.kind in ("email", "chat", "forwarded_email"):
         lines.extend([f"From: {src.people[0]}  ", f"To: {', '.join(src.people[1:])}"])
+    elif src.kind == "tickets":
+        lines.extend([f"Exported by: {src.people[0]}"])
+    elif src.kind in ("slides", "plan"):
+        lines.extend([f"Authors: {', '.join(src.people)}"])
     else:
         lines.extend([f"Authors: {', '.join(src.people)}", "", "## Discussion and agreements"])
     lines.append("")
-    turns = world.scenes[src.id]
+    if src.kind in ("tickets", "plan"):
+        return "\n".join(lines + _table(src, turns, speech, de)) + "\n"
+    if src.kind == "slides":
+        return "\n".join(lines + _slides(src, turns, speech)) + "\n"
     for i, t in enumerate(turns):
-        if t.kind == "authority_rule":
-            text = ("A decision binds only in a decision record or confirmed minutes. "
-                    "A signed contract beats chat. A later correction replaces the earlier statement. "
-                    "If we reverse a correction, the original value stands.")
-        elif t.kind == "distribution":
-            text = f"Staff distribution list: {t.referents['staff']}."
-        elif t.kind == "kickoff":
-            text = f"These are the decisions from our {t.referents['time']} kickoff."
-        elif t.kind == "terms":
-            text = (f"For the project we kicked off at {t.referents['time']} on {t.referents['date']}, "
-                    f"the support window is {facts[t.fact_ids[0]].value}.")
-        elif t.kind in ("request", "reply"):
-            request = t if t.kind == "request" else world.scenes[t.referents["source"]][0]
-            question = f"Which entry should I use for your new {request.referents['attribute']}?"
-            if t.kind == "request":
-                text = f"{question} Options: {t.options[0]} or {t.options[1]}?"
-            else:
-                choice = ("first", "second")[request.options.index(facts[t.fact_ids[0]].value)]
-                lines.extend([f"In reply to {t.referents['source']}:", f"> {question}", ""])
-                text = f"Use the {choice} one."
-        elif t.kind in ("forward", "near_duplicate"):
-            original = facts[t.referents["original_fact"]]
-            statement = _say(original, world)
-            if t.kind == "forward":
-                sender = world.scenes[t.referents["source"]][0].speaker
-                text = (f"Passing this along for the account handover.\n\n"
-                        f"Forwarded message from {sender} on {original.date}:\n> {sender}: {statement}")
-            else:
-                text = f"Adding the handover team to the original note. {statement}"
-        elif t.kind in ("claim", "conflict"):
-            attr = facts[t.referents["fact"]].attribute
-            label = {"support_window": "support window", "tech_stack": "language", "cloud": "hosting"}[attr]
-            text = f"The {label} for {src.project} is {t.options[0]}."
-        elif t.kind == "corrects":
-            previous = turns[t.referents["turn"]]
-            text = f"Sorry, {t.options[0]}, not {previous.options[0]}."
-        elif t.kind == "reverses":
-            text = f"Reversing that correction: keep {t.options[0]}."
-        elif t.kind == "tentative":
-            name = t.referents["subject"].split(":", 1)[1]
-            day = t.options[0]
-            text = random.Random(f"{world.seed}:{src.id}").choice([
-                f"Could we do the {name} on {day}?",
-                f"{day} would suit me for the {name}. What does everyone think?",
-                f"How about {day} for the {name}?",
-                f"I'd prefer {day} for the {name}, if that works for the team.",
-            ])
-        elif t.kind == "topic":
-            project = t.referents["subject"].split(":", 1)[1]
-            verb = "revisit" if facts[t.fact_ids[0]].supersedes else "settle"
-            text = f"We need to {verb} when {project} goes live."
-        elif t.kind == "proposal":
-            earlier, later = t.options
-            text = f"The two available dates are {earlier} and {later}."
-        elif t.kind == "decision":
-            proposal = turns[t.referents["turn"]]
-            date = facts[t.fact_ids[0]].value
-            choice = "earlier" if date == proposal.options[0] else "later"
-            text = f"Let's go with the {choice} one."
-        elif t.kind == "closes_item" and "item" in t.referents:
-            item = facts[t.referents["item"]]
-            owner, _, task = item.value.partition(" to ")
-            text = f"The action for {owner} to {task} is complete."
-        elif t.kind == "context":
-            text = "Please send the agenda ahead of the next call so people know what to prepare."
-        else:
-            f = facts[t.fact_ids[0]]
-            if f.subject == f"person:{t.speaker}" and f.attribute == "role":
-                text = f"I'm now working as {f.value}."
-            elif f.subject == f"person:{t.speaker}" and f.attribute == "location":
-                text = f"I'm based in {f.value} from now on."
-            else:
-                text = _say(f, world, t.referents.get("mention", ""))
+        if t.kind == "reply":
+            request = next(x for x in world.scenes[t.referents["source"]] if x.kind == "request")
+            lines.extend([f"In reply to {t.referents['source']}:", f"> {speech.request(request)}", ""])
+        text = speech.turn(src, turns, i)
         if src.kind == "meeting":
             minutes, seconds = divmod(2 * i, 60)
             lines.append(f"[{minutes:02d}:{seconds:02d}] {t.speaker}: {text}")
@@ -282,8 +447,6 @@ def _scene(src: Source, world: World, facts: Dict[str, Fact]) -> str:
 
 
 def template(src: Source, world: World, facts: Dict[str, Fact], rnd: random.Random, hard: "_Hard" = None) -> str:
-    if world.difficulty == "structural":
-        return _scene(src, world, facts)
     lines: List[str] = []
     stated = [facts[i] for i in src.facts]
     if hard:
@@ -385,12 +548,13 @@ def render_all(world: World, out: Path, mode: str = "template", prompt_path: Pat
     facts = {f.id: f for f in world.facts}
     rnd = random.Random(world.seed + 7)
     hard = _Hard(world, facts, random.Random(world.seed + 11)) if world.difficulty == "hard" else None
+    speech = _Speech(world, facts) if world.difficulty == "structural" else None
     cmd = os.environ.get("KBT_RENDER_CMD")
     fallbacks = 0
     for src in world.sources:
         d = out / "sources" / f"week-{src.week:02d}"
         d.mkdir(parents=True, exist_ok=True)
-        text = template(src, world, facts, rnd, hard)
+        text = _scene(src, world, speech) if speech else template(src, world, facts, rnd, hard)
         if mode == "llm":
             if not cmd:
                 raise SystemExit("KBT_RENDER_CMD is not set; it must read a prompt on stdin and print markdown")

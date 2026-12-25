@@ -7,6 +7,7 @@ disagreements are flagged for the human audit.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -26,6 +27,11 @@ _RAW_SOURCE = re.compile(r"(?:\d{4}-\d\d-\d\d-)?(S\d+)-\w+\.md")
 
 def norm(s: str) -> str:
     return re.sub(r"[^a-z0-9#+\-]+", " ", s.lower()).strip()
+
+
+def name(s: str) -> str:
+    """`norm` for names and values: "supply-forecast" is the file name of "supply forecast". Dates keep their hyphens."""
+    return norm(re.sub(r"(?<=[a-z])-|-(?=[a-z])", " ", s.lower()))
 
 
 NUMBER_WORDS = {w: i for i, w in enumerate(
@@ -68,7 +74,7 @@ _NO_DECISION = re.compile(
     rf"\b(?:undecided|unconfirmed|tbd|yet to be decided|no (?:final |binding )?decision|"
     rf"no (?:final )?{_SETTLED} (?:review )?(?:day|date|schedule)|"
     rf"(?:no (?:review )?(?:day|date|schedule)|nothing) (?:(?:has|had) been |was |is )?{_SETTLED}|"
-    rf"(?:not|never|no one|nobody) (?:yet )?(?:been )?(?:yet )?(?:{_SETTLED}|decide|agree))\b")
+    rf"(?:not|never|no one|nobody) (?:yet )?(?:been )?(?:yet )?(?:an? |the )?(?:final |binding )?(?:{_SETTLED}|decide|agree)(?: (?:day|date|decision))?)\b")
 # Adoption may be a predicate rather than a decision verb: "is now the review day".
 # A relative clause can instead qualify the day itself ("the day that was proposed").
 _DECISION = re.compile(
@@ -88,9 +94,9 @@ _PROPOSAL_BEFORE = re.compile(
     r"how about|proposal|suggestion|proposed day|suggested day) "
     r"(?:(?:holding|having|scheduling) (?:it|the review) |is |was )?(?:on |for |of )?)$")
 _PROPOSAL_AFTER = re.compile(
-    r"^ (?:(?:is|was|has been) )?(?:(?:just|only|merely) )?(?:a |an |the day that was )?"
+    r"^ (?:\d{4}-\d\d-\d\d )?(?:as )?(?:(?:is|was|has been) )?(?:(?:just|only|merely) )?(?:a |an |the day that was )?"
     r"(?:<denial>|(?:propos(?:ed|al)|suggest(?:ed|ion)|discussed|considered|floated|tentative|"
-    r"option|possibility|would suit)\b)")
+    r"preference|preferred|option|possibility|would suit)\b)")
 
 
 def _review_claims(ans: str, question: str):
@@ -173,6 +179,86 @@ def _provenance_correct(gold: str, answer: str, citations: List[str]) -> bool:
     return any(sid.upper() == gold for c in citations for sid in _SOURCE_ID.findall(str(c)))
 
 
+_FINISHED = r"(?:closed|done|completed?|finished|delivered|withdrawn|dropped|cancelled|erledigt|erfüllt|geliefert|zurückgezogen|gestrichen)"
+_LEFT_OUT = re.compile(
+    rf"\b(?:unchanged|unverändert|the same|identical|no change|not? (?:changed?|different)|did(?: not|n't) change|has(?: not|n't) changed|"
+    rf"(?:still|remains?)(?! open)|excluding|except|excluded|not open|no longer|not (?:included|assigned|owned?)|formerly|previously|used to|"
+    rf"no others?|(?:has |have |was |were )?(?:since )?(?:moved|corrected|handed over|passed) (?:from|to|away)|"
+    rf"(?:is|are|was|were|already|now|all|both|appears?|seems?) {_FINISHED}|{_FINISHED}(?: items?| ones?)?:)", re.I)
+_REMARK = re.compile(r"\(([^()]*)\)|\[([^\[\]]*)\]\(")
+
+
+def named_set(q: qmod.Question, answer: str) -> set:
+    """The members of a set question's universe that the answer gives as its answer.
+
+    A remark in parentheses explains the member before it: its content names no member, and "(done)" takes that
+    member out. A sentence that says what is *not* in the set ("A049 is closed", "owner and status are unchanged")
+    names no member either.
+    """
+    def remark(m):
+        said = m[1] or ""
+        finished = re.search(rf"\b(?:not open|{_FINISHED})\b", said, re.I) and not re.search(r"\b(?<!not )open\b", said, re.I)
+        return " <out> " if finished and not re.search(r"\b[AC]\d{3,}\b", said) else " "
+
+    text = _REMARK.sub(remark, answer.replace("**", "").replace("`", ""))
+    found = set()
+    for sentence in re.split(r"\n|\.\s+(?=[A-Z<])|;\s(?=[^;]*\b(?:unchanged|still(?! open)|remains?(?! open)|not|appears?|seems?)\b)|\b(?:but|whereas|while|although)\b", text):
+        out = _LEFT_OUT.search(sentence)
+        if out:  # what comes before an exclusion ("A1, A2, excluding A3") still counts unless it is the subject
+            head = sentence[:out.start()]
+            sentence = head if re.match(r"(?:excluding|except|formerly|previously)", out[0], re.I) else ""
+        if q.set_options is None:
+            prefix = q.gold_set[0][0]
+            for m in re.finditer(rf"\b({prefix}\d{{3,}})\b(\s*<out>)?", sentence):
+                if not m[2]:
+                    found.add(m[1])
+            continue
+        plain = f" {name(sentence.replace('<out>', ''))} "
+        # The longest name first, so that a project whose name contains another's is not counted twice.
+        for alias, member in sorted(((name(a), m) for m, names in q.set_options.items() for a in names), key=lambda x: -len(x[0])):
+            if f" {alias} " in plain:
+                found.add(member)
+                plain = plain.replace(f" {alias} ", " | ")
+    return found
+
+
+def set_f1(q: qmod.Question, a: Dict) -> Optional[float]:
+    if q.gold_set is None:
+        return None
+    named, gold = named_set(q, a.get("answer") or ""), set(q.gold_set)
+    return 2 * len(named & gold) / (len(named) + len(gold))
+
+
+def _plain_value(q: qmod.Question, ans: str) -> Optional[bool]:
+    """The verdict on an answer that is what the prompt asks for: a value or a list of values, nothing else.
+
+    None if it is a sentence; then the rules below read it."""
+    if q.gold_set is not None:
+        if re.search(r"\(|[.!?:]\s", ans):
+            return None
+        items = [name(re.sub(r"^\W*(?:and|und) ", "", i)) for i in re.split(r"[;,\n]|\s(?:and|und)\s", ans) if norm(i)]
+        if q.set_options is None:
+            known = {i: i for i in items if re.fullmatch(r"[ac]\d{3,}", i)}
+            gold = {name(i) for i in q.gold_set}
+        else:
+            known = {name(n): name(m) for m, names in q.set_options.items() for n in (m, *names)}
+            gold = {name(m) for m in q.gold_set}
+        if not items or any(len(i.split()) > 6 for i in items):
+            return None
+        if all(i in known for i in items):
+            return {known[i] for i in items} == gold
+        # A short item that is no member at all is an invented one.
+        invented = q.set_options is not None and not any(f" {k} " in f" {i} " for i in items if i not in known for k in known)
+        return False if invented else None
+    said, right, wrong = name(ans), {name(v) for v in [q.gold, *q.aliases]}, {name(v) for v in q.distractors}
+    if said in right | wrong:
+        return said in right
+    items = {name(i) for i in re.split(r"[;,\n]|\s(?:and|und|or|oder)\s", ans) if norm(i)}
+    if items and items <= right | wrong:  # several bare values where the question asks for one
+        return not items & wrong
+    return None
+
+
 def rule_correct(q: qmod.Question, a: Dict) -> bool:
     ans = a.get("answer", "") or ""
     abstained = bool(a.get("abstain")) or ABSTAIN_TEXT in ans.lower()
@@ -182,6 +268,11 @@ def rule_correct(q: qmod.Question, a: Dict) -> bool:
         return abstained
     if abstained:
         return False
+    plain = _plain_value(q, ans)
+    if plain is not None:
+        return plain
+    if q.gold_set is not None:
+        return named_set(q, ans) == set(q.gold_set)
     if q.type == "provenance":
         return _provenance_correct(q.gold, ans, a.get("citations", []))
     if q.type == "aggregation" and q.gold.isdigit():
@@ -196,8 +287,8 @@ def rule_correct(q: qmod.Question, a: Dict) -> bool:
 
 def _first(ans: str, values: List[str]) -> Optional[int]:
     """Position of the earliest of `values` in the answer, as whole tokens ("one" is not in "none")."""
-    na = f" {norm(ans)} "
-    found = [na.find(f" {norm(v)} ") for v in values if norm(v)]
+    na = f" {name(ans)} "
+    found = [na.find(f" {name(v)} ") for v in values if norm(v)]
     found = [i for i in found if i >= 0]
     return min(found) if found else None
 
@@ -205,6 +296,13 @@ def _first(ans: str, values: List[str]) -> Optional[int]:
 def multi_value(q: qmod.Question, a: Dict) -> bool:
     """The answer names another value of the gold's attribute, whichever comes first. Worth a second look."""
     return _first(a.get("answer", "") or "", q.distractors) is not None
+
+
+@functools.lru_cache(maxsize=2048)
+def _stored(store: Path, tag: str, path: str) -> Optional[str]:
+    """A file of a snapshot as text, or None. Stores also hold databases, so undecodable bytes are replaced."""
+    r = subprocess.run(["git", "show", f"{tag}:{path}"], cwd=store, capture_output=True)
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
 
 
 def citation_support(run_dir: Path, q: qmod.Question, a: Dict) -> Optional[float]:
@@ -216,10 +314,8 @@ def citation_support(run_dir: Path, q: qmod.Question, a: Dict) -> Optional[float
     ok = 0
     for c in cites:
         c = c.strip().lstrip("./").split("#")[0]
-        try:
-            body = subprocess.run(["git", "show", f"cp-{q.checkpoint:02d}:{c}"], cwd=store, capture_output=True,
-                                  text=True, check=True).stdout
-        except subprocess.CalledProcessError:
+        body = _stored(store, f"cp-{q.checkpoint:02d}", c)
+        if body is None:
             continue
         needles = q.gold_sources if q.type == "provenance" else [q.gold] + q.aliases
         # Raw structural evidence has an identity. A rejected option or another
@@ -282,6 +378,7 @@ def judge(run_dir: Path, qfile: Path, harness: str, condition: str = "tools") ->
         rows.append({**{k: a[k] for k in ("qid", "arm", "harness", "run", "checkpoint", "type")}, "condition": a.get("condition") or "tools", "corpus": corpus_id,
                      "question": q.text,
                      "correct_rule": r, "correct_llm": l, "correct": l if l is not None else r,
+                     **({"set_f1": set_f1(q, a)} if q.gold_set is not None else {}),
                      "disagree": (l is not None and l != r), "multi_value": multi_value(q, a),
                      "judge_cmd": cmd if l is not None else None,
                      "false_abstain": (not q.abstain) and (bool(a.get("abstain")) or ABSTAIN_TEXT in (a.get("answer") or "").lower()),

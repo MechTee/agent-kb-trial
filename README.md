@@ -1,40 +1,76 @@
 # agent-kb-trial
 
-A controlled trial of knowledge-base structures that coding agents (Claude Code, Codex, Pi) build and query
-themselves. Agents ingest six months of a synthetic consultancy's documents week by week under different
-layouts, then answer questions whose answers are known from a hidden fact ledger.
+A controlled trial of knowledge bases that coding agents build and read. Agents file 26 weeks of a synthetic consultancy's
+documents by six methods, then answer questions whose answers follow from a hidden ledger. A second part
+gives them the same correct facts in five layouts, so that form and curation can be told apart.
 
-Design: [Agent knowledge-structure trial](https://claude.ai/artifact/RoEfk7GpAm5FhNi1WAHpQV) (doc) and
-[PREREGISTRATION.md](PREREGISTRATION.md) (the frozen version lives here).
+- Article: `site/src/pages/form-or-facts.astro`, published with the [results site](https://mechtee.github.io/agent-kb-trial/)
+- Whitepaper: [`site/public/form-or-facts.pdf`](site/public/form-or-facts.pdf), source in [`paper/`](paper/paper.typ)
+- What was fixed in advance: [`PREREGISTRATION.md`](PREREGISTRATION.md) and [`benchmark/plan.json`](benchmark/plan.json)
+- Why the design can be trusted, and where not: [`docs/validation.md`](docs/validation.md)
+- Which approaches there are, and why some were not run: [`docs/approaches.md`](docs/approaches.md)
+- What was installed and how it was checked: [`docs/security-review.md`](docs/security-review.md)
 
 ## Status
 
-Pilot. All core arms except R1 have run once with Claude Code on the hard corpus (seed 1, Sonnet ingest, Haiku queries).
-Results and a critical review: <https://mechtee.github.io/agent-kb-trial/>. The I1 and O1 runs predate their
-frameworks' own skills (#11), and one run on one seed supports no arm-to-arm ranking yet. The pilot was graded by the rule judge only and is not yet
-audited.
+Version 1 has run: 6 worlds with five layouts and 4 worlds of about 400,000 words with ten arms. GPT-6 Luna went through all of it, Claude
+Haiku 5.5 through the layouts and the questions of weeks 4 and 12, because the API credit ended. No person has audited the golds or the grading yet. The other pages of the site show an older pilot (one run per
+arm, 21,000 words); its numbers come from the analysis at commit `5fb60e8`.
+
+## What came out
+
+| Question | Answer |
+|---|---|
+| Does the form matter? | Hardly. Five layouts with the same correct facts are answered 98.1 to 99.5% right, and all pairs are equivalent within ±5 points. Pages cost 1.52 times as much per question as a table. |
+| Does it pay to let an agent curate? | Not surely. With Luna the six packages together gain +4.0 [−2.3, +10.3] points over the raw files. The one with the highest mean, a file of notes, is at +13.5, the one with the lowest, obsidian-wiki, at −13.1, perfect pages at +23.4. |
+| When does a store help? | Where it states the fact that is asked for: 86% right, against 74% with the raw files on the same questions. When these facts are deleted from the stores of two companies, 87% become 58%, below the 84% of the raw files. Where an outdated value was left, deleting it as well raises 27% to 57%: an outdated note is worse than none. |
+| What makes a store fuller? | One sentence that names what to record: +9.6 [+4.9, +14.4] points of all current facts in four packages (exploratory). After four weeks no gain in the answers is visible: +0.2 [−5.8, +6.2]. |
+
+Two of the six packages are designs of this project, the companies are synthetic and both agents are small models. The paper lists the
+limits, among them a handicap that our runner caused for obsidian-wiki.
 
 ## Layout
 
 ```
-kbtrial/world.py      synthetic world + hidden fact ledger (deterministic per seed)
-kbtrial/render.py     ledger -> source documents (template renderer, or an LLM via KBT_RENDER_CMD)
-kbtrial/questions.py  ledger -> questions with gold answers, 7 types, per checkpoint
-kbtrial/runner.py     build a store by weekly ingest; query checkpoint snapshots
-kbtrial/judge.py      rule judge + optional LLM judge (KBT_JUDGE_CMD), citation support
-kbtrial/audit.py      hand-check sheet: all rule/LLM disagreements plus a random 10%
-kbtrial/health.py     store health: schema, misfiling, links, duplicates, fact recall
-kbtrial/report.py     markdown report: accuracy, bootstrap CIs, McNemar, health
-kbtrial/fake_agent.py stand-in agent for offline tests
-analysis/analyze.py   runs -> site/src/data/results.json (intervals, paired tests, power, costs, health)
-site/                 Astro + Observable Plot results site, deployed to GitHub Pages from main
+kbtrial/world.py      synthetic world and hidden fact ledger (deterministic per seed)
+kbtrial/render.py     ledger -> documents; chatter.py adds talk without tracked facts, wording.py and lexicon.py the languages
+kbtrial/questions.py  ledger -> questions with golds, 9 types, per checkpoint
+kbtrial/layouts.py    ledger -> the same facts in five layouts (part A)
+kbtrial/runner.py     build a store by weekly ingest; ask about frozen snapshots
+kbtrial/agents.py     agent command lines, token counts and prices; sandbox.py what a session may see
+kbtrial/matrix.py     a whole plan in parallel, within budgets and quotas
+kbtrial/judge.py      rule judge; panel.py a judge of the other model family; grade.py both for a whole directory
+kbtrial/coverage.py   what a curated store states: current, outdated or missing
+kbtrial/knockout.py   deletes facts from finished stores and asks the same questions again
+proof/                a solver that derives every gold from the documents, and 30 golds checked by reading
+analysis/             tests, simulations, gates and figures (numpy and scipy, through uv)
+benchmark/            feature rates, the run plan, the gate plan
 arms/<ID>/            arm.json + template/ copied into each store
-prompts/              ingest, query, render and judge prompts
-harnesses.json        CLI command templates per harness
+prompts/              ingest, query and judge prompts
+harnesses.json        how each agent is started
+site/                 Astro site, deployed to GitHub Pages from main
 ```
 
-Arms: `R0` raw dump, `R1` raw + qmd, `W1` obsidian-wiki defaults, `W2` agent-first layout, `O1` OKF bundle,
-`I1` ICM staged ingest on the W2 store. Optional arms (PARA, Zettelkasten, Johnny.Decimal) are not written yet.
+Arms of part B: `R0` raw files, `R2` BM25 search, `C1` contextual search, `M1` memory file, `T1` temporal fact store, `W1`
+obsidian-wiki, `W2` agent-first wiki, `O1` OKF bundle, `I1` ICM workspace, `L1` perfect pages. Part A: `L1` to `L5`. `R1` (qmd)
+and `X0` (a store that is no longer updated, a control) are not part of the study. `T1n`, `W1n`, `W2n`, `O1n` and `M1g` are
+variants for one follow-up experiment: the same arm with, or `M1` without, the sentence that names what to record.
+
+## Reproduce the study
+
+Two agents need logins or keys (`harnesses.json` says where they are read), and the plan's budgets are real money.
+
+```sh
+bash benchmark/worlds.sh                                            # all 14 worlds, each gold proven from the documents
+python3 -m kbtrial matrix --plan benchmark/plan.json --runs runs/main   # resumes where it stopped
+python3 -m kbtrial.grade runs/main                                  # rule judge, second judge, store contents
+python3 -m kbtrial.knockout runs/main runs/knockout b{2,3}-M-{M1,T1,W1,W2,O1,I1}-luna   # facts taken out
+python3 -m kbtrial.knockout runs/main runs/knockout-history b{2,3}-M-{M1,T1,W1,W2,O1,I1}-luna --history   # outdated values, too
+for d in runs/knockout runs/knockout-history; do python3 -m kbtrial.grade $d; done
+uv run analysis/analyze.py runs/main --out analysis/results.json
+python3 analysis/figures.py                                         # figures for the paper and the site
+typst compile --root . paper/paper.typ site/public/form-or-facts.pdf
+```
 
 ## Quick start
 
@@ -120,6 +156,9 @@ permission inside the store directory.
 - `tools` (default): the agent searches the checkpoint snapshot.
 - `curated-only`: as `tools`, with the arm's `curated_exclude` folders (its raw archive) removed from the snapshot.
   Shows what the curated layer answers alone. Arms without a curated layer (R0, R1) refuse it.
+- `oracle`: one prompt with exactly the documents that a question's gold rests on, no tools. Shows what the model can do
+  when nothing has to be found.
+- `closed-book`: the question without any documents. Shows what can be guessed.
 - `full-context`: every file of the snapshot (AGENTS.md and hidden files left out) goes into the prompt on stdin,
   and the agent gets no tools (the harness's `full_cmd`; claude only). It runs only on raw-dump arms (R0), so the
   prompt is all sources up to the checkpoint.
@@ -146,7 +185,7 @@ run if it is unavailable. Historical-only reports do not need the file.
 
 - **Rule judge** (always runs). Counts are graded on the first number the answer states. Other answers pass when
   the gold value is the first value of its attribute that the answer names: "Azure (moved from GCP)" passes,
-  "GCP, or possibly Azure" fails. Answers that name another value at all are flagged `multi_value`.
+  "GCP, or possibly Azure" and the bare list "Azure; GCP" fail. Answers that name another value at all are flagged `multi_value`.
   Rejected alternatives count across projects for the same attribute.
 - **Citation support** also credits “How we work” when a conflicting statement and the binding source
   have both arrived. The binding source remains the provenance answer.
@@ -157,17 +196,12 @@ run if it is unavailable. Historical-only reports do not need the file.
   `false` on each line; running `audit` again keeps what you entered. The report shows both judges, the
   disagreements and the audit, and a checked verdict replaces the judge's.
 
-## Before phase 1 (open items)
+## Open items
 
-- Verify the CLI flags in `harnesses.json` against `claude --help`, `codex exec --help`, `pi --help`; pin versions.
-- Verify the obsidian-wiki install in `arms/W1/template/setup.sh` and the qmd commands in `arms/R1/arm.json`.
-- Check `arms/O1` against the OKF v0.3 spec repo.
-- Render the corpus with an LLM from a third model family (`--render llm`, `KBT_RENDER_CMD`); the template
-  renderer is too regular for the real trial.
-- Set `KBT_JUDGE_CMD` to a judge from another model family (for example `codex exec --skip-git-repo-check -`;
-  flags unverified) and re-judge the h1 runs; then fill in the h1 audit sheets.
-- Scale the generator towards the design's ~600 sources (`--projects`, more emails per week).
-- Freeze PREREGISTRATION.md (tag `prereg-v1`) before phase 2.
+- A person has to audit the golds (`proof/handcheck.md` lists 30) and a sample of the grades (`kbtrial audit`).
+- All text comes from templates. A corpus rendered by a model of a third family (`--render llm`) would need a check that
+  every fact survives.
+- The worlds are not published as a release asset yet; `benchmark/worlds.sh` regenerates them.
 
 ## Freeze and fetch a corpus
 

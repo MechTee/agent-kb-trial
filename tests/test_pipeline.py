@@ -349,8 +349,11 @@ class FailureHandlingTest(unittest.TestCase):
             store = rd / "store"
             self.assertEqual(runner._last_week(store), 2)
             self.assertFalse((store / "_raw" / "week-03").exists())  # failed week rolled back
-            self.assertTrue((rd / "logs" / "ingest-w03-try1.json").exists())
+            failed = {f.name: f.read_bytes() for f in (rd / "logs").glob("ingest-w03*.json")}
+            self.assertEqual(set(failed), {"ingest-w03.json", "ingest-w03-try1.json"})
             runner.build(t / "c", "W2", "fake", rd, checkpoints=(2, 4), resume=True)
+            self.assertEqual({f: (rd / "logs" / f).read_bytes() for f in failed}, failed)  # their cost was paid
+            self.assertTrue((rd / "logs" / "ingest-w03-try2.json").exists())
             self.assertEqual(runner._last_week(store), 4)
             self.assertIn("cp-04", runner._git(store, "tag").split())
 

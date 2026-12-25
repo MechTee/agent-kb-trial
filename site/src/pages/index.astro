@@ -21,6 +21,11 @@ const bayesW2 = R.aggregation.bayes.find((b) => b.arm === "W2");
     Ingest ran on {R.arms[1].ingest_model}, queries on {R.query_model}.
   </p>
 
+  <div class="callout">
+    This was the pilot: one small company and one run per layout. The full study came after it, with ten companies, two agents and
+    fifteen set-ups: <a href={`${base}/form-or-facts/`}>Form or facts? What a knowledge base does for the agent that reads it</a>.
+  </div>
+
   <div class="tiles">
     <div class="tile"><div class="label">Most accurate</div><div class="value">{best.arm} {pct(best.acc)}</div>
       <div class="sub">{best.name}, {best.k}/{best.n}</div></div>

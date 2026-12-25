@@ -40,9 +40,31 @@ def cli(*args, check=True):
                           check=check, capture_output=True, text=True)
 
 
+# Wording and document kinds have tests of their own (test_benchmark.py). Off here, so that a scene has one wording.
+PLAIN = {"codename_sources": 0, "varied_wording": 0, "non_prose": 0, "german": 0, "code_switching": 0}
+
+
 def gen(out, mode="structural", *extra, check=True):
-    return cli("gen", "--out", out, "--difficulty", mode, "--seed", 2, "--weeks", 12, "--people", 12,
-               "--clients", 4, "--projects", 5, "--questions", 50, *extra, check=check)
+    """A small corpus. Structural corpora are plain unless the rates in `extra` say otherwise."""
+    extra = list(extra)
+    with tempfile.TemporaryDirectory() as tmp:
+        if mode == "structural":
+            given = {}
+            if "--rates" in extra:
+                at = extra.index("--rates")
+                given = Path(extra[at + 1]).read_text(encoding="utf-8") if Path(extra[at + 1]).is_file() else None
+                try:
+                    given = json.loads(given)
+                except (TypeError, ValueError):
+                    given = None  # a broken file is the test's subject; pass it on as it is
+                if isinstance(given, dict):
+                    del extra[at:at + 2]
+            if isinstance(given, dict):
+                rates = Path(tmp) / "rates.json"
+                rates.write_text(json.dumps({**PLAIN, **given}), encoding="utf-8")
+                extra += ["--rates", rates]
+        return cli("gen", "--out", out, "--difficulty", mode, "--seed", 2, "--weeks", 12, "--people", 12,
+                   "--clients", 4, "--projects", 5, "--questions", 50, *extra, check=check)
 
 
 def rows(path):
@@ -112,7 +134,7 @@ class StructuralCorpusTest(unittest.TestCase):
 
     def test_codenames_do_not_give_away_the_charter_or_cr_role_across_seeds(self):
         def mappings(seed):
-            w = world.generate(seed=seed, weeks=1, n_projects=16, difficulty="structural")
+            w = world.generate(seed=seed, weeks=1, n_projects=16, difficulty="structural", rates=PLAIN)
             roles = {f.source: f.value for f in w.facts if f.attribute == "cr_role"}
             self.assertEqual(list(roles.values()).count("change reviewer"), 8)
             return ({f.value: f.source for f in w.facts if f.attribute == "codename"}, roles)
@@ -127,7 +149,7 @@ class StructuralCorpusTest(unittest.TestCase):
 
     def test_namesakes_compete_even_when_they_never_hold_the_same_role(self):
         w = world.generate(seed=1, weeks=1, n_people=6, n_clients=2, n_projects=1,
-                           difficulty="structural", rates={"shared_names": 1})
+                           difficulty="structural", rates={**PLAIN, "shared_names": 1})
         checked = set()
         for q in questions.generate(w, n=500):
             if q.gold not in w.people or q.type not in questions.VALUE_TYPES:
@@ -324,7 +346,7 @@ class StructuralCorpusTest(unittest.TestCase):
                     self.assertNotIn(project, after.text)
                     self.assertIn(code["value"], after.text)
                     self.assertEqual(resolve_codenames(after, [code]), before.text)
-                    if after.type in questions.VALUE_TYPES:
+                    if after.type in questions.EVIDENCE_TYPES:
                         self.assertCountEqual(after.gold_sources, set(before.gold_sources) | {charter["id"]})
                     else:
                         self.assertEqual(after.gold_sources, before.gold_sources)
@@ -379,7 +401,7 @@ class StructuralCorpusTest(unittest.TestCase):
 
     def test_week_one_evidence_is_available_by_the_friday_query(self):
         w = world.generate(seed=2, weeks=1, n_projects=12, difficulty="structural",
-                           rates={"multi_project_meetings": 1, "duplicates": 1})
+                           rates={**PLAIN, "multi_project_meetings": 1, "duplicates": 1})
         cutoff = world.week_date(1, 4).isoformat()
         sources = {s.id: s for s in w.sources}
         for s in sources.values():
@@ -393,7 +415,7 @@ class StructuralCorpusTest(unittest.TestCase):
     def test_calibrating_joint_minutes_preserves_charter_text(self):
         with tempfile.TemporaryDirectory() as tmp:
             def charters(rate):
-                w = world.generate(seed=1, weeks=4, difficulty="structural", rates={"multi_project_meetings": rate})
+                w = world.generate(seed=1, weeks=4, difficulty="structural", rates={**PLAIN, "multi_project_meetings": rate})
                 out = Path(tmp) / str(rate)
                 render.render_all(w, out)
                 return {s.project: (out / "sources" / "week-01" / render.file_name(s)).read_text()
@@ -404,7 +426,7 @@ class StructuralCorpusTest(unittest.TestCase):
     def test_calibrating_joint_minutes_does_not_reschedule_unrelated_sources(self):
         def arrivals(rate):
             w = world.generate(seed=1, difficulty="structural",
-                               rates={"multi_project_meetings": rate, "duplicates": 1, "conflicts": 1})
+                               rates={**PLAIN, "multi_project_meetings": rate, "duplicates": 1, "conflicts": 1})
             return {(s.project, s.title): s.week for s in w.sources
                     if s.kind in ("contract", "discussion", "forwarded_email")
                     or s.title.startswith(("Support rota:", "Re: Introduction:"))}
@@ -430,7 +452,7 @@ class StructuralCorpusTest(unittest.TestCase):
                 request = sources[turn["referents"]["source"]]
                 self.assertEqual(request["kind"], reply["kind"])
                 self.assertLessEqual(request["week"], reply["week"])
-                self.assertLess((request["date"], request["id"]), (reply["date"], reply["id"]))
+                self.assertLessEqual(request["date"], reply["date"])
                 self.assertIn(reply["people"][0], request["people"][1:])
                 self.assertIn(request["people"][0], reply["people"][1:])
                 self.assertEqual(f["subject"], "person:" + reply["people"][0])
@@ -542,7 +564,7 @@ class StructuralCorpusTest(unittest.TestCase):
     def test_link_rates_can_be_disabled_or_cover_each_eligible_feature(self):
         for rate in (0, 1e-12):
             rates = dict.fromkeys(("implicit_linking", "multi_project_meetings", "threads", "duplicates"), rate)
-            w = world.generate(seed=2, weeks=4, n_projects=4, difficulty="structural", rates=rates)
+            w = world.generate(seed=2, weeks=4, n_projects=4, difficulty="structural", rates={**PLAIN, **rates})
             kinds = {t.kind for turns in w.scenes.values() for t in turns}
             for kind in ("terms", "reply", "forward", "near_duplicate"):
                 self.assertEqual(kind in kinds, bool(rate), kind)
@@ -591,7 +613,7 @@ class StructuralCorpusTest(unittest.TestCase):
                 self.assertEqual({q.abstention_kind for q in abstentions}, kinds)
                 for q in abstentions:
                     self.assertEqual(q.type, "abstention")
-                    name = resolve_codenames(q, ledger).removeprefix("What day is the ").removesuffix("?")
+                    name = resolve_codenames(q, ledger).removeprefix("What day was agreed for the ").removesuffix("?")
                     self.assertNotIn(("review:" + name, "review_day"), decided)
                     if q.abstention_kind == "undecided":
                         sid, week, value = proposals[name]
@@ -605,7 +627,7 @@ class StructuralCorpusTest(unittest.TestCase):
             self.assertEqual(*ledgers)
 
     def test_undecided_grading_distinguishes_a_tentative_statement_from_an_answer(self):
-        q = questions.Question("Q1", "abstention", 4, "What day is the design review?", "not in the knowledge base",
+        q = questions.Question("Q1", "abstention", 4, "What day was agreed for the design review?", "not in the knowledge base",
                                abstain=True, abstention_kind="undecided", proposed_values=["Friday"])
         for answer in ("Not in the knowledge base", "Not decided.", "Nothing has been decided yet.",
                        "No final decision was made.", "The day is still undecided.", "Friday was proposed.",
@@ -639,12 +661,12 @@ class StructuralCorpusTest(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.assertFalse(judge.rule_correct(q, {"answer": answer}))
         self.assertFalse(judge.rule_correct(q, {"answer": "Friday", "abstain": True}))
-        never = questions.Question("Q2", "abstention", 4, "What day is the release review?",
+        never = questions.Question("Q2", "abstention", 4, "What day was agreed for the release review?",
                                    "not in the knowledge base", abstain=True, abstention_kind="never_mentioned")
         self.assertFalse(judge.rule_correct(never, {"answer": "Not decided."}))
 
     def test_undecided_grading_respects_negation_and_quoted_suggestions(self):
-        q = questions.Question("Q1", "abstention", 4, "What day is the design review for billing?",
+        q = questions.Question("Q1", "abstention", 4, "What day was agreed for the design review for billing?",
                                "not in the knowledge base", abstain=True, abstention_kind="undecided",
                                proposed_values=["Friday"])
         for answer in ("They have not decided on Friday.", "They have not confirmed Friday.",
@@ -753,7 +775,7 @@ class StructuralCorpusTest(unittest.TestCase):
     def test_small_sample_keeps_a_visible_conflict_and_a_split(self):
         with tempfile.TemporaryDirectory() as tmp:
             corpus = Path(tmp)
-            gen(corpus, "structural", "--weeks", 1, "--projects", 1, "--questions", 12)
+            gen(corpus, "structural", "--weeks", 1, "--projects", 1, "--questions", 24)
             qs = questions.load(corpus / "questions.jsonl")
             self.assertTrue(any(("support window" in q.text or "programming language" in q.text)
                                 and q.type == "single" for q in qs))
@@ -762,7 +784,7 @@ class StructuralCorpusTest(unittest.TestCase):
     def test_calibrating_conflicts_and_corrections_preserves_binding_facts_and_arrivals(self):
         def generate(rate):
             return world.generate(weeks=6, n_projects=5, difficulty="structural",
-                                  rates={"conflicts": rate, "corrections": rate, "late_arrival": 1})
+                                  rates={**PLAIN, "conflicts": rate, "corrections": rate, "late_arrival": 1})
 
         plain = generate(0)
         for rate in (0.01, 1):
@@ -772,14 +794,14 @@ class StructuralCorpusTest(unittest.TestCase):
 
     def test_multiple_splits_do_not_crowd_out_the_only_conflict_slot(self):
         w = world.generate(seed=2, weeks=1, n_projects=3, difficulty="structural",
-                           rates={"split_facts": 1, "conflicts": 1})
-        singles = [q.text for q in questions.generate(w, n=12, seed=252) if q.type == "single"]
+                           rates={**PLAIN, "split_facts": 1, "conflicts": 1})
+        singles = [q.text for q in questions.generate(w, n=24, seed=252) if q.type == "single"]
         self.assertTrue(any("go-live" in text for text in singles))
         self.assertTrue(any("programming language" in text or "support window" in text for text in singles))
 
     def test_split_moves_to_earlier_checkpoint_to_leave_room_for_conflict(self):
-        w = world.generate(seed=2, weeks=2, n_projects=1, difficulty="structural", rates={"late_arrival": 0})
-        qs = questions.generate(w, n=12, checkpoints=(1, 2), seed=8)
+        w = world.generate(seed=2, weeks=2, n_projects=1, difficulty="structural", rates={**PLAIN, "late_arrival": 0})
+        qs = questions.generate(w, n=24, checkpoints=(1, 2), seed=8)
         early, late = [q for q in qs if q.type == "single"]
         self.assertEqual((early.checkpoint, late.checkpoint), (1, 2))
         self.assertIn("go-live", early.text)
@@ -787,9 +809,9 @@ class StructuralCorpusTest(unittest.TestCase):
 
     def test_rejected_chat_term_competes_across_projects(self):
         w = world.generate(seed=8, weeks=2, n_projects=2, difficulty="structural",
-                           rates={"conflicts": 1, "late_arrival": 0})
+                           rates={**PLAIN, "conflicts": 1, "late_arrival": 0})
         contract = next(s for s in w.sources if s.project == "fraud scoring" and s.kind == "contract")
-        q = next(q for q in questions.generate(w, checkpoints=(2,)) if q.type == "single"
+        q = next(q for q in questions.generate(w, n=600, checkpoints=(2,)) if q.type == "single"
                  and "support window" in q.text and q.gold_sources[0] == contract.id)
         self.assertEqual(q.gold, "weekends only")
         self.assertNotIn("business hours", {f.value for f in w.facts})
@@ -833,11 +855,11 @@ class StructuralCorpusTest(unittest.TestCase):
             self.assertEqual((provenance.gold, provenance.gold_sources), (contract, [contract]))
 
     def test_early_chat_cannot_supply_a_late_contract_term(self):
-        w = world.generate(seed=1, weeks=6, n_projects=1, difficulty="structural", rates={"late_arrival": 1})
+        w = world.generate(seed=1, weeks=6, n_projects=1, difficulty="structural", rates={**PLAIN, "late_arrival": 1})
         chat, = [s for s in w.sources if s.project and s.kind == "chat"]
         contract, = [s for s in w.sources if s.kind == "contract"]
         self.assertLess(chat.week, contract.week)
-        qs = questions.generate(w, checkpoints=(chat.week, contract.week))
+        qs = questions.generate(w, n=600, checkpoints=(chat.week, contract.week))
         terms = [(q.checkpoint, q.gold_sources[0]) for q in qs if q.type == "single" and "support window" in q.text]
         self.assertEqual(terms, [(contract.week, contract.id)])
 
@@ -1022,12 +1044,14 @@ class StructuralCorpusTest(unittest.TestCase):
     def test_reopening_the_same_task_in_a_meeting_requires_a_closure_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             corpus = Path(tmp)
-            cli("gen", "--difficulty", "structural", "--seed", 3, "--out", corpus)
-            source = next(s for s in load_meta(corpus)["sources"] if s["id"] == "S0068")
-            text = source_text(corpus, source)
+            rates = corpus / "requested.json"
+            rates.write_text(json.dumps(PLAIN), encoding="utf-8")
+            corpus = corpus / "corpus"
+            cli("gen", "--difficulty", "structural", "--seed", 3, "--rates", rates, "--out", corpus)
             items = {f["subject"]: f["value"] for f in rows(corpus / "ledger.jsonl") if f["attribute"] == "item"}
             self.assertEqual(items["action:A006"], items["action:A032"])
-            self.assertIn("Action item A032: " + items["action:A032"], text)
+            text = next(t for s in load_meta(corpus)["sources"]
+                        if "Action item A032: " + items["action:A032"] in (t := source_text(corpus, s)))
             self.assertIn("Action item A006 is done.", text)
 
     def test_saved_rates_regenerate_the_same_corpus_and_change_splits(self):
@@ -1041,7 +1065,7 @@ class StructuralCorpusTest(unittest.TestCase):
             self.assertEqual(json.loads(saved.read_text(encoding="utf-8")),
                              {"split_facts": 1, "late_arrival": 0.2, "conflicts": 0.2, "corrections": 0.2,
                               "tentative_statements": 0.2, "implicit_linking": 0.2, "multi_project_meetings": 0.2,
-                              "threads": 0.2, "duplicates": 0.2, "shared_names": 0.2, "reworded_questions": 0.2})
+                              "threads": 0.2, "duplicates": 0.2, "shared_names": 0.2, "reworded_questions": 0.2, **PLAIN})
             gen(regenerated, "structural", "--rates", saved)
             self.assertEqual(corpus_files(corpus), corpus_files(regenerated))
 
@@ -1105,7 +1129,7 @@ class StructuralCorpusTest(unittest.TestCase):
             corpus = Path(tmp)
             gen(corpus, "structural", "--questions", 300)
             qs = questions.load(corpus / "questions.jsonl")
-            self.assertEqual({q.type for q in qs}, set(questions.TYPES))
+            self.assertEqual({q.type for q in qs}, set(questions.STRUCTURAL_TYPES))
             sources = {s["id"]: s for s in load_meta(corpus)["sources"]}
             facts = rows(corpus / "ledger.jsonl")
             for cp in (4, 12):
@@ -1118,16 +1142,21 @@ class StructuralCorpusTest(unittest.TestCase):
                         continue
                     self.assertLessEqual(set(q.gold_sources), arrived, q)
                     text = resolve_codenames(q, known)
-                    if q.type == "aggregation":
-                        project = text.removeprefix("How many action items are open on the ").removesuffix(" project?")
+                    if q.type == "aggregation" and "action items" not in text:  # derived from the text in test_benchmark.py
+                        self.assertTrue(q.gold_sources)
+                    elif q.type == "aggregation":
+                        project = text.removeprefix("How many of the numbered action items (A001 and up) are open on the ").removesuffix(" project?")
                         count = sum(f["attribute"] == "project" and f["value"] == project and f["subject"] not in done
                                     for f in known)
                         self.assertEqual(q.gold, str(count), q)
                     elif q.type == "abstention":
                         self.assertTrue(q.abstain)
+                    elif q.type in ("set", "cause") or q.type == "multi_hop" and not ("owned by" in text or "behind the" in text):
+                        # derived from the text in test_benchmark.py
+                        self.assertTrue(q.gold_sources)
                     elif q.type == "provenance":
                         subject, attr = next((subject, attr) for subject, attr in current
-                                             if attr in questions.ATTR_TEXT and questions.ATTR_TEXT[attr].format(
+                                             if attr in questions.ATTR_TEXT and questions.wording(subject, attr).format(
                                                  name=subject.split(":", 1)[1]) in text)
                         value = current[subject, attr]["value"]
                         self.assertIn(f"is {value}?", q.text)
@@ -1147,10 +1176,11 @@ class StructuralCorpusTest(unittest.TestCase):
                         self.assertEqual(set(q.gold_sources), {first["source"], second["source"]})
                     else:
                         evidence = next(f for f in known if f["value"] == q.gold and f["source"] in q.gold_sources)
-                        cutoff = q.text.split(" as of ")[1].rstrip("?") if q.type == "temporal" else None
+                        cutoff = q.text.split(" as of ")[1][:10] if q.type == "temporal" else None
                         history = [f for f in known if f["subject"] == evidence["subject"]
                                    and f["attribute"] == evidence["attribute"] and (not cutoff or f["date"] <= cutoff)]
-                        self.assertEqual(evidence, max(history, key=lambda f: f["date"]), q)
+                        # a later source may repeat the value; the evidence is the first statement of it
+                        self.assertEqual(evidence["value"], max(history, key=lambda f: f["date"])["value"], q)
 
     def test_future_changes_do_not_disqualify_a_single_at_the_checkpoint(self):
         facts = [

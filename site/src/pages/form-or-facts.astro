@@ -1,0 +1,225 @@
+---
+import Base from "../layouts/Base.astro";
+import Figure from "../components/Figure.astro";
+import R from "../../../analysis/results.json";
+import design from "../figures/design.svg?raw";
+import form from "../figures/form.svg?raw";
+import packages from "../figures/packages.svg?raw";
+import asked from "../figures/asked.svg?raw";
+import deleted from "../figures/deleted.svg?raw";
+import agents from "../figures/agents.svg?raw";
+import told from "../figures/told.svg?raw";
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const A = R.part_a, B = R.part_b, P = R.packages, T = R.told, F = R.asked_facts, S = B.sensitivity, Z = R.size;
+const n1 = (x) => x.toFixed(1), n2 = (x) => x.toFixed(2), usd = (x) => "$" + x.toFixed(2);
+const thousands = (x) => x.toLocaleString("en-US");
+const LAYOUT = { L1: "Pages", L2: "Notes", L3: "Journal", L4: "Table", L5: "Fact base" };
+const ARM = { R0: "Raw files", R2: "Raw + search", C1: "Raw + contextual search", M1: "Memory file", T1: "Temporal fact store", W1: "obsidian-wiki",
+  W2: "Agent-first wiki", O1: "OKF bundle", I1: "ICM workspace", L1: "Perfect pages" };
+const scoresA = Object.values(A.arms).map((v) => v.accuracy);
+const widest = Math.max(...Object.values(A.A1_accuracy_pairs).flatMap((c) => [Math.abs(c.low), Math.abs(c.high)]));
+const pages = Math.exp(A.A2_log_cost_pairs["L1-L4"].estimate);
+const third = { n: Object.values(R.third_reader).reduce((s, v) => s + v.n, 0), wrong: Math.round(Object.values(R.third_reader).reduce((s, v) => s + v.n * (1 - v.accuracy / 100), 0)) };
+const n0 = (x) => x.toFixed(0), mean = (xs) => xs.reduce((s, x) => s + x, 0) / xs.length;
+const CURATED = ["M1", "T1", "W1", "W2", "O1", "I1"];
+const last = (a) => P[`${a} luna`].states["cp-26"];
+const stated = (a) => n0(100 * last(a).stated);
+const sure = (a) => n0(100 * last(a).corrected);
+const opened = (a) => n0(100 * last(a).opened);
+const builds = CURATED.map((a) => P[`${a} luna`].build_cost), weekly = CURATED.map((a) => P[`${a} haiku`].cost_per_week);
+const added = Object.entries(T.items.arms).filter(([a]) => a !== "M1").map(([, v]) => v);
+const span = (xs) => { const s = xs.map(Math.abs).sort((a, b) => a - b); return `${n0(s[0])} to ${n0(s.at(-1))}`; };
+const worlds = (a) => S.each_vs_raw_own_scatter[a].by_world;
+const haiku = (week) => CURATED.map((a) => R.both_agents.haiku[week].arms[a]?.vs_raw).filter((x) => x !== undefined);
+const filed = (g) => span(CURATED.map((a) => 100 * P[`${a} ${g}`].states["cp-04"].stated));
+const K = R.taken_out, H = K.history, wrongs = K.wrong.earlier_value + K.wrong.not_recorded + K.wrong.other;
+const gaps = ["M1", "T1", "W1", "I1"].map((a) => K.arms[a].raw - K.arms[a].deleted);
+const told4 = (k) => mean(Object.entries(R.told.answers.arms).filter(([a]) => a !== "M1").map(([, v]) => v[k]));
+const lost = Object.values(B.curated_only.arms).map((v) => v.store_and_raw - v.store_only);
+const ci = (c) => `${c.estimate > 0 ? "+" : c.estimate < 0 ? "−" : ""}${n1(Math.abs(c.estimate))} [${n1(c.low)}, ${n1(c.high)}]`.replaceAll("-", "−");
+---
+<Base title="Form or facts?" pilot={false} description="We gave two AI agents the same made-up companies in fifteen set-ups. What helped them answer, what it cost, and what we got wrong on the way.">
+  <article>
+    <h1>Form or facts? What a knowledge base does for the agent that reads it</h1>
+    <p class="byline">anonymous, independent researcher · 25 December 2026 · <a href={`${base}/form-or-facts.pdf`}>whitepaper (PDF)</a> · <a href="https://github.com/MechTee/agent-kb-trial">code and data</a></p>
+
+    <p class="lede">Let an agent work on a growing pile of minutes, mails and chats, and sooner or later you build it a knowledge base: a memory file, a wiki, a small
+      database. There are many recipes for this and few measurements. We gave two agents the same made-up companies in fifteen set-ups, asked
+      questions whose answers we can prove, and graded more than {thousands(Math.floor((R.answers_by_reader.haiku + R.answers_by_reader.luna) / 1000) * 1000)} replies.</p>
+
+    <div class="callout">
+      <ul>
+        <li><strong>The form hardly matters.</strong> The same correct facts as pages, notes, a journal, a table or a database: {n0(Math.min(...scoresA))} to {n0(Math.max(...scoresA))}% of the answers were right.</li>
+        <li><strong>A knowledge base is no sure win.</strong> Together, six packages were not measurably better than the raw files. The one with the highest score, a plain file of notes, was {n0(B.B2_each_vs_raw.M1.estimate)} points ahead, the one with the lowest {n0(-B.B2_each_vs_raw.W1.estimate)} behind. One
+          without mistakes would have been {n0(B.arms.L1.accuracy - B.arms.R0.accuracy)} ahead.</li>
+        <li><strong>An outdated note is worse than none.</strong> We deleted facts from finished stores and asked again. The share of right answers fell from {n0(K.stated)} to {n0(K.deleted)}%, below the {n0(K.raw)}% of the raw files. Where an old value was left behind, only {n0(H.left.deleted)}% were right. When we deleted that as well, it was {n0(H.left.neither)}%.</li>
+        <li><strong>Keep the originals.</strong> Without them every package got worse, by {n0(Math.min(...lost))} to {n0(Math.max(...lost))} points. One sentence that says what to record made the stores fuller, but after four weeks we saw no gain in the answers.</li>
+      </ul>
+    </div>
+
+    <h2>Two questions that usually get mixed up</h2>
+    <p>Many teams now follow <a href="https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f">Andrej Karpathy's idea</a> of a wiki that an agent writes and maintains itself. There are ready-made
+      packages for it, open formats and staged workflows. Every such recipe claims two things at once. The first is about <em>form</em>: an agent finds facts more easily in pages than in a
+      journal, or in a database than in prose. The second is about <em>curation</em>: it pays to let an agent read everything once and write down what holds, instead of searching the originals for
+      every question.</p>
+    <p>If a wiki then beats a folder of raw files, nobody knows which claim was right. If it loses, the layout may be bad, or the agent may have lost facts while filing them. So we
+      asked the two questions separately.</p>
+    <Figure svg={design} title="Two questions, two experiments" />
+
+    <h2>A company we made up, with answers we can prove</h2>
+    <p>Real documents come without an answer key, and public ones may be in a model's training data. So a program invents consultancies with projects, clients and staff. It first writes a hidden
+      ledger of everything that becomes true in 26 weeks: who owns a project, when it goes live, what somebody promised. Then it scatters these facts over minutes, mails, chats, slides, tickets and
+      contracts. One company produces about 400,000 words in half a year. Most of them are talk that states no recorded fact.</p>
+    <p>The documents are difficult in ways that office life is. Some arrive weeks late. People propose dates that nobody confirms, use codenames, share first names and switch between English and German.
+      Sources contradict each other. One document from the first week says which of them counts then, and we tell no agent that it exists.</p>
+    <p>After 4, 12 and 26 weeks we ask. Who owns the Wren project <em>now</em>? What was its biggest risk in March? Why did the go-live move? Which items are still open? Which document said so first?
+      For one question in ten the right answer is that the knowledge base does not say.</p>
+    <p>A second program, which shares no code with the first, reads only the documents and must derive every answer. It derives all 2,494. Thirty answers were also checked by reading. A fixed rule grades
+      what the agents say, and a model from the other vendor grades it again. The two agree on {n1(R.judges.all.agree)}% of {thousands(R.judges.all.n)} answers, and we read every case in which they do not.</p>
+    <p>The agents are small and cheap, because they have to do this many thousand times: Claude Haiku 5.5 with low effort and GPT-6 Luna with high effort. Each reads the stores that it built itself.
+      Every question goes to a fresh session that sees the store and nothing else.</p>
+
+    <h2>The form hardly matters</h2>
+    <p>For the first experiment no agent files anything. A program writes the same correct facts in five layouts, and we take the original documents away.</p>
+    <Figure svg={form} title="The same facts in five layouts" caption={`Means over ${A.worlds.length} companies and two agents, ${thousands(A.questions)} answers. Lines are 95% intervals.`}>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Layout</th><th class="num">Accuracy</th><th class="num">Haiku</th><th class="num">Luna</th><th class="num">Cost per 1,000 questions</th></tr></thead>
+        <tbody>{Object.entries(A.arms).map(([a, v]) => <tr><td>{LAYOUT[a]}</td><td class="num">{n1(v.accuracy)}%</td><td class="num">{n1(v.by_agent.haiku.accuracy)}%</td><td class="num">{n1(v.by_agent.luna.accuracy)}%</td><td class="num">{usd(v.cost_per_1000)}</td></tr>)}</tbody>
+      </table></div>
+    </Figure>
+    <p>All five are answered almost without error, from {n1(Math.min(...scoresA))}% to {n1(Math.max(...scoresA))}%. In advance we had called two layouts equal if their difference surely
+      stays within five points. All ten pairs stay within {n1(widest)} points. A third model, Gemini 4 Hydrogen, answered {third.n} questions and got {third.wrong === 0 ? "all of them right" : `${third.wrong} wrong`}.</p>
+    <p>What differs is the bill. A question costs {n2(pages)} times as much on pages as on a table. Pages repeat a fact wherever a reader may look for it, which makes them more than three times as long
+      (66,000 words against 19,000), and the agent opens several of them where one search in the table is enough.</p>
+    <p>With results this close to 100%, we cannot see small advantages. Each of these stores holds about 4,150 statements, which an agent can search with ease. This says nothing about a
+      store a hundred times that size.</p>
+
+    <h2>Does it pay to let an agent write everything up?</h2>
+    <p>In the second experiment the agents do the filing. Every week a session reads the new documents and brings its knowledge base up to date, following one of six recipes. Three competitors do without
+      curation. All ten keep the original documents, so an agent can always look there as well.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Knowledge base</th><th>What the agent finds next to the documents</th></tr></thead>
+      <tbody>
+        <tr><td>Raw files</td><td>nothing; it searches the originals with its own tools</td></tr>
+        <tr><td>Raw + search</td><td>a command that returns the best-matching passages (BM25)</td></tr>
+        <tr><td>Raw + contextual search</td><td>the same, with a sentence of context that a model wrote for every passage</td></tr>
+        <tr><td>Memory file</td><td>our own instructions: one file of notes that grows every week</td></tr>
+        <tr><td>Temporal fact store</td><td>facts with the period in which they hold, by the rules of Graphiti, behind a small command</td></tr>
+        <tr><td>obsidian-wiki</td><td>a wiki made with the package of that name and its own skills</td></tr>
+        <tr><td>Agent-first wiki</td><td>our own design: typed pages with a routing page and a log</td></tr>
+        <tr><td>OKF bundle</td><td>pages in the Open Knowledge Format, made with its official skills</td></tr>
+        <tr><td>ICM workspace</td><td>one record per project, client and person, filled in four stages, each with its own check</td></tr>
+        <tr><td>Perfect pages</td><td>for reference only: what a curator without mistakes would have written</td></tr>
+      </tbody>
+    </table></div>
+    <p>Luna built and read all ten in four companies over the full 26 weeks, and the results below come from it. Haiku was meant to do the same, but its budget ran out while it was still filing. We use its answers from weeks 4 and 12 to
+      check whether the picture depends on the agent.</p>
+    <p>We looked at more approaches than we ran, among them Mem0, A-MEM and HippoRAG. The <a href="https://github.com/MechTee/agent-kb-trial/blob/main/docs/approaches.md">overview</a> says which, and why they are missing here.</p>
+    <p>One question from week 12 shows what curation can do. Which client is Jule Dietz's project for? With nothing but the raw files, Haiku searches fourteen times, for "owner", for "client", for her name. It concludes that she owns
+      no project. But she does. A slide deck from week 4 names her, in German: "Verantwortlich: Jule Dietz (bisher Arne Engel)". The client stands in the project charter from week 1. With the notes file the agent needs five steps,
+      because it had put both facts on one line weeks before.</p>
+    <Figure svg={packages} title="Correct answers with Luna" caption={`Means over ${B.worlds.length} companies and three points in time, ${thousands(B.questions)} answers. Lines are 95% intervals. A filled dot means that the difference also holds after correction for eight comparisons, by the planned analysis.`}>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Knowledge base</th><th class="num">Accuracy</th><th class="num">Points vs. raw files</th><th class="num">Week 4</th><th class="num">Week 12</th><th class="num">Week 26</th><th class="num">Cost per 1,000 questions</th></tr></thead>
+        <tbody>{Object.entries(B.arms).map(([a, v]) => <tr><td>{ARM[a]}</td><td class="num">{n1(v.accuracy)}%</td><td class="num">{B.B2_each_vs_raw[a] ? ci(B.B2_each_vs_raw[a]) : "–"}</td>
+          <td class="num">{n0(v.by_week["4"])}</td><td class="num">{n0(v.by_week["12"])}</td><td class="num">{n0(v.by_week["26"])}</td><td class="num">{usd(v.cost_per_1000)}</td></tr>)}</tbody>
+      </table></div>
+    </Figure>
+    <p>With nothing but the raw files Luna is right in {n0(B.arms.R0.accuracy)}% of cases. Together, the six packages gain {ci(B.B1_curated_vs_raw)} points. That is no proof that curation helps. A search command for the raw files gains about as much without any curation (+{n1(B.B2_each_vs_raw.R2.estimate)}).</p>
+    <p>But they lie far apart. The notes file was ahead of the raw files in all four companies, by {span(worlds("M1"))} points, and obsidian-wiki behind in all four, by {span(worlds("W1"))}. By the test that we had planned, both differences are real.
+      If each package is judged by its own ups and downs, neither is certain. Four companies are few, so read single packages as hints.</p>
+    <p>Two more things belong to this picture. The two packages with the highest scores, the notes file and the agent-first wiki, are our own designs. Without them, the other four are level with the raw files. And obsidian-wiki had a handicap: the step that links its pages refuses to
+      run in a git repository with open changes, and we keep every store in one. Luna reported this for 6 of 104 weeks, and for none in the company where obsidian-wiki did best. In two companies the package was behind before the first such week, so this is not the whole story. But read the
+      result as obsidian-wiki the way we ran it, not the way it could be.</p>
+    <p>The most telling line is the one at the top. With perfect pages Luna is right in {n0(B.arms.L1.accuracy)}% of cases, after 26 weeks just as after four, and for less than a third of the cost of the raw files. The six packages fall
+      from {n0(mean(CURATED.map((a) => B.arms[a].by_week["4"])))} to {n0(mean(CURATED.map((a) => B.arms[a].by_week["26"])))}% in the same time, just as fast as the raw files.</p>
+    <p>Does a growing pile do harm by itself? In a side experiment the same facts lay in 30,000, 400,000 and 1.8 million words. With the raw files Luna was right in {n0(Z.arms.R0.S.accuracy)}, {n0(Z.arms.R0.M.accuracy)} and {n0(Z.arms.R0.L.accuracy)}% of the cases, and with the search command it lost about as much. The facts
+      stayed the same, there were only more documents with more talk in them. A good store takes that talk away. So why do the six packages not manage it?</p>
+
+    <h2>What happens when a fact is missing</h2>
+    <p>We searched every store for the facts that hold at that time. This takes no model, only the hidden ledger and a text search. Then we took the {F.n} answers to questions about one current fact and asked: did the store state it?</p>
+    <Figure svg={asked} title="When the store has the fact, and when it does not" caption="Luna, with all documents at hand. The right column counts the answers." />
+    <p>Where the store states the fact, the agent does better than with the raw files alone, with every package. Where it does not, the packages together fall behind, above all obsidian-wiki and the fact store. The OKF bundle, for one, stays ahead even there; its agent nearly always opens the originals.</p>
+    <p>Is that cause or coincidence? Perhaps the easy facts are both easy to file and easy to find. So we tried it out. From the stores of two companies we deleted every line that states a fact we had asked for, left the original documents in place, and asked the same questions again. Before, {n0(K.stated)}% of the answers had been right. Now {n0(K.deleted)}% were.
+      With nothing but the raw files it was {n0(K.raw)}%. So these stores with gaps did worse than no store at all, although the missing facts lay in the folder next to them.</p>
+    <Figure svg={deleted} title="The same questions before and after the facts were deleted" caption={`Luna, ${K.worlds === 2 ? "two" : K.worlds} companies, with all documents at hand. ${K.questions} questions, each to every package that had stated the fact.`} />
+    <p>Two packages coped. With the agent-first wiki and the OKF bundle the agent now opened an original for nearly every question. They fell from {n0(K.arms.W2.stated)} to {n0(K.arms.W2.deleted)}% and from {n0(K.arms.O1.stated)} to {n0(K.arms.O1.deleted)}%, about where the raw files are. The other four ended {n0(Math.min(...gaps))} to {n0(Math.max(...gaps))} points below the raw files.</p>
+    <p>Why so bad? Of the {wrongs} wrong answers {K.wrong.earlier_value} named an old value. We had deleted the current value and left the older ones, just as if the agent had missed an update. So we tried a third version, without the old values. In {H.left.n} cases an old value had still stood in the store. There {n0(H.left.deleted)}% of the answers had been right, and now {n0(H.left.neither)}% were, more with every one of the six packages.
+      An outdated note was worse than none. Where no old value had been left, the third version did not help. And the raw files alone were still better, with {n0(H.left.raw)}%.</p>
+    <p>So how does a fact get lost when nobody deletes it? We saw three ways.</p>
+    <p><strong>The fact is not there.</strong> After half a year our text search finds {stated("M1")}% of all current facts in the notes file, {stated("O1")}% in the OKF bundle and {stated("W1")}% in obsidian-wiki. It finds a little too much, most of all in the notes file; if it errs with missing facts as often as with values that never existed, the true shares are about {sure("M1")}, {sure("O1")} and {sure("W1")}%. What is missing most often are tasks and promises,
+      the small things that do not look like knowledge.</p>
+    <p><strong>The fact is filed under another name.</strong> Every project has a codename. Swift, for example, is the analytics lakehouse. In three of the four companies Luna's ICM workspace held a second record for nearly all of the twelve
+      projects, under the codename and without a hint at the first. Asked who owns Swift, the agent usually opens the wrong one. For projects with two records {n0(R.codenames.second_record_codename.right)}% of the questions that use the codename were answered right, and {n0(R.codenames.second_record_name.right)}% of those with the project's name. In the {R.codenames.opened.the_right_one.n === 9 ? "nine" : R.codenames.opened.the_right_one.n} cases in which it opened the right record, {R.codenames.opened.the_right_one.right === 100 ? "every answer was right" : `${n0(R.codenames.opened.the_right_one.right)}% of the answers were right`}. In the fourth company every project
+      had a single record, and codenames did no harm.</p>
+    <p><strong>Nobody looks at the originals any more.</strong> Every store keeps the source documents. But the query skill that comes with obsidian-wiki says: "You are answering questions against a compiled Obsidian wiki, not raw source documents." With it, Luna opened an original for only {opened("W1")}% of the
+      questions after 26 weeks, against {opened("O1")}% with the OKF bundle. If the wiki lacked a fact, every third answer said that the knowledge base does not say, although the fact lay one folder away. The originals matter for every package: when we took them away, all of them got worse, by {n0(Math.min(...lost))} to {n0(Math.max(...lost))} points. For obsidian-wiki it was {n0(B.curated_only.arms.W1.store_and_raw)}% with them and {n0(B.curated_only.arms.W1.store_only)}% without. But the raw files alone reached {n0(B.curated_only.arms.W1.raw_only)}% on these questions.</p>
+
+    <h2>One more sentence</h2>
+    <p>Two stores kept almost all tasks and promises: the notes file and the ICM workspace. We wrote the instructions of both, and only these two name what belongs into the store. The other four explain how to file, not what. One can hold
+      that against our result. One can also test it. So we built the four again with one sentence taken from the notes file: "Record what a reader will ask for later: decisions, who is responsible for what, dates, tasks and
+      promises with their state, facts about projects, clients and people." And we built the notes file without it.</p>
+    <Figure svg={told} title="Without and with the sentence" caption="Luna, means over four companies after four weeks." />
+    <p>With the sentence the four packages stated {n1(T.all.added.estimate)} points more of all current facts (95% interval {n1(T.all.added.low)} to {n1(T.all.added.high)}). Of the tasks and promises they kept {n0(mean(added.map((v) => v.with)))}% instead of {n0(mean(added.map((v) => v.without)))}%. Without it, the notes file lost {n1(Math.abs(T.all.removed.estimate))} points. The effect is uneven: in two of the four companies the
+      agent-first wiki held fewer facts with the sentence than without. </p>
+    <p>Did the answers get better, too? We cannot tell. With the originals at hand, {n0(told4("without"))}% were right without the sentence and {n0(told4("with"))}% with it, but with so few questions a gain or a loss of up to six points would have stayed hidden. How it looks when the pile has grown, we did not test. We also thought of
+      this experiment only after we had looked into the stores, and we did not build the stores without the sentence a second time. Some of the gain in facts may be luck that evens out.</p>
+
+    <h2>The second agent files more</h2>
+    <p>With Haiku the picture is friendlier. After four weeks its stores held {filed("haiku")}% of the facts, Luna's {filed("luna")}%; only the notes file was a little fuller with Luna. On the same questions all six packages were ahead of the raw files after four weeks, by {span(haiku("4"))} points, and the four that got as
+      far as week 12 by {span(haiku("12"))}. Even obsidian-wiki was ahead: with it Haiku had filed more, and it opened the originals twice as often. A recipe is not good or bad on its own. It is good or bad with the agent that follows it.</p>
+    <p>Haiku's half of the experiment ended early, so we show these numbers without a test.</p>
+    <Figure svg={agents} title="Two agents, the same recipes" caption="Difference to the raw files with the same agent, on the questions that both agents answered." />
+
+    <h2>What it costs</h2>
+    <p>Filing half a year of documents cost Luna {usd(Math.min(...builds))} to {usd(Math.max(...builds))} per company at list prices. Haiku needed {usd(Math.min(...weekly))} to {usd(Math.max(...weekly))} per week,
+      because its long sessions fall under a higher price.</p>
+    <p>The packages do not make questions cheaper, however. An average question costs {n0(100 * (B.mean_cost_per_1000.curated / B.mean_cost_per_1000.raw - 1))}% more than with the raw files, and still {n0(100 * (B.mean_cost_per_1000.curated_without_W1 / B.mean_cost_per_1000.raw - 1))}% more without obsidian-wiki, the most expensive one. The agent has more to
+      read: the notes file alone has grown to {thousands(Math.round(last("M1").words / 1000) * 1000)} words. Only the fact store and the ICM workspace are cheaper than the raw files, and these two did not make the answers measurably better. What a good store could save is shown by the
+      perfect pages: {usd(B.arms.L1.cost_per_1000)} per 1,000 questions instead of {usd(B.arms.R0.cost_per_1000)}.</p>
+
+    <h2>What we would do</h2>
+    <ol>
+      <li><strong>Keep the originals within reach.</strong> Without them every package answered worse. This is the advice we are surest of. We would also tell the agent to check them. The two packages whose agents did so almost every time coped with the missing facts, but we did not test the instruction itself.</li>
+      <li><strong>Check the facts that change.</strong> A missed update did the most damage, because the agent took the old value. If you have time to check only a few notes, check those that change, such as owners and dates.</li>
+      <li><strong>Start with one file of notes.</strong> We have not shown that it is the best, only that nothing more elaborate did measurably better. But it needs no special tools, and it kept far more of the facts than the wikis. When it gets too long, split it up. In our first experiment pages, notes per subject and a table did equally well.</li>
+      <li><strong>Say what to record, not only where.</strong> Name the kinds of facts that somebody will ask for. Tasks and promises are the first to go missing. We have seen fuller stores from it, not yet better answers, but it costs one sentence.</li>
+      <li><strong>One record per thing, with all its names.</strong> Codenames, abbreviations and first names belong at the top of the record.</li>
+      <li><strong>Test your own.</strong> Take twenty or more questions whose answers you know. Ask them with the knowledge base and with only the files, and look at those that come out differently. One or two are chance: when we put the same question to the same store twice, one verdict in {Math.round(100 / (100 - R.told.answers.access.same)) === 12 ? "twelve" : Math.round(100 / (100 - R.told.answers.access.same))} changed.</li>
+    </ol>
+
+    <h2>What almost went wrong</h2>
+    <p>Before the main runs we put the benchmark itself to nine tests, and it failed several of them the first time. Most of what looked like a weakness of an agent or a method was a fault of ours.</p>
+    <ul>
+      <li><strong>The first design could not answer its own question.</strong> It compared finished packages only and would have credited every difference to their structure. A reviewer model from another
+        vendor said so. The experiment with the five layouts exists because of that review.</li>
+      <li><strong>The answers were right and the questions unfair.</strong> "What day is the security review?" expected "not recorded", because somebody had proposed a Friday and nobody had confirmed it. Both models
+        named the Friday and added that it was only a proposal. Now we ask which day <em>was agreed</em>.</li>
+      <li><strong>The harness swallowed the documents.</strong> Codex CLI cuts off long tool output. With its default limit, Luna read the week's documents only in part, and one store held 29% of the
+        current facts after four weeks. That looked like a weakness of the method. With a higher limit it held 99% of the first week's facts.</li>
+      <li><strong>A new session forgets.</strong> Agents like to stop halfway and report what is left. When we started a new session to finish the job, it no longer knew what the first had read. Now the same session is told to go on.</li>
+      <li><strong>One hyphen moved a result.</strong> The rule marked "supply-forecast" wrong where it expected "supply forecast". That cost 29 right answers, 28 of them in the same layout. The second judge found it
+        when the main runs were already under way.</li>
+      <li><strong>The price list has a cliff.</strong> Haiku costs five times as much per token as soon as a request exceeds 100,000 tokens, and an agent that files documents all week gets there easily. Our price table did not know
+        that. By our own count we had spent about 70 dollars when it was really 176, and at half past two at night the credit was gone. This is why Haiku's half of the second experiment ends early.</li>
+      <li><strong>The first version of this article claimed too much.</strong> We gave the finished draft and the data to a model from the other vendor and asked what was wrong. It listed 18 points, then 14, ten, seven and six more. Our two clearest results depended on a statistical choice,
+        we had not mentioned the handicap of obsidian-wiki, we had left five known errors in the grading, and we had named causes where we had only seen a pattern. The comparison of stated and missing facts came out of the first round, the tests with deleted facts out of the later ones. You are reading the corrected version.</li>
+    </ul>
+
+    <h2>What this does not show</h2>
+    <ul>
+      <li>The companies are invented and their documents come from templates. The percentages will be different with yours. We trust the comparisons more than the levels.</li>
+      <li>Answers about one company resemble each other, so we count companies, not questions: {A.worlds.length} in the first experiment, {B.worlds.length} in the second. That is enough for clear differences and too little for fine ones.</li>
+      <li>Both agents are small models. A larger one may need less help, or file better.</li>
+      <li>Two of the six packages, obsidian-wiki and OKF, run with their own authors' skills. The ICM workspace is set up by its author's method, and the temporal store follows the rules of Graphiti but is not Graphiti. The memory file and
+        the agent-first wiki are our own designs, and we also wrote the questions. The wiki had done best in our pilot.</li>
+      <li>No knowledge base here searches with embeddings, and none is a memory product as its vendor ships it.</li>
+    </ul>
+
+    <h2>Who did this</h2>
+    <p>An AI agent, Claude Opus 5.6, built the benchmark, ran the study, checked the thirty answers and wrote this article. A person set the question, the budget and the limits. No person has yet checked the answer key or
+      the grading. One of the two contestants comes from the same model family as the author. A fixed rule therefore decides what is right, and a model of the other vendor checks it.</p>
+    <p>Everything needed to repeat the study is in the <a href="https://github.com/MechTee/agent-kb-trial">repository</a>: the generator with its seeds, the program that proves the answers, the packages in their exact versions, the <a href="https://github.com/MechTee/agent-kb-trial/blob/main/PREREGISTRATION.md">analysis plan with all later changes</a>, and the results. Not in it are the single answers and the logs of the sessions. The <a href={`${base}/form-or-facts.pdf`}>whitepaper</a> has the
+      methods, the statistics and the related work.</p>
+  </article>
+</Base>

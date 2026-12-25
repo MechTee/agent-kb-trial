@@ -1,0 +1,19 @@
+{
+  "name": "C1 Contextual BM25",
+  "inbox": "sources",
+  "ingest": "context",
+  "prepare": [
+    [
+      "python3",
+      "_tools/search.py",
+      "index"
+    ]
+  ],
+  "curated_exclude": [],
+  "required_frontmatter": [],
+  "type_folders": {},
+  "note": "Contextual retrieval (Anthropic, 2024), lexical half: R2 plus a model-written context in front of every passage. R2 is its ablation.",
+  "raw": [
+    "sources"
+  ]
+}

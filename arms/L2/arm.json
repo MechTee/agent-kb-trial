@@ -1,0 +1,16 @@
+{
+  "name": "L2 Notes",
+  "ingest": "ledger",
+  "layout": "notes",
+  "inbox": "sources",
+  "raw": [
+    "sources"
+  ],
+  "curated_exclude": [
+    "sources",
+    "_tools"
+  ],
+  "required_frontmatter": [],
+  "type_folders": {},
+  "note": "Same facts as L1 to L5, written from the ledger (kbtrial/layouts.py). Isolates the layout from the curation."
+}

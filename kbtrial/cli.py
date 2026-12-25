@@ -7,7 +7,7 @@ import json
 import shutil
 from pathlib import Path
 
-from . import audit, health, judge, manifest, questions, render, report, runner, world
+from . import audit, health, judge, manifest, matrix, panel, questions, render, report, runner, world
 
 
 def _checkpoints(s: str):
@@ -37,6 +37,8 @@ def main(argv=None) -> None:
     g.add_argument("--difficulty", choices=["basic", "hard", "structural"], default="basic",
                    help="hard: lexical variation; structural: scenes with facts split across turns")
     g.add_argument("--rates", type=Path, help="JSON file of feature rates for structural mode")
+    g.add_argument("--size", choices=list(world.SIZES), help="size rung for structural mode; facts, questions and golds "
+                   "of a seed are the same on every rung")
     g.add_argument("--force", action="store_true", help="delete an existing corpus in --out first")
 
     b = sub.add_parser("build", help="build one arm's store by weekly ingest")
@@ -85,6 +87,18 @@ def main(argv=None) -> None:
     r.add_argument("run_dirs", type=Path, nargs="+")
     r.add_argument("--out", type=Path, default=Path("report.md"))
 
+    m = sub.add_parser("matrix", help="run a whole plan: builds and questions in parallel, within budgets; resumes")
+    m.add_argument("--plan", type=Path, default=Path("benchmark/plan.json"))
+    m.add_argument("--corpora", type=Path, default=Path("corpus"))
+    m.add_argument("--runs", type=Path, required=True)
+
+    pa = sub.add_parser("panel", help="have a model of another family grade a run's answers next to the rule judge")
+    pa.add_argument("--run-dir", type=Path, required=True)
+    pa.add_argument("--questions", type=Path, required=True)
+    pa.add_argument("--harness", required=True, help="the agent that wrote the answers")
+    pa.add_argument("--judge", required=True, help="the agent whose model grades them")
+    _condition(pa)
+
     p = sub.add_parser("pack", help="pack a frozen corpus and record its release asset")
     p.add_argument("--corpus", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True, help="uncompressed .tar file outside the corpus")
@@ -100,7 +114,8 @@ def main(argv=None) -> None:
             raise SystemExit(f"{args.out} is not empty; use a new directory or --force to replace it")
         try:
             rates = world.read_rates(args.rates) if args.rates is not None else None
-            w = world.generate(args.seed, args.weeks, args.people, args.clients, args.projects, args.difficulty, rates)
+            w = world.generate(args.seed, args.weeks, args.people, args.clients, args.projects, args.difficulty, rates,
+                               args.size)
         except (OSError, ValueError) as e:
             g.error(str(e))
         if replacing:
@@ -130,5 +145,9 @@ def main(argv=None) -> None:
         print(health.health_run(args.run_dir, args.ledger))
     elif args.cmd == "report":
         print(report.report(args.run_dirs, args.out))
+    elif args.cmd == "matrix":
+        matrix.run(args.plan, args.corpora, args.runs)
+    elif args.cmd == "panel":
+        print(panel.judge(args.run_dir, args.questions, args.harness, args.judge, args.condition))
     elif args.cmd == "pack":
         print(manifest.pack(args.corpus, args.out, args.generator_commit, args.release_asset))
