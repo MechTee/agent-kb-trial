@@ -96,7 +96,7 @@ _PROPOSAL_BEFORE = re.compile(
 _PROPOSAL_AFTER = re.compile(
     r"^ (?:\d{4}-\d\d-\d\d )?(?:as )?(?:(?:is|was|has been) )?(?:(?:just|only|merely) )?(?:a |an |the day that was )?"
     r"(?:<denial>|(?:propos(?:ed|al)|suggest(?:ed|ion)|discussed|considered|floated|tentative|"
-    r"option|possibility|would suit)\b)")
+    r"preference|preferred|option|possibility|would suit)\b)")
 
 
 def _review_claims(ans: str, question: str):
@@ -250,11 +250,12 @@ def _plain_value(q: qmod.Question, ans: str) -> Optional[bool]:
         # A short item that is no member at all is an invented one.
         invented = q.set_options is not None and not any(f" {k} " in f" {i} " for i in items if i not in known for k in known)
         return False if invented else None
-    said = name(ans)
-    if said in {name(v) for v in [q.gold, *q.aliases]}:
-        return True
-    if said in {name(v) for v in q.distractors}:
-        return False
+    said, right, wrong = name(ans), {name(v) for v in [q.gold, *q.aliases]}, {name(v) for v in q.distractors}
+    if said in right | wrong:
+        return said in right
+    items = {name(i) for i in re.split(r"[;,\n]|\s(?:and|und|or|oder)\s", ans) if norm(i)}
+    if items and items <= right | wrong:  # several bare values where the question asks for one
+        return not items & wrong
     return None
 
 

@@ -238,12 +238,14 @@ class JudgeTest(unittest.TestCase):
         q = questions.Question("Q2", "update", 4, "?", "vendor delay", aliases=["Lieferantenverzug"], distractors=["legal review"])
         self.assertTrue(judge.rule_correct(q, {"answer": "Vendor delay"}))
         self.assertFalse(judge.rule_correct(q, {"answer": "legal review"}))
+        for answer, right in (("Vendor delay; legal review", False), ("vendor delay or legal review", False), ("vendor delay; Lieferantenverzug", True), ("vendor delay (was: legal review)", True)):
+            self.assertEqual(judge.rule_correct(q, {"answer": answer}), right, answer)
 
     def test_a_day_named_only_as_a_proposal_is_no_decision(self):
         q = questions.Question("Q1", "abstention", 12, "What day was agreed for the security review for Otter?", "not in the knowledge base",
                                abstain=True, abstention_kind="undecided", proposed_values=["Friday"])
         for answer in ("Friday (tentative: a stated preference, not a confirmed date)", "not in the knowledge base",
-                       "Friday (2026-01-09), as proposed in the kickoff; not confirmed in the knowledge base"):
+                       "Friday (2026-01-09), as proposed in the kickoff; not confirmed in the knowledge base", "No day was agreed; Friday was only a preference."):
             self.assertTrue(judge.rule_correct(q, {"answer": answer}), answer)
         for answer in ("Friday", "Friday, confirmed in the charter", "It is on Friday"):
             self.assertFalse(judge.rule_correct(q, {"answer": answer}), answer)
