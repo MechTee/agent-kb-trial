@@ -199,3 +199,8 @@ listed below.
 13. Costs are calculated again from the recorded tokens with both price levels. For Haiku no total cost of 26 weeks can be given.
 14. Haiku would have answered most of the size curve and all questions with every document in the prompt. The second is dropped. Luna answers a smaller
     size curve (12 questions per checkpoint) once the main questions are done, and then as many questions without the source documents as time allows.
+15. Luna's API key allows two million tokens a minute, about 18 answers of part B. Companies b4 and b5 are therefore read over a subscription (`luna-sub`),
+    with the same harness, model and effort. Arms are only compared inside a company, so no comparison mixes the two ways. For the same reason as in item 12, Haiku
+    judges Luna's answers of part B over a subscription.
+16. At 02:40 two processes built on the same four Luna stores (T1 in b2, b4 and b5, O1 in b4) after a mistake in the run control. All four were reset to the last week
+    that one process had finished alone (18, 25, 24 and 24) and built on from there. No question had been put to the weeks in between.

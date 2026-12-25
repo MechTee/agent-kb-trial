@@ -52,7 +52,7 @@ compared as values.
 
 ## What the gates missed
 
-The main runs brought up three faults that no gate had caught.
+The main runs brought up five faults that no gate had caught.
 
 - **A systematic error of the rule judge.** It marked "supply-forecast" wrong where the gold was "supply forecast". 29 of 7,899 answers were
   affected, all of them right and 28 of them from the same layout (L2). The second judge contradicted the rule there; since then the rule ignores hyphens in
@@ -60,5 +60,12 @@ The main runs brought up three faults that no gate had caught.
 - **Rate limits.** The pilots ran few sessions at a time. In the main runs Luna's provider limited the tokens per minute, and Anthropic the
   number of simultaneous requests. The sample for Luna became smaller, sessions lost to a limit were repeated from the last good state
   (PREREGISTRATION.md, items 8 and 9).
+- **A price list with a cliff.** Haiku 5.5 costs five times as much per token in requests of more than 100,000 tokens
+  ([price list](https://platform.claude.com/docs/en/models/haiku-5-5/overview)). The price table did not know that, and each process of the
+  run control only added up what it had started itself. The gates had long requests too, but nobody compared their cost with the
+  bill. Haiku's weekly builds cost $138 instead of the recorded $36, and the credit ended before the builds did (items 10 to 13). The cost now comes from
+  Claude Code itself, which prices every request.
+- **Two processes on one store.** After a mistake in the run control, two processes built on the same four stores for some minutes. They
+  were reset to the last week that one process had finished alone (item 16).
 - **A package that guards its own files.** The cross-linker of obsidian-wiki (W1) does not write into a git repository with uncommitted changes. The
   runner keeps every store in git and commits after each week, so some weeks went without that step.

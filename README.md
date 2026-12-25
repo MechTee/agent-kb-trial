@@ -13,8 +13,8 @@ gives them the same correct facts in five layouts, so that form and curation can
 
 ## Status
 
-Version 1 has run: 4 worlds of about 400,000 words with ten arms, 6 worlds with five layouts, two agents (Claude Haiku 5.5 and
-GPT-6 Luna). No person has audited the golds or the grading yet. The other pages of the site show an older pilot (one run per
+Version 1 has run: 6 worlds with five layouts and 4 worlds of about 400,000 words with ten arms. GPT-6 Luna went through all of it, Claude
+Haiku 5.5 through the layouts and the first 4 to 12 weeks of the arms. No person has audited the golds or the grading yet. The other pages of the site show an older pilot (one run per
 arm, 21,000 words); its numbers come from the analysis at commit `5fb60e8`.
 
 ## Layout

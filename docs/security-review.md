@@ -20,10 +20,14 @@ advisory databases. The review was done by a language model; no human has repeat
 - **Network.** Agents need the network to reach their model. Web tools are switched off, but the shell of an agent is not cut off from
   the internet. The corpus is synthetic, so nothing confidential can leak, and the golds are not in the sandbox.
 
+- **Logins.** Two parts of the main runs used subscriptions instead of keys. A session then got only a short-lived access token, never the
+  token that renews it, so an agent could not have kept the access or logged the owner out.
+
 ## Python packages
 
 The benchmark uses only the standard library. The analysis needs `numpy` 2.3.5 and `scipy` 1.16.3 from PyPI, run by `uv` in an
-environment of its own.
+environment of its own. The test suite also ran on CPython 3.9.25, which `uv` fetched from the python-build-standalone releases and
+checked against the hash that it ships with.
 
 ## Paper and site
 

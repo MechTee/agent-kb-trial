@@ -135,8 +135,8 @@ def part_a(rows, prefix="f") -> dict:
 
 def part_b(rows, prefix="b", agents=AGENTS) -> dict:
     t = Table(rows, [*PACKAGES, "L1"], "tools", prefix, agents)
-    if len(t.worlds) < 2:
-        return {"worlds": t.worlds}
+    if len(t.worlds) < 2 or not {"R0", "L1"} <= set(t.arms) or not set(t.arms) & set(CURATED):  # still being asked
+        return {"worlds": t.worlds, "unfinished": t.unfinished}
     accuracy, cost = t.mean(correct), np.log(t.mean(dollars))
     test = lambda y, plus, minus, **kw: stats.contrast(y, t.weights(plus, minus), **kw)
     packages = [a for a in PACKAGES if a in t.arms]
@@ -311,7 +311,7 @@ def main():
     result = {"answers": len(rows), "part_a": part_a(rows), "part_b": part_b(rows, agents=TESTED), "part_b_week_12": None, "both_agents": {g: beside(rows, g) for g in AGENTS}, "third_reader": third_reader(rows), "controls": controls(rows), "size": size_curve(rows), "judges": judges(rows), "stores": stores(args.runs)}
     if result["part_b"].get("unfinished"):  # fifth amendment: the same tests on weeks 4 and 12, with every arm that got there
         result["part_b_week_12"] = part_b([r for r in rows if r["week"] <= 12], agents=TESTED)
-    if len(result["part_b"]["worlds"]) > 1:
+    if "arms" in result["part_b"]:
         result["packages"] = packages(result["stores"], result["part_b"])
     result["contents_and_answers"] = contents_and_answers(rows, result["stores"])
     # The same tests with the verdicts of the other judge; an answer that it has not graded keeps the first verdict.
