@@ -36,6 +36,8 @@ def _search_tool(store: Path):
 def _contexts(text: str, n: int) -> List[str]:
     m = re.search(r"\[.*\]", text, re.S)
     found = json.loads(m[0]) if m else None
+    if isinstance(found, list):  # now and then a model wraps each string: [{"context": "..."}]
+        found = [c["context"] if isinstance(c, dict) and "context" in c else c for c in found]
     if not isinstance(found, list) or len(found) != n or not all(isinstance(c, str) for c in found):
         raise ValueError(f"expected {n} contexts, got {text[:200]!r}")
     return [" ".join(c.split()) for c in found]
