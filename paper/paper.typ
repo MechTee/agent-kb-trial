@@ -39,7 +39,7 @@ may have lost facts while filing them. One score per product cannot tell these a
 This study takes the two claims apart (@fig-design).
 
 - *Part A, form.* A program writes the same correct facts in five layouts. Only the form differs.
-- *Part B, packages.* Agents build knowledge bases week by week with six recipes that people use today. We compare them with the raw
+- *Part B, packages.* Agents build knowledge bases week by week with six recipes, four from published projects and two of our own. We compare them with the raw
   files and with search over the raw files.
 
 Both parts ask the same kinds of questions about the same kind of company, with the same readers and the same grading. The analysis was fixed
@@ -181,7 +181,7 @@ a single arm are found in 10 to 19%. A single arm without a clear difference is 
 
 == What changed after the start <sec-changes>
 
-The plan was fixed before the main runs, and every later change is dated in the preregistration. All but the last four were made before anybody had looked at the accuracy of part B. Those four came with the review of the finished draft (@sec-disclosure), and what they add is marked as not planned. Three earlier ones matter here.
+The plan was fixed before the main runs, and every later change is dated in the preregistration. Items 1 to 18 were made before anybody had looked at the accuracy of part B. Items 19 to 21 concern the follow-up of @sec-told, and the last eight came with two reviews of the draft (@sec-disclosure); what they add is marked as not planned. Three early ones matter here.
 
 - *The credit ran out.* Haiku costs five times as much per token in requests of more than 100,000 tokens. Our price table did not know that, and the budget guard saw a quarter of what the builds really cost. They ended after six
   to 26 weeks, depending on the arm. Two parts of the plan were dropped or cut with them: the runs with every document in the prompt, and most of the size curve.
@@ -241,17 +241,17 @@ at once. But the answers followed the contents: with question and package held f
 - *Two small models.* Stronger models may need less help, or curate better.
 - *One build each.* A store is built once per agent and world. Luck in a build is part of the variation between worlds, but we cannot separate the two.
 - *Packages at pinned versions.* No arm searches with embeddings, and none is a memory product as its vendor ships it. C1 leaves out the embedding half of its method, T1 is a small store with Graphiti's schema and not Graphiti itself, and M1 and W2 are designs of this project. W2 had come out best in its pilot, so we have an interest in it.
-- *Instructions by people who know the questions.* We wrote what M1 and I1 tell the agent to record, and we wrote the questions. General packages do not know what will be asked. @sec-told measures how much this matters.
+- *Instructions by people who know the questions.* We wrote what M1 and I1 tell the agent to record, and we wrote the questions. General packages do not know what will be asked. @sec-told examines this.
 - *Different harnesses.* Luna builds with one harness and answers with another, because its API key was not accepted by the first. This holds for all of its arms alike.
 - *Known data while writing.* The analysis was fixed before the main runs, but by our own commit and without a public registry. Later changes are listed with dates in the preregistration.
 
 = Disclosure and data <sec-disclosure>
 
-An AI agent (Claude Opus 5.6) wrote the generator, the arms, the analysis and this text, ran the study and checked the thirty answers by hand. A person set the question, the budget and the constraints. No person has yet checked the answer key or the grading.
+An AI agent (Claude Opus 5.6) wrote the generator, the arms, the analysis and this text, ran the study and checked the thirty answers by reading. A person set the question, the budget and the constraints. No person has yet checked the answer key or the grading.
 Haiku belongs to the same model family as that agent; Luna and the review model come from another vendor. The two contestants also grade each other's answers, but the rule decides.
 The review model also read the finished draft together with the data, twice. Its 18 and 14 points led to the analyses that we mark as not planned, to the repair of the rule and to more careful wording.
 
 The repository contains the generator with all seeds, the solver, the arms with pinned versions, the preregistration with its amendments, the checks and the analysis. Every number in the results is read from one file that the analysis writes. Prices are list prices of December 2026. We make no claims about time, because the machine was shared.
 
-#set text(size: 8.5pt)
+#set text(size: 8pt)
 #bibliography("refs.yml", title: "References", style: "ieee")

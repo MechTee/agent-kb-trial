@@ -120,14 +120,14 @@ const ci = (c) => `${c.estimate > 0 ? "+" : c.estimate < 0 ? "−" : ""}${n1(Mat
           <td class="num">{n0(v.by_week["4"])}</td><td class="num">{n0(v.by_week["12"])}</td><td class="num">{n0(v.by_week["26"])}</td><td class="num">{usd(v.cost_per_1000)}</td></tr>)}</tbody>
       </table></div>
     </Figure>
-    <p>With nothing but the raw files Luna is right in {n0(B.arms.R0.accuracy)}% of cases. Together, the six packages gain {ci(B.B1_curated_vs_raw)} points. That is no proof that curation helps.</p>
+    <p>With nothing but the raw files Luna is right in {n0(B.arms.R0.accuracy)}% of cases. Together, the six packages gain {ci(B.B1_curated_vs_raw)} points. That is no proof that curation helps. A search command for the raw files gains about as much without any curation (+{n1(B.B2_each_vs_raw.R2.estimate)}).</p>
     <p>But they lie far apart. The notes file was ahead of the raw files in all four companies, by {span(worlds("M1"))} points, and obsidian-wiki behind in all four, by {span(worlds("W1"))}. By the test that we had planned, both differences are real.
       If each package is judged by its own ups and downs, neither is certain. Four companies are few, so read single packages as hints.</p>
     <p>Two more things belong to this picture. The two packages with the highest scores, the notes file and the agent-first wiki, are our own designs. Without them, the other four are level with the raw files. And obsidian-wiki had a handicap: the step that links its pages refuses to
       run in a git repository with open changes, and we keep every store in one. Luna reported this for 6 of 104 weeks, and for none in the company where obsidian-wiki did best. In two companies the package was behind before the first such week, so this is not the whole story. But read the
       result as obsidian-wiki the way we ran it, not the way it could be.</p>
     <p>The most telling line is the one at the top. With perfect pages Luna is right in {n0(B.arms.L1.accuracy)}% of cases, after 26 weeks just as after four, and for less than a third of the cost of the raw files. The six packages fall
-      from {n0(mean(CURATED.map((a) => B.arms[a].by_week["4"])))} to {n0(mean(CURATED.map((a) => B.arms[a].by_week["26"])))}% in the same time, almost as fast as the raw files.</p>
+      from {n0(mean(CURATED.map((a) => B.arms[a].by_week["4"])))} to {n0(mean(CURATED.map((a) => B.arms[a].by_week["26"])))}% in the same time, just as fast as the raw files.</p>
     <p>Does a growing pile do harm by itself? In a side experiment the same facts lay in 30,000, 400,000 and 1.8 million words. With the raw files Luna was right in {n0(Z.arms.R0.S.accuracy)}, {n0(Z.arms.R0.M.accuracy)} and {n0(Z.arms.R0.L.accuracy)}% of the cases, and with the search command it lost about as much. The facts
       stayed the same, there were only more documents with more talk in them. A good store takes that talk away. So why do the six packages not manage it?</p>
 
@@ -139,7 +139,7 @@ const ci = (c) => `${c.estimate > 0 ? "+" : c.estimate < 0 ? "−" : ""}${n1(Mat
     <p><strong>The fact never gets in.</strong> After half a year the notes file states {stated("M1")}% of all current facts. The OKF bundle states {stated("O1")}% and obsidian-wiki {stated("W1")}%. What is missing most often are tasks and promises,
       the small things that do not look like knowledge.</p>
     <p><strong>The fact is filed under another name.</strong> Every project has a codename. Swift, for example, is the analytics lakehouse. In three of the four companies Luna's ICM workspace held a second record for each of the twelve
-      projects, under the codename and without a hint at the first. Whoever asks who owns Swift opens the wrong one: with these stores {n0(R.codenames.second_records_codename.right)}% of the questions with a codename were answered right, and {n0(R.codenames.second_records_name.right)}% of those with the project's name. When the agent opened the right record as well, it was right {R.codenames.opened.the_right_one.right === 100 ? "every time" : `in ${n0(R.codenames.opened.the_right_one.right)}% of cases`}. In the fourth company every project
+      projects, under the codename and without a hint at the first. Whoever asks who owns Swift opens the wrong one: with these stores {n0(R.codenames.second_records_codename.right)}% of the questions with a codename were answered right, and {n0(R.codenames.second_records_name.right)}% of those with the project's name. In the {R.codenames.opened.the_right_one.n === 9 ? "nine" : R.codenames.opened.the_right_one.n} cases in which the agent found the right record as well, {R.codenames.opened.the_right_one.right === 100 ? "every answer was right" : `${n0(R.codenames.opened.the_right_one.right)}% of the answers were right`}. In the fourth company every project
       had a single record, and codenames did no harm.</p>
     <p><strong>Nobody looks at the originals any more.</strong> Every store keeps the source documents. But the query skill that comes with obsidian-wiki says: "You are answering questions against a compiled Obsidian wiki, not raw source documents." With it, Luna opened an original for only {opened("W1")}% of the
       questions after 26 weeks, against {opened("O1")}% with the OKF bundle. If the wiki lacked a fact, every third answer said that the knowledge base does not say, although the fact lay one folder away. The originals matter for every package: when we took them away, all of them got worse, by {n0(Math.min(...lost))} to {n0(Math.max(...lost))} points.</p>
@@ -205,8 +205,7 @@ const ci = (c) => `${c.estimate > 0 ? "+" : c.estimate < 0 ? "−" : ""}${n1(Mat
     <h2>Who did this</h2>
     <p>An AI agent, Claude Opus 5.6, built the benchmark, ran the study, checked the thirty answers and wrote this article. A person set the question, the budget and the limits. No person has yet checked the answer key or
       the grading. One of the two contestants comes from the same model family as the author. A fixed rule therefore decides what is right, and a model of the other vendor checks it.</p>
-    <p>Everything needed to repeat or refute the study is in the <a href="https://github.com/MechTee/agent-kb-trial">repository</a>: the generator with its seeds, the program that proves the answers, the packages in their exact versions, the
-      <a href="https://github.com/MechTee/agent-kb-trial/blob/main/PREREGISTRATION.md">analysis plan with all later changes</a>, and the results. The <a href={`${base}/form-or-facts.pdf`}>whitepaper</a> has the
+    <p>Everything needed to repeat or refute the study is in the <a href="https://github.com/MechTee/agent-kb-trial">repository</a>: the generator with its seeds, the program that proves the answers, the packages in their exact versions, the <a href="https://github.com/MechTee/agent-kb-trial/blob/main/PREREGISTRATION.md">analysis plan with all later changes</a>, and the results. The <a href={`${base}/form-or-facts.pdf`}>whitepaper</a> has the
       methods, the statistics and the related work.</p>
   </article>
 </Base>
