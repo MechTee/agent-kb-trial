@@ -213,7 +213,7 @@ def stores(runs: Path) -> dict:
         out[run.name] = {"world": Path(meta["corpus"]).name, "arm": meta["arm"], "agent": meta["harness"], "weeks": len(weeks),
                          "cost": sum((r.get("usage") or {}).get("cost_usd") or 0 for r in logs), "minutes": sum(r.get("seconds") or 0 for r in logs) / 60,
                          "turns": len(logs), "unfinished_weeks": sum(not any(r.get("complete", True) for r in w) for w in weeks.values()),
-                         "checkpoints": {tag: {k: c[k] for k in ("all", "words", "files", "read")} for tag, c in
+                         "checkpoints": {tag: {k: c[k] for k in ("all", "properties", "items", "words", "files", "split", "read") if k in c} for tag, c in
                                          (json.loads(measured.read_text(encoding="utf-8")) if measured.exists() else {}).items()}}
     return out
 
@@ -232,13 +232,30 @@ def packages(built: dict, part: dict) -> dict:
                 there = [s["checkpoints"][tag] for s in mine if tag in s["checkpoints"]]
                 if len(there) >= 3:
                     states[tag] = {k: float(np.mean([c["all"][k] for c in there])) for k in ("stated", "stale", "missing")} \
-                        | {"words": float(np.mean([c["words"] for c in there])), "stores": len(there)}
+                        | {k: float(np.mean([c[k] for c in there])) for k in ("words", "files")} | {"split": [c["split"] for c in there], "stores": len(there)}
             row = out[f"{arm} {agent}"] = {"weeks": weeks, "cost_per_week": sum(s["cost"] for s in mine) / weeks, "turns": sum(s["turns"] for s in mine) / weeks,
                                            "unfinished_weeks": sum(s["unfinished_weeks"] for s in mine), "states": states}
             if arm in part["arms"] and agent in part["arms"][arm]["by_agent"] and all(s["weeks"] == 26 for s in mine):
                 cost = float(np.mean([s["cost"] for s in mine]))
                 saved = part["arms"]["R0"]["by_agent"][agent]["cost_per_1000"] - part["arms"][arm]["by_agent"][agent]["cost_per_1000"]
                 row.update(build_cost=cost, saved_per_1000=saved, break_even_questions=1000 * cost / saved if saved > 0 else None)
+    return out
+
+
+def told(built: dict) -> dict:
+    """Follow-up experiment (item 19): what a store states after week 4 without and with the sentence that names what to record."""
+    pairs = {"T1": ("T1", "T1n"), "W1": ("W1", "W1n"), "W2": ("W2", "W2n"), "O1": ("O1", "O1n"), "M1": ("M1g", "M1")}
+    share = lambda world, arm, kind: 100 * built[f"{world}-{arm}-luna"]["checkpoints"]["cp-04"][kind]["stated"]
+    worlds = [w for w in ("b2-M", "b3-M", "b4-M", "b5-M")
+              if all("cp-04" in built.get(f"{w}-{a}-luna", {}).get("checkpoints", {}) for pair in pairs.values() for a in pair)]
+    if len(worlds) < 2:
+        return {"worlds": worlds}
+    out = {"worlds": worlds}
+    for kind in ("all", "properties", "items"):
+        y = {arm: np.array([[share(w, a, kind) for a in pair] for w in worlds]) for arm, pair in pairs.items()}
+        out[kind] = {"arms": {arm: {"without": v[:, 0].mean(), "with": v[:, 1].mean(), "gain_by_world": (v[:, 1] - v[:, 0]).tolist()} for arm, v in y.items()},
+                     "added": stats.contrast(np.mean([v for arm, v in y.items() if arm != "M1"], axis=0), np.array([-1.0, 1.0])),
+                     "removed": stats.contrast(y["M1"], np.array([1.0, -1.0]))}
     return out
 
 
@@ -325,6 +342,7 @@ def main():
     if "arms" in result["part_b"]:
         result["packages"] = packages(result["stores"], result["part_b"])
     result["contents_and_answers"] = contents_and_answers(rows, result["stores"])
+    result["told"] = told(result["stores"])
     # The same tests with the verdicts of the other judge; an answer that it has not graded keeps the first verdict.
     second = [r | {"correct": r["second"]["correct"] if r["second"] and not r["error"] else r["correct"]} for r in rows]
     result["second_judge"] = {"part_a": part_a(second).get("A1_accuracy_pairs"), "part_b": {k: v for k, v in part_b(second, agents=TESTED).items() if k.startswith("B")}}

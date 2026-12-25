@@ -59,6 +59,21 @@ def lines(store: Path, arm: Dict) -> Iterator[Tuple[str, str]]:
             yield f"{page} {' '.join(heads.values())}", line.lower()
 
 
+def split(store: Path, arm: Dict, known: layouts.Known) -> int:
+    """Projects with a second page under their codename that does not say which project it is.
+
+    A reader who looks up the codename opens that page and misses what the first one says.
+    """
+    slug = lambda s: re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+    pages = {slug(p.stem): p for p in curated_files(store, arm) if p.suffix == ".md"}
+    n = 0
+    for name, code in known.codes.items():
+        if slug(name) in pages and slug(code) in pages:
+            second = pages[slug(code)].read_text(encoding="utf-8").lower()
+            n += name.lower() not in second and slug(name) not in second
+    return n
+
+
 def coverage(store: Path, arm: Dict, corpus: Path, week: int) -> Dict:
     known = layouts.Known(corpus, week)
     said = list(lines(store, arm))
@@ -89,6 +104,7 @@ def coverage(store: Path, arm: Dict, corpus: Path, week: int) -> Dict:
     out["all"] = {k: total[k] / sum(total.values()) for k in ("stated", "stale", "missing")} | {"n": sum(total.values())}
     out["words"] = sum(len(line.split()) for _, line in said)
     out["files"] = len(curated_files(store, arm))
+    out["split"] = split(store, arm, known)
     return out
 
 

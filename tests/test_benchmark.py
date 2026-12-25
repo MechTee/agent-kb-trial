@@ -119,6 +119,20 @@ class CorpusTest(unittest.TestCase):
         self.assertLess(old["stated"], 0.6)
         self.assertGreater(old["stale"], 0.05)
 
+    def test_a_second_page_under_the_codename_counts_unless_it_names_the_project(self):
+        arm, known = runner.load_arm("I1"), layouts.Known(self.small, 26)
+        (name, code), slug = sorted(known.codes.items())[0], lambda s: s.lower().replace(" ", "-")
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            (store / "projects").mkdir()
+            (store / "projects" / f"{slug(name)}.md").write_text(f"# {name}\n- Owner: Ada Berg\n")
+            self.assertEqual(coverage.split(store, arm, known), 0)
+            second = store / "projects" / f"{slug(code)}.md"
+            second.write_text(f"# {code}\n- Go-live: 2026-05-01\n")
+            self.assertEqual(coverage.split(store, arm, known), 1)
+            second.write_text(f"# {code}\n- See [{name}]({slug(name)}.md)\n")
+            self.assertEqual(coverage.split(store, arm, known), 0)
+
     def test_oracle_context_holds_the_evidence_and_nothing_else(self):
         run = Path(self.tmp.name) / "run"
         runner.build(self.small, "R0", "fake", run, checkpoints=(4, 12, 26))
