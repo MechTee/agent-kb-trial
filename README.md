@@ -181,7 +181,7 @@ run if it is unavailable. Historical-only reports do not need the file.
 
 - **Rule judge** (always runs). Counts are graded on the first number the answer states. Other answers pass when
   the gold value is the first value of its attribute that the answer names: "Azure (moved from GCP)" passes,
-  "GCP, or possibly Azure" fails. Answers that name another value at all are flagged `multi_value`.
+  "GCP, or possibly Azure" and the bare list "Azure; GCP" fail. Answers that name another value at all are flagged `multi_value`.
   Rejected alternatives count across projects for the same attribute.
 - **Citation support** also credits “How we work” when a conflicting statement and the binding source
   have both arrived. The binding source remains the provenance answer.

@@ -51,17 +51,17 @@ whether it stays silent when there is nothing to find.
 = Related work
 
 *Benchmarks for agent memory.* LoCoMo @locomo, LongMemEval @longmemeval, MemoryAgentBench @memoryagentbench and BEAM @beam ask questions about long
-conversations, LongMemEval-V2 @longmemeval2 about the past work of an agent. They compare memory systems as finished products. Their answer keys are not
-free of errors: an audit of LoCoMo found 99 wrong entries among 1,540, and its usual model judge accepted 63% of answers that
+conversations, LongMemEval-V2 @longmemeval2 about the past work of an agent. They compare memory systems as finished products. Answer keys can be
+wrong: an audit of LoCoMo found 99 wrong entries among 1,540, and its usual model judge accepted 63% of vague answers that
 were wrong on purpose @penfield. Our answers come from a ledger, are proven from the documents by a second program, and are graded by a rule.
 
 *Structured stores.* Zep keeps a temporal knowledge graph @zep, A-MEM a network of linked notes @amem, Mem0 a set of extracted memories @mem0, HippoRAG 2 a
 graph over passages @hipporag. The last paper also notes that many structure-augmented methods fall below plain retrieval on simple facts. Work on agent
 contexts describes how repeated rewriting wears away what a memory holds @ace.
 
-*Plain files.* Several results speak against much structure. An agent with nothing but conversation files reached 74% on LoCoMo @letta. When
-an agent gets the results directly, `grep` beat vector search with every harness and model tested, by margins that depended on the harness @grep. Of four stores for
-reasoning traces (a file, vectors, a graph, git), none significantly beat having no memory @gitofthoughts.
+*Plain files.* Several results speak against much structure. An agent with nothing but conversation files reached 74% on LoCoMo @letta. On
+questions about long conversations `grep` generally beat vector search, and the scores depended strongly on the harness @grep. Of four stores for past
+reasoning (a file, vectors, a graph, git), none made an agent more accurate on new problems @gitofthoughts.
 
 *Closest work.* Zhou et al. vary how a file-based memory is organised @fsmemory. Organised stores halve the cost of search where there is much
 material, but they do not improve the answers, and with all but the strongest agent their order decays. Cochran compares four ways into the same 709 wiki pages in a
@@ -251,7 +251,7 @@ An AI agent (Claude Opus 5.6) wrote the generator, the arms, the analysis and th
 Haiku belongs to the same model family as that agent; Luna and the review model come from another vendor. The two contestants also grade each other's answers, but the rule decides.
 The review model also read the finished draft together with the data, twice. Its 18 and 14 points led to the analyses that we mark as not planned, to the repair of the rule and to more careful wording.
 
-The repository contains the generator with all seeds, the solver, the arms with pinned versions, the preregistration with its amendments, the checks and the analysis. Every number in the results is read from one file that the analysis writes. Prices are list prices of December 2026. We make no claims about time, because the machine was shared.
+The repository contains the generator with all seeds, the solver, the arms with pinned versions, the preregistration with its amendments, the checks and the analysis, but not the single answers and the session logs. Every number in the results is read from one file that the analysis writes. Prices are list prices of December 2026. We make no claims about time, because the machine was shared.
 
 #set text(size: 8pt)
 #bibliography("refs.yml", title: "References", style: "ieee")
