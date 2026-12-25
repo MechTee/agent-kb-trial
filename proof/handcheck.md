@@ -10,11 +10,11 @@ Result: 28 of 30 answers equalled the gold. In the other two the documents side 
 - No. 10: the reader found the handover to Jule Yilmaz of 15 May and overlooked the slides of 19 May that name Olga Kraus.
 - No. 17: the reader counted network monitoring. Its minutes of 13 February repeat the date that already stood, 15 May 2026.
 
-So all 30 golds hold. No human has checked them yet. To do so, open the named source; the last column quotes its deciding line.
+So all 30 golds hold. Two questions (No. 1 and 21) were reworded afterwards to ask which day was *agreed*; their golds did not change. No human has checked them yet. To do so, open the named source; the last column quotes its deciding line.
 
 | No. | Question | Week | Type | Text | Answer without the gold | Gold | Deciding line |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | b3-M Q0128 | 26 | abstention | What day is the design review for Otter? | not in the knowledge base | same | S7766: Felix Sauer: The codename for mobile app relaunch is Otter. |
+| 1 | b3-M Q0128 | 26 | abstention | What day was agreed for the design review for Otter? | not in the knowledge base | same | S7766: Felix Sauer: The codename for mobile app relaunch is Otter. |
 | 2 | f26-S Q0005 | 4 | abstention | What is the support window for the supplier directory project? | not in the knowledge base | same | no source states it |
 | 3 | b2-M Q0013 | 4 | aggregation | How many of the numbered commitments (C001 and up) to Marlow Bank are still open? | 2 | same | S8240: Jonas Unger: Ich habe Marlow Bank heute eine aktualisierte Datenschutzvereinbarung zugesagt, das ist Zusage C007. |
 | 4 | f22-S Q0006 | 4 | aggregation | How many of the numbered action items (A001 and up) are open on the claims automation project? | 2 | same | S3188: [00:18] Julius Vogt: Aufgabe A075 ist offen. |
@@ -34,7 +34,7 @@ So all 30 golds hold. No human has checked them yet. To do so, open the named so
 | 18 | f24-S Q0082 | 12 | set | Which projects does Clara Lange own now? Name all of them. | mobile app relaunch; price comparison; ticket routing | same | S2256: Clara Lange: Clara Lange is the owner of the mobile app relaunch project. |
 | 19 | f25-S Q0082 | 12 | set | Which projects does Ilse Winter own now? Name all of them. | intranet relaunch; partner onboarding | same | S9200: Ilse Winter: Ilse is the owner of the partner onboarding project. |
 | 20 | b2-M Q0100 | 12 | single | Which programming language is the supply forecast project built in? | C# | same | S2032: Lena Zander: For supply forecast we build in C#. |
-| 21 | f23-S Q0133 | 26 | single | What day is the security review for energy dashboard? | Friday | same | S8802: Merle Pohl: We settled on Friday for the security review for energy dashboard. |
+| 21 | f23-S Q0133 | 26 | single | What day was agreed for the security review for energy dashboard? | Friday | same | S8802: Merle Pohl: We settled on Friday for the security review for energy dashboard. |
 | 22 | f24-S Q0036 | 4 | single | What is the go-live date of the analytics lakehouse project? | 2026-06-05 | same | S9089: Anton Jansen: We need to settle when analytics lakehouse goes live. \| Marlene Thiel: The two available dates are 2026-05-29 and 2026-06-05. \| Anton Ja |
 | 23 | f26-S Q0032 | 4 | single | Where is Malte Vogt based? | Berlin | same | S9308: Malte Vogt: I'm based in Berlin from now on. |
 | 24 | b2-M Q0109 | 12 | temporal | Where is Hanna Quast based as of 2026-03-11? | Stuttgart | same | S5546: Hanna Quast: Use the first one.  <-  2026-01-26-S7900-chat.md: Tara Vogt: Which entry should I use for your new location? Options: Stuttgart or Hambur |

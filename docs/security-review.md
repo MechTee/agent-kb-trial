@@ -24,3 +24,11 @@ advisory databases. The review was done by a language model; no human has repeat
 
 The benchmark uses only the standard library. The analysis needs `numpy` 2.3.5 and `scipy` 1.16.3 from PyPI, run by `uv` in an
 environment of its own.
+
+## Paper and site
+
+- **Typst** 0.15.1 builds the PDF. The binary is the official release from GitHub, its SHA-256 compared with the digest that GitHub lists
+  (`a6d077d0…d33118c`); the project publishes no signed attestation. It only reads local files, and the paper uses no packages.
+- **npm packages** of the site were already locked in the repository. They were installed with `npm ci --ignore-scripts`. `npm audit` reports five
+  known vulnerabilities (two high, three moderate), all in packages that run at build time on our own files. They were there before this
+  change and are not touched by it.
