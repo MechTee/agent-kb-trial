@@ -423,6 +423,9 @@
       "{prompt}"
     ],
     "sandbox": {
+      "files": {
+        "/home/agent/.omp/agent/config.yml": "benchmark/omp-retries.yml"
+      },
       "binds": {
         "/home/agent/.omp/natives": "~/.cache/kbtrial/omp-home/.omp/natives"
       },

@@ -21,12 +21,14 @@ from typing import Any, Dict, List, Optional
 
 from . import sandbox
 
+ROOT = Path(__file__).resolve().parent.parent
 USAGE_KEYS = ("input_tokens", "cached_tokens", "cache_write_tokens", "output_tokens", "cost_usd", "turns", "tool_calls")
 _NOISE = {"message_update", "tool_execution_update", "message_start", "turn_end", "agent_end", "item.started"}
 
 
 def _path(p: str) -> Path:
-    return Path(os.path.expanduser(p))
+    """`~` and absolute paths as they are, others from the root of the repository."""
+    return ROOT / os.path.expanduser(p)
 
 
 def cost(h: Dict[str, Any], fresh: int, cached: int, written: int, output: int, one_request: bool = False) -> float:

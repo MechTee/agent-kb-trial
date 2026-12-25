@@ -1,0 +1,4 @@
+# Oh My Pi ends a session after 10 rate-limit errors, and its work is lost. Let it wait longer instead.
+retry:
+  maxRetries: 400
+  maxDelayMs: 20000

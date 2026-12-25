@@ -185,3 +185,5 @@ listed below.
    of 45 questions per checkpoint of part B, 20 instead of 33 where the source documents are removed, and takes no part in the
    size curve and the runs with all documents in the prompt. The smaller samples are part of the larger ones, keep the mix of types and are the
    same for every arm. Answers to questions outside the sample that had already been given are not used.
+9. Oh My Pi ends a session after ten rate-limit errors, and four in ten of Luna's tokens went to sessions lost that way. The sessions now wait
+   longer instead (`benchmark/omp-retries.yml`). Lost sessions had been repeated from the start, so no answer changes.
