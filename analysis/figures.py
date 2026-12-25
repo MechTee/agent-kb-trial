@@ -114,7 +114,7 @@ def design(R, theme):
     box(8, 118, 130, 92, "Ledger", ["dated facts with", "their sources,", "from a seed"])
     box(186, 24, 236, 96, "Part A: form", ["code writes the same facts", "in five layouts;", "the documents are removed"], "green")
     box(186, 206, 110, 96, "Documents", ["26 weeks of", "minutes, mail,", "chat, lists"])
-    box(334, 206, 218, 96, "Part B: packages", ["an agent files each week by a", "published method, or not at all;", "the documents stay"], "blue")
+    box(334, 206, 218, 96, "Part B: packages", ["an agent files each week by", "one of six methods, or not at all;", "the documents stay"], "blue")
     box(600, 118, 152, 92, "Same questions", ["weeks 4, 12 and 26,", "one fresh session", "per question"])
     s.arrow(138, 146, 184, 92)
     s.arrow(138, 184, 184, 238)

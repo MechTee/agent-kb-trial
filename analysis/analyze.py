@@ -273,6 +273,13 @@ def controls(rows) -> dict:
     return {c: {k: {"accuracy": float(np.mean(v)), "n": len(v)} for k, v in d.items()} for c, d in out.items()}
 
 
+def third_reader(rows: list) -> dict:
+    """Part A read by a model that builds no store."""
+    mine = [r for r in rows if r["agent"] == "hydrogen"]
+    return {a: {"n": len(x), "accuracy": float(np.mean([correct(r) for r in x])), "cost_per_1000": float(np.mean([dollars(r) for r in x]))}
+            for a in LAYOUTS for x in [[r for r in mine if r["arm"] == a]] if x}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("runs", type=Path)
@@ -281,7 +288,7 @@ def main():
     ap.add_argument("--corpora", type=Path, default=ROOT / "corpus")
     args = ap.parse_args()
     rows = planned(load(args.runs), json.loads(args.plan.read_text(encoding="utf-8")), args.corpora)
-    result = {"answers": len(rows), "part_a": part_a(rows), "part_b": part_b(rows), "part_b_week_12": None, "controls": controls(rows), "size": size_curve(rows), "judges": judges(rows), "stores": stores(args.runs)}
+    result = {"answers": len(rows), "part_a": part_a(rows), "part_b": part_b(rows), "part_b_week_12": None, "third_reader": third_reader(rows), "controls": controls(rows), "size": size_curve(rows), "judges": judges(rows), "stores": stores(args.runs)}
     if result["part_b"].get("unfinished"):  # fifth amendment: the same tests on weeks 4 and 12, with every arm that got there
         result["part_b_week_12"] = part_b([r for r in rows if r["week"] <= 12])
     if len(result["part_b"]["worlds"]) > 1:
