@@ -218,3 +218,15 @@ listed below.
     of week 4 as the arms of the main runs, with all documents available, over the API key in all four companies. In b4 and b5 the main runs used the subscription, so T1, W1, W2, O1
     and M1 answer these questions there once more over the key. This also shows whether the way of access changes the answers. Exploratory, and no part of any other result.
 21. The subscription reached the share set for this study (50% of its week) at 04:10. The last 40 answers without the source documents that belong to it (I1 in b4 and b5, week 26) come over the key.
+
+**25 December 2026, 04:30.** The results of part B were known. A model of another vendor had read the finished draft together with
+the data and listed 18 points. The planned tests stay as they are; what follows is new and marked as not planned in the texts.
+
+22. Each arm against the raw files is also judged by its own scatter over the worlds instead of the pooled error. The group
+    comparison is repeated without W1 and without the two designs of this project (M1, W2). Mean costs stand beside the planned
+    ratio.
+23. For questions about one current value we look up whether the store states that value, and compare the answers with those that
+    were given to the same questions with nothing but the raw files (`asked_facts` in `analysis/analyze.py`).
+24. The two agents are compared on the questions that both answered. Until then Haiku's larger sample was used.
+25. Two questions of part A had been asked twice (Q0132 of L1 in f22, Q0039 of L3 in f24). The first answer counts. All four answers
+    were right.

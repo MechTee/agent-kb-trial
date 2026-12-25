@@ -21,7 +21,6 @@ from .runner import load_arm, load_harness, snapshot, stem
 
 JUDGE = {"anthropic": "luna", "openai": "haiku", "google": "haiku"}  # no model grades its own family
 CONDITIONS = ("curated-only", "full-context", "oracle", "closed-book")
-SAMPLE = 30  # traces per checkpoint that are searched for the layer a reader opened
 
 
 def answer_files(root: Path) -> List[Tuple[Path, str, str]]:
@@ -53,11 +52,11 @@ def measure(run: Path) -> None:
         week = int(tag[3:])
         readers = {}
         for folder in sorted((run / "traces").glob("*")) if (run / "traces").exists() else []:
-            traces = [t for t in sorted(folder.glob("Q*.jsonl.gz")) if "-try" not in t.name and weeks.get(t.name.split(".")[0]) == week][:SAMPLE]
+            traces = [t for t in sorted(folder.glob("Q*.jsonl.gz")) if "-try" not in t.name and weeks.get(t.name.split(".")[0]) == week]
             if traces:
                 readers[folder.name] = traces
         entry = known.get(tag)
-        if entry and all(entry["read"].get(r, {}).get("n", 0) >= len(t) and "opened" in entry["read"][r] for r, t in readers.items()):
+        if entry and all(entry["read"].get(r, {}).get("n", 0) >= len(t) for r, t in readers.items()):
             continue
         with tempfile.TemporaryDirectory() as tmp:
             store = snapshot(run / "store", tag, Path(tmp) / "s")
@@ -66,7 +65,7 @@ def measure(run: Path) -> None:
             for reader, traces in readers.items():
                 seen = [coverage.layers(t, store, arm) for t in traces]
                 entry["read"][reader] = {"n": len(seen), "curated": sum(c for c, _ in seen) / len(seen), "raw": sum(r for _, r in seen) / len(seen),
-                                         "opened": sum(coverage.opened(t, arm) for t in traces) / len(traces)}
+                                         "originals": [t.name.split(".")[0] for t in traces if coverage.opened(t, arm)]}  # questions for which one was opened
     out.write_text(json.dumps(known, indent=1) + "\n", encoding="utf-8")
 
 

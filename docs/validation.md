@@ -68,4 +68,11 @@ The main runs brought up five faults that no gate had caught.
 - **Two processes on one store.** After a mistake in the run control, two processes built on the same four stores for some minutes. They
   were reset to the last week that one process had finished alone (item 16).
 - **A package that guards its own files.** The cross-linker of obsidian-wiki (W1) does not write into a git repository with uncommitted changes. The
-  runner keeps every store in git and commits after each week, so some weeks went without that step.
+  runner keeps every store in git and commits after each week, so some weeks went without that step: Luna reported it for 6 of 104 weeks
+  (four in b2, one each in b4 and b5), Haiku never. The step adds links and no facts. It could have worked if the runner had committed
+  before the cross-linker ran.
+- **Questions asked twice.** Two processes put the same two questions of part A. The first answer counts (item 25). The analysis now stops
+  if one arm has two answers to a question, or reports how many are missing.
+- **A draft that claimed too much.** A model of another vendor read the finished paper, the article and the data and listed 18 points. The
+  most important: two single results depended on the pooled error, the handicap of W1 was missing in both texts, and causes were named
+  where the design only shows a pattern. Items 22 to 24 list the analyses that came out of it.

@@ -15,7 +15,7 @@ in it for these agents, so all arms answer exactly the same questions of an agen
 import argparse
 import json
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -24,7 +24,7 @@ import stats
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from kbtrial import questions  # noqa: E402
+from kbtrial import coverage, layouts, questions  # noqa: E402
 from kbtrial.matrix import sample  # noqa: E402
 
 CURATED = ["M1", "T1", "W1", "W2", "O1", "I1"]
@@ -44,11 +44,14 @@ def load(runs: Path) -> list:
     for judged in sorted(runs.glob("*/judged-*.jsonl")):
         meta = json.loads((judged.parent / "run.json").read_text(encoding="utf-8"))
         lines = lambda path: map(json.loads, path.read_text(encoding="utf-8").splitlines())
-        second = {v["qid"]: v for p in judged.parent.glob(judged.name.replace("judged-", "panel-").replace(".jsonl", "-*.jsonl"))
-                  if p.stem.rpartition("-")[2] in ("haiku", "luna") for v in lines(p)}
-        answers = {a["qid"]: a for a in lines(judged.with_name(judged.name.replace("judged-", "answers-")))}
-        for j in lines(judged):
-            a = answers[j["qid"]]
+        second = {v["qid"]: v for judge in ("haiku", "luna") for p in [judged.with_name(f"panel-{judged.stem[len('judged-'):]}-{judge}.jsonl")]
+                  if p.exists() for v in lines(p)}
+        answers, verdicts = {}, {}
+        for path, first in ((judged.with_name(judged.name.replace("judged-", "answers-")), answers), (judged, verdicts)):
+            for r in lines(path):
+                first.setdefault(r["qid"], r)  # if two processes asked the same question, the first answer counts
+        for qid, j in verdicts.items():
+            a = answers[qid]
             use = a.get("usage") or {}
             rows.append({"world": Path(meta["corpus"]).name, "arm": meta["arm"], "agent": READER.get(a["harness"], a["harness"]), "reader": a["harness"], "builder": meta["harness"],
                          "condition": a["condition"], "qid": a["qid"], "type": a["type"], "week": a["checkpoint"],
@@ -58,8 +61,8 @@ def load(runs: Path) -> list:
     return rows
 
 
-def planned(rows: list, plan: dict, corpora: Path) -> list:
-    """Only the questions that the plan gives a reader. A sample was made smaller while it was being asked (eighth amendment)."""
+def planned(rows: list, plan: dict, corpora: Path) -> tuple:
+    """The answers that the plan asks for, and how many of them are missing per arm. A sample was made smaller while it was being asked (eighth amendment)."""
     wanted = defaultdict(set)
     for block in plan["blocks"]:
         if block.get("follow_up"):
@@ -68,10 +71,17 @@ def planned(rows: list, plan: dict, corpora: Path) -> list:
             asked = questions.load(corpora / world / "questions.jsonl")
             reader = block.get("reader", block["agent"])
             like = block.get("same_questions_as", {}).get(world, world)
-            for condition in block.get("conditions", ["tools"]):
-                for week in block["checkpoints"]:
-                    wanted[world, reader, condition].update(q.id for _, q in sample(asked, like, week, block.get("questions_per_checkpoint")))
-    return [r for r in rows if r["qid"] in wanted[r["world"], r["reader"], r["condition"]]]
+            for week in block["checkpoints"]:
+                ids = {q.id for _, q in sample(asked, like, week, block.get("questions_per_checkpoint"))}
+                for arm in block["arms"]:
+                    for condition in block.get("conditions", ["tools"]):
+                        wanted[world, arm, reader, condition] |= ids
+    place = lambda r: (r["world"], r["arm"], r["reader"], r["condition"])
+    kept = [r for r in rows if r["qid"] in wanted.get(place(r), ())]
+    there = defaultdict(set)
+    for r in kept:
+        there[place(r)].add(r["qid"])
+    return kept, {" ".join(k): len(ids - there[k]) for k, ids in wanted.items() if ids - there[k]}
 
 
 class Table:
@@ -82,7 +92,10 @@ class Table:
         cells = defaultdict(dict)
         for r in rows:
             if r["arm"] in arms and r["condition"] == condition and r["world"].startswith(prefix) and r["agent"] in agents:
-                cells[r["world"], r["agent"], r["arm"]][r["qid"]] = r
+                cell = cells[r["world"], r["agent"], r["arm"]]
+                if r["qid"] in cell:
+                    raise ValueError(f"two answers to {r['qid']} in {r['run']}")
+                cell[r["qid"]] = r
         worlds = sorted({w for w, _, _ in cells})
         asked = {(w, g): set().union(*(cells.get((w, g, a), ()) for a in arms)) for w in worlds for g in agents}
         done = {(w, a) for w in worlds for a in arms if all(asked[w, g] and set(cells.get((w, g, a), ())) == asked[w, g] for g in agents)}
@@ -124,7 +137,8 @@ def summary(t: Table) -> dict:
             "by_agent": {g: {"accuracy": t.mean(correct, agent=g)[:, i].mean(), "cost_per_1000": t.mean(dollars, agent=g)[:, i].mean()} for g in t.agents},
             "by_week": {w: t.mean(correct, lambda r, w=w: r["week"] == w)[:, i].mean() for w in sorted({r["week"] for r in rows})},
             "by_type": {k: t.mean(correct, lambda r, k=k: r["type"] == k)[:, i].mean() for k in sorted({r["type"] for r in rows})},
-            "false_abstentions": 100 * float(np.mean([r["verdict"]["false_abstain"] for r in rows]))}
+            "false_abstentions": {k: 100 * float(np.mean([r["verdict"]["false_abstain"] for r in rows if k in ("all", str(r["week"]))]))
+                                  for k in ("all", *map(str, sorted({r["week"] for r in rows})))}}
     return out
 
 
@@ -148,6 +162,12 @@ def part_b(rows, prefix="b", agents=AGENTS) -> dict:
     out = {**summary(t), "B1_curated_vs_raw": test(accuracy, CURATED, ["R0"]),
            "B2_each_vs_raw": stats.versus(accuracy[:, own], packages, "R0"),
            "B3_pairs": {f"{a}-{b}": r for (a, b), r in stats.all_pairs(accuracy[:, own], packages).items()}}
+    # Not planned: how much of this hangs on the pooled error, on one arm, or on the two designs that are the authors' own?
+    out["sensitivity"] = {"each_vs_raw_own_scatter": stats.paired(accuracy[:, own], packages, "R0"),
+                          "curated_without_W1": test(accuracy, [a for a in CURATED if a != "W1"], ["R0"]),
+                          "curated_without_M1_and_W2": test(accuracy, [a for a in CURATED if a not in ("M1", "W2")], ["R0"])}
+    spent = lambda arms: float(np.mean([out["arms"][a]["cost_per_1000"] for a in arms if a in out["arms"]]))
+    out["mean_cost_per_1000"] = {"raw": spent(["R0"]), "curated": spent(CURATED), "curated_without_W1": spent([a for a in CURATED if a != "W1"])}
     # B4: cheaper and not worse. Both one-sided tests have to pass, so the larger p value counts.
     cheaper, worse = test(cost, CURATED, ["R0"]), test(accuracy, CURATED, ["R0"])
     from scipy.stats import t as student
@@ -178,17 +198,21 @@ def part_b(rows, prefix="b", agents=AGENTS) -> dict:
     return out
 
 
-def beside(rows, agent) -> dict:
-    """Part B for one agent at the checkpoints that both agents reached, with the arms that got there. Described, not tested."""
-    out = {}
+def beside(rows) -> dict:
+    """Part B for both agents on the same questions in the same worlds, at the checkpoints that both reached. Described, not tested."""
+    out = {g: {} for g in AGENTS}
     for week in (4, 12):
-        t = Table([r for r in rows if r["week"] == week], [*PACKAGES, "L1"], "tools", "b", [agent])
-        if t.worlds:
+        mine = [r for r in rows if r["week"] == week and r["condition"] == "tools" and r["world"].startswith("b")]
+        both = set.intersection(*({(r["world"], r["qid"]) for r in mine if r["agent"] == g and r["arm"] == "R0"} for g in AGENTS))
+        for agent in AGENTS:  # Haiku first: it finished fewer worlds, and Luna is shown for those
+            t = Table([r for r in mine if (r["world"], r["qid"]) in both], [*PACKAGES, "L1"], "tools", "b", [agent])
+            if not t.worlds:
+                break
+            both = {k for k in both if k[0] in t.worlds}
             accuracy = t.mean(correct)
             raw = accuracy[:, t.arms.index("R0")]
-            out[str(week)] = {"worlds": t.worlds, "arms": {a: {"accuracy": accuracy[:, i].mean(), "vs_raw": (accuracy[:, i] - raw).mean(),
-                                                              "vs_raw_by_world": (accuracy[:, i] - raw).tolist(), "n": sum(len(t.cells[w, agent, a]) for w in t.worlds)}
-                                                          for i, a in enumerate(t.arms)}}
+            out[agent][str(week)] = {"worlds": t.worlds, "arms": {a: {"accuracy": accuracy[:, i].mean(), "vs_raw": (accuracy[:, i] - raw).mean(), "vs_raw_by_world": (accuracy[:, i] - raw).tolist(),
+                                                                     "n": sum(len(t.cells[w, agent, a]) for w in t.worlds)} for i, a in enumerate(t.arms)}}
     return out
 
 
@@ -216,7 +240,7 @@ def stores(runs: Path) -> dict:
         out[run.name] = {"world": Path(meta["corpus"]).name, "arm": meta["arm"], "agent": meta["harness"], "weeks": len(weeks),
                          "cost": sum((r.get("usage") or {}).get("cost_usd") or 0 for r in logs), "minutes": sum(r.get("seconds") or 0 for r in logs) / 60,
                          "turns": len(logs), "unfinished_weeks": sum(not any(r.get("complete", True) for r in w) for w in weeks.values()),
-                         "checkpoints": {tag: {k: c[k] for k in ("all", "properties", "items", "words", "files", "split", "read") if k in c} for tag, c in
+                         "checkpoints": {tag: {k: c[k] for k in ("all", "properties", "items", "words", "files", "split", "read", "statements") if k in c} for tag, c in
                                          (json.loads(measured.read_text(encoding="utf-8")) if measured.exists() else {}).items()}}
     return out
 
@@ -233,7 +257,7 @@ def packages(built: dict, part: dict) -> dict:
             states = {}
             for tag in ("cp-04", "cp-12", "cp-26"):
                 there = [s["checkpoints"][tag] for s in mine if tag in s["checkpoints"]]
-                opened = [v["opened"] for c in there for reader, v in c["read"].items() if READER.get(reader, reader) == agent and "opened" in v]
+                opened = [len(v["originals"]) / v["n"] for c in there for reader, v in c["read"].items() if READER.get(reader, reader) == agent]
                 if len(there) >= 3:
                     states[tag] = {k: float(np.mean([c["all"][k] for c in there])) for k in ("stated", "stale", "missing")} \
                         | {k: float(np.mean([c[k] for c in there])) for k in ("words", "files")} | {"split": [c["split"] for c in there], "stores": len(there), "opened": float(np.mean(opened)) if opened else None}
@@ -260,6 +284,9 @@ def told(built: dict) -> dict:
         out[kind] = {"arms": {arm: {"without": v[:, 0].mean(), "with": v[:, 1].mean(), "gain_by_world": (v[:, 1] - v[:, 0]).tolist()} for arm, v in y.items()},
                      "added": stats.contrast(np.mean([v for arm, v in y.items() if arm != "M1"], axis=0), np.array([-1.0, 1.0])),
                      "removed": stats.contrast(y["M1"], np.array([1.0, -1.0]))}
+    four = [out[kind][change] for kind in ("all", "items") for change in ("added", "removed")]
+    for r, p in zip(four, stats.holm([r["p"] for r in four])):
+        r["p_holm"] = p
     return out
 
 
@@ -339,12 +366,47 @@ def size_curve(rows) -> dict:
             "large_minus_small": {a: gap(values(a, "L"), values(a, "S")) for a in arms}}
 
 
+def asked_facts(rows, built: dict, corpora: Path) -> dict:
+    """Exploratory: answers to questions about one current value, split by whether the store states that value.
+
+    All documents were at hand. The answers with nothing but the raw files, to the same questions, show how hard these questions are.
+    """
+    cells = {(r["world"], r["arm"], r["qid"]): r for r in rows if r["condition"] == "tools" and r["agent"] in TESTED and r["world"].startswith("b")}
+    cases = []
+    for world in sorted({w for w, _, _ in cells}):
+        known = {}
+        for q in questions.load(corpora / world / "questions.jsonl"):
+            raw = cells.get((world, "R0", q.id))
+            if not raw:
+                continue
+            if q.checkpoint not in known:
+                known[q.checkpoint] = layouts.Known(corpora / world, q.checkpoint)
+            fact = coverage.asked(q, known[q.checkpoint])
+            for arm in CURATED if fact else ():
+                r = cells.get((world, arm, q.id))
+                store = built.get(f"{world}-{arm}-{r['builder']}", {}).get("checkpoints", {}).get(f"cp-{q.checkpoint:02d}") if r else None
+                if store:
+                    cases.append({"world": world, "arm": arm, "stated": store["statements"][fact] == "stated", "right": correct(r), "raw": correct(raw),
+                                  "opened": 100.0 * (q.id in store["read"][r["reader"]]["originals"]), "not_recorded": 100.0 * r["verdict"]["false_abstain"]})
+    if not cases:
+        return {}
+    share = lambda some: {"n": len(some)} | {k: float(np.mean([c[k] for c in some])) for k in ("right", "raw", "opened", "not_recorded") if some}
+    halves = lambda some: {"stated": share([c for c in some if c["stated"]]), "not_stated": share([c for c in some if not c["stated"]])}
+    gain = lambda world, stated: np.mean([c["right"] - c["raw"] for c in cases if c["world"] == world and c["stated"] == stated])
+    y = np.array([[gain(w, False), gain(w, True)] for w in sorted({c["world"] for c in cases})])
+    silent = [c for c in cases if not c["stated"]]
+    return {"n": len(cases), "all": halves(cases), "arms": {a: halves([c for c in cases if c["arm"] == a]) for a in CURATED},
+            "not_stated_and_opened": share([c for c in silent if c["opened"]]), "not_stated_not_opened": share([c for c in silent if not c["opened"]]),
+            "gain_by_world": y.tolist(), "difference": stats.contrast(y, [-1, 1])}
+
+
 def controls(rows) -> dict:
-    out = defaultdict(dict)
+    out = defaultdict(lambda: defaultdict(list))
     for r in rows:
         if r["condition"] in ("oracle", "closed-book", "full-context"):
-            out[r["condition"]].setdefault(f"{r['agent']} {r['world']}", []).append(correct(r))
-    return {c: {k: {"accuracy": float(np.mean(v)), "n": len(v)} for k, v in d.items()} for c, d in out.items()}
+            out[r["condition"]][f"{r['agent']} {r['world']}"].append(r)
+    share = lambda some: {"accuracy": float(np.mean([correct(r) for r in some])), "n": len(some)}
+    return {c: {k: share(v) | {"answerable": share([r for r in v if r["type"] != "abstention"])} for k, v in d.items()} for c, d in out.items()}
 
 
 def third_reader(rows: list) -> dict:
@@ -362,17 +424,22 @@ def main():
     ap.add_argument("--corpora", type=Path, default=ROOT / "corpus")
     args = ap.parse_args()
     everything = load(args.runs)
-    rows = planned(everything, json.loads(args.plan.read_text(encoding="utf-8")), args.corpora)
-    result = {"answers": len(rows), "part_a": part_a(rows), "part_b": part_b(rows, agents=TESTED), "part_b_week_12": None, "both_agents": {g: beside(rows, g) for g in AGENTS}, "third_reader": third_reader(rows), "controls": controls(rows), "size": size_curve(rows), "judges": judges(rows), "stores": stores(args.runs)}
+    rows, missing = planned(everything, json.loads(args.plan.read_text(encoding="utf-8")), args.corpora)
+    result = {"answers": len(rows), "answers_by_reader": Counter(r["agent"] for r in rows), "missing": missing, "part_a": part_a(rows), "part_b": part_b(rows, agents=TESTED), "part_b_week_12": None, "both_agents": beside(rows), "third_reader": third_reader(rows), "controls": controls(rows), "size": size_curve(rows), "judges": judges(rows), "stores": stores(args.runs)}
     if result["part_b"].get("unfinished"):  # fifth amendment: the same tests on weeks 4 and 12, with every arm that got there
         result["part_b_week_12"] = part_b([r for r in rows if r["week"] <= 12], agents=TESTED)
     if "arms" in result["part_b"]:
         result["packages"] = packages(result["stores"], result["part_b"])
     result["contents_and_answers"] = contents_and_answers(rows, result["stores"])
+    result["asked_facts"] = asked_facts(rows, result["stores"], args.corpora)
     result["told"] = told(result["stores"]) | {"answers": told_answers(everything)}
     # The same tests with the verdicts of the other judge; an answer that it has not graded keeps the first verdict.
     second = [r | {"correct": r["second"]["correct"] if r["second"] and not r["error"] else r["correct"]} for r in rows]
     result["second_judge"] = {"part_a": part_a(second).get("A1_accuracy_pairs"), "part_b": {k: v for k, v in part_b(second, agents=TESTED).items() if k.startswith("B")}}
+    for store in result["stores"].values():  # the lists behind the shares stay in runs/
+        for c in store["checkpoints"].values():
+            c.pop("statements", None)
+            c["read"] = {reader: {"n": v["n"], "opened": len(v["originals"]) / v["n"]} for reader, v in c["read"].items()}
     args.out.write_text(json.dumps(result, indent=1, default=float) + "\n", encoding="utf-8")
     for part in ("part_a", "part_b"):
         print(part, "worlds:", result[part]["worlds"], {a: round(v["accuracy"], 1) for a, v in result[part].get("arms", {}).items()})

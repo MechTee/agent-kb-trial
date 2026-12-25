@@ -43,6 +43,15 @@ def versus(y: np.ndarray, arms: list, base: str) -> dict:
     return out
 
 
+def paired(y: np.ndarray, arms: list, base: str) -> dict:
+    """The comparisons of `versus`, but each judged by its own scatter over the worlds (a paired t test) instead of the pooled error."""
+    column = {a: y[:, arms.index(a)] for a in arms}
+    out = {a: contrast(np.column_stack([column[base], column[a]]), [-1, 1]) | {"by_world": (column[a] - column[base]).tolist()} for a in arms if a != base}
+    for a, p in zip(out, holm([r["p"] for r in out.values()])):
+        out[a]["p_holm"] = p
+    return out
+
+
 def all_pairs(y: np.ndarray, arms: list) -> dict:
     """Tukey's comparison of all pairs: the simultaneous intervals and p values that a claim about "the best" needs."""
     ms, df = residual(y)

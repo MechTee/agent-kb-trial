@@ -17,9 +17,9 @@ import sys
 import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Dict, Iterator, List, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
-from . import layouts, lexicon
+from . import layouts, lexicon, questions
 from .runner import load_arm, snapshot
 
 _IGNORED = {"AGENTS.md", "CLAUDE.md", "GEMINI.md"}
@@ -74,16 +74,39 @@ def split(store: Path, arm: Dict, known: layouts.Known) -> int:
     return n
 
 
+def _label(page: Tuple[str, str], what: str) -> str:
+    return f"{page[0]} {page[1]}: {what}"
+
+
+def _value(value: str) -> str:
+    return value.partition(" (moved because")[0]
+
+
+def _names(page: Tuple[str, str], known: layouts.Known) -> List[str]:
+    return [page[1].lower(), *([known.codes[page[1]].lower()] if page[1] in known.codes else [])]
+
+
+def asked(q: questions.Question, known: layouts.Known) -> Optional[str]:
+    """The statement that answers a question about one current value: it has the value and the source of the answer, and the question names its subject."""
+    if q.type not in ("single", "update"):
+        return None
+    plain = lambda s: re.sub(r"\W+", " ", s.lower()).strip()
+    right, text = {plain(v) for v in (q.gold, *q.aliases)}, plain(q.text)
+    found = {_label(page, what) for page, what, value, _, source, _ in known.rows
+             if source in q.gold_sources and plain(_value(value)) in right and any(plain(n) in text for n in _names(page, known))}
+    return found.pop() if len(found) == 1 else None
+
+
 def coverage(store: Path, arm: Dict, corpus: Path, week: int) -> Dict:
     known = layouts.Known(corpus, week)
     said = list(lines(store, arm))
     by_statement = defaultdict(list)
     for page, what, value, date, source, until in known.rows:
-        by_statement[page, what].append(value.partition(" (moved because")[0])
+        by_statement[page, what].append(_value(value))
 
     def stated(page, what, value) -> bool:
         item = re.match(r"(?:Action item|Commitment) ([AC]\d+)", what)
-        names = [item[1].lower()] if item else [page[1].lower(), *([known.codes[page[1]].lower()] if page[1] in known.codes else [])]
+        names = [item[1].lower()] if item else _names(page, known)
         if item:
             forms = _STATE[value]
         else:
@@ -95,16 +118,19 @@ def coverage(store: Path, arm: Dict, corpus: Path, week: int) -> Dict:
                    and (not words or any(w in line or w in context for w in words)) for context, line in said)
 
     result: Dict[str, Counter] = defaultdict(Counter)
+    each = {}
     for (page, what), values in by_statement.items():
         kind = "items" if what.startswith(("Action item", "Commitment")) else "properties"
-        found = stated(page, what, values[-1])
-        result[kind]["stated" if found else "stale" if any(stated(page, what, v) for v in set(values[:-1])) else "missing"] += 1
+        found = "stated" if stated(page, what, values[-1]) else "stale" if any(stated(page, what, v) for v in set(values[:-1])) else "missing"
+        result[kind][found] += 1
+        each[_label(page, what)] = found
     out = {kind: {k: c[k] / sum(c.values()) for k in ("stated", "stale", "missing")} | {"n": sum(c.values())} for kind, c in result.items()}
     total = sum(result.values(), Counter())
     out["all"] = {k: total[k] / sum(total.values()) for k in ("stated", "stale", "missing")} | {"n": sum(total.values())}
     out["words"] = sum(len(line.split()) for _, line in said)
     out["files"] = len(curated_files(store, arm))
     out["split"] = split(store, arm, known)
+    out["statements"] = each
     return out
 
 

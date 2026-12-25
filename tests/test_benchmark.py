@@ -112,6 +112,19 @@ class CorpusTest(unittest.TestCase):
                         self.assertIn(part, everything, (arm_id, what))
                 self.assertEqual(coverage.coverage(store, arm, self.small, 26)["all"]["stated"], 1.0, arm_id)
 
+    def test_a_question_about_one_current_value_finds_its_statement(self):
+        known, seen = {week: layouts.Known(self.small, week) for week in (4, 12, 26)}, 0
+        for q in questions.load(self.small / "questions.jsonl"):
+            found = coverage.asked(q, known[q.checkpoint])
+            self.assertEqual(found is None, q.type not in ("single", "update"), q.text)
+            if found:
+                seen += 1
+                now = {f"{page[0]} {page[1]}: {what}": (page, value.partition(" (moved")[0]) for page, what, value, _, _, until in known[q.checkpoint].rows if not until}
+                page, value = now[found]
+                self.assertTrue(any(name.lower() in q.text.lower() for name in (page[1], known[q.checkpoint].codes.get(page[1], page[1]))), (found, q.text))
+                self.assertIn(value.lower(), {q.gold.lower(), *map(str.lower, q.aliases)}, q.text)
+        self.assertGreater(seen, 20)
+
     def test_a_store_nobody_maintains_goes_stale(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp)

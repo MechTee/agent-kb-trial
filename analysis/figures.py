@@ -391,37 +391,6 @@ def sizes(R, theme):
     return s
 
 
-def facts(R, theme):
-    """One dot per store: how much of the current facts it states, and how often a reader is right without the documents."""
-    F = R["contents_and_answers"]
-    s = Svg(theme, 760, 372, "Facts stated by a store and answers given from it")
-    left, right, top, bottom = 58, 560, 34, 318
-    x_lo = max(0, math.floor((min(p["stated"] for p in F["points"]) - 2) / 10) * 10)
-    y_lo = max(0, math.floor((min(p["accuracy"] for p in F["points"]) - 2) / 10) * 10)
-    x, y = scale(x_lo, 100, left, right), scale(y_lo, 100, bottom, top)
-    for v in ticks(y_lo, 100, 7):
-        s.line(left, y(v), right, y(v))
-        s.text(left - 8, y(v) + 4, number(v), 12, "soft", "end")
-    for v in ticks(x_lo, 100, 7):
-        s.text(x(v), bottom + 18, number(v), 12, "soft", "middle")
-    s.text((left + right) / 2, bottom + 38, "Current facts that the store states (%)", 12, "soft", "middle")
-    s.text(left - 30, 18, "Correct answers without the documents (%)", 12, "soft")
-    at = lambda v: F["intercept"] + F["slope"] * v
-    ends = [v for v in (x_lo, 100)]
-    ends = [max(ends[0], (y_lo - F["intercept"]) / F["slope"]), min(ends[1], (100 - F["intercept"]) / F["slope"])]
-    s.path([(x(v), y(at(v))) for v in ends], "soft", 1.4, "5 4")
-    marks = {a: str(i + 1) for i, a in enumerate(a for a in CURATED if any(p["arm"] == a for p in F["points"]))}
-    for p in F["points"]:
-        color = AGENTS[p["agent"]][1]
-        s.dot(x(p["stated"]), y(p["accuracy"]), 7.5, color)
-        s.text(x(p["stated"]), y(p["accuracy"]) + 3.8, marks[p["arm"]], 10.5, "card", "middle", 700)
-    for i, (a, mark) in enumerate(marks.items()):
-        s.dot(right + 34, top + 6 + 22 * i, 7.5, "blue")
-        s.text(right + 34, top + 9.8 + 22 * i, mark, 10.5, "card", "middle", 700)
-        s.text(right + 48, top + 10 + 22 * i, NAMES[a], 12, "soft")
-    return s
-
-
 def told(R, theme):
     """Follow-up experiment: what a store states after four weeks without and with the sentence that names what to record."""
     T = R["told"]
@@ -443,8 +412,31 @@ def told(R, theme):
     return s
 
 
+def asked(R, theme):
+    """Questions about one current value: how often the answer is right if the store states the value, and if it does not."""
+    F = R["asked_facts"]["arms"]
+    rows = [a for a in NAMES if a in F]
+    top, bottom = 62, 64 + 30 * len(rows)
+    s = Svg(theme, 760, bottom + 46, "Right answers when the store states the fact and when it does not")
+    for (kind, label), (left, right) in zip((("stated", "The store states the fact"), ("not_stated", "The store does not state it")), ((188, 420), (480, 712))):
+        x = scale(0, 100, left, right)
+        grid_x(s, x, [0, 25, 50, 75, 100], top, bottom, "Correct answers (%)")
+        s.text(left, 48, label, 13, "ink", weight=600)
+        s.text(right + 38, 48, "answers", 11.5, "soft", "end")
+        for i, a in enumerate(rows):
+            y, v = top + 18 + 30 * i, F[a][kind]
+            if kind == "stated":
+                s.text(176, y + 4.5, NAMES[a], 13, "ink", "end", 600)
+            s.line(x(v["raw"]), y, x(v["right"]), y, "soft", 2)
+            s.dot(x(v["raw"]), y, 5, "ink", hollow=True)
+            s.dot(x(v["right"]), y, 5.5, "blue")
+            s.text(right + 38, y + 4, str(v["n"]), 11.5, "soft", "end")
+    legend(s, 194, 20, (("raw files, same questions", "ink", True, 5), ("with the knowledge base", "blue", False, 5.5)))
+    return s
+
+
 FIGURES = {"design": (design, None), "form": (form, "part_a.arms"), "packages": (packages, "part_b.arms"), "agents": (agents, "both_agents.haiku.4"), "weeks": (weeks, "part_b.arms"), "types": (types, "part_b.arms"),
-           "contents": (contents, "packages"), "facts": (facts, "contents_and_answers.slope"), "costs": (costs, "packages"), "sizes": (sizes, "size.arms"), "told": (told, "told.all")}
+           "contents": (contents, "packages"), "asked": (asked, "asked_facts.arms"), "costs": (costs, "packages"), "sizes": (sizes, "size.arms"), "told": (told, "told.all")}
 
 
 def main():
