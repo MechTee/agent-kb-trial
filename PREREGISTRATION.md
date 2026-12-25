@@ -187,3 +187,15 @@ listed below.
    same for every arm. Answers to questions outside the sample that had already been given are not used.
 9. Oh My Pi ends a session after ten rate-limit errors, and four in ten of Luna's tokens went to sessions lost that way. The sessions now wait
    longer instead (`benchmark/omp-retries.yml`). Lost sessions had been repeated from the start, so no answer changes.
+
+**25 December 2026, 02:45.** Nobody had looked at the accuracy of part B.
+
+10. The credit of the Anthropic API key ran out at 02:35. Haiku costs five times as much per token in requests of more than 100,000 tokens. Our
+    price table did not know that, so the budget guard saw a quarter of what the builds really cost. Haiku's builds end where they stood: all arms had passed
+    week 4 in all four worlds, and all but W1 and I1 week 12 in at least three.
+11. The tests of part B (B1 to B7) therefore rest on Luna alone, with all ten arms, four worlds and three checkpoints. The world stays the unit of replication.
+12. Haiku's answers are reported next to them, without tests: week 4 with all arms, week 12 with the arms that got there. The answers still
+    missing there run on a subscription instead of the key, with the same harness, model and effort.
+13. Costs are calculated again from the recorded tokens with both price levels. For Haiku no total cost of 26 weeks can be given.
+14. Haiku would have answered most of the size curve and all questions with every document in the prompt. The second is dropped. Luna answers a smaller
+    size curve (12 questions per checkpoint) once the main questions are done, and then as many questions without the source documents as time allows.

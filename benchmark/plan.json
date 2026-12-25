@@ -1,5 +1,5 @@
 {
- "_": "The preregistered runs, in order of priority. Haiku builds and reads with Claude Code. GPT-6 Luna builds with Codex CLI and reads with Oh My Pi, because the API key that pays for its answers is not valid for Codex CLI.",
+ "_": "The preregistered runs, in order of priority. Haiku builds and reads with Claude Code. GPT-6 Luna builds with Codex CLI and reads with Oh My Pi, because the API key that pays for its answers is not valid for Codex CLI. Companies b4 and b5 are read over a subscription (luna-sub), because the key allows only two million tokens a minute. Changed during the runs, see the amendments in PREREGISTRATION.md.",
  "min_free_mb": 3000,
  "ingest_timeout": 3000,
  "query_timeout": 900,
@@ -8,6 +8,7 @@
   "haiku": {"builds": 20, "asks": 16, "max_usd": 150},
   "luna": {"builds": 14, "asks": 0, "meter": "openai-codex", "max_used": 49},
   "luna-api": {"builds": 0, "asks": 18, "max_usd": 55},
+  "luna-sub": {"builds": 0, "asks": 16, "meter": "openai-codex", "max_used": 48},
   "hydrogen": {"builds": 0, "asks": 4, "meter": "google-ai-ultra", "max_used": 45}
  },
  "blocks": [
@@ -17,22 +18,16 @@
   {"agent": "luna", "reader": "luna-api", "corpora": ["b2-M"], "arms": ["R0", "R2", "C1", "M1", "T1", "W1", "W2", "O1", "I1", "L1"], "conditions": ["tools"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 36},
   {"agent": "haiku", "corpora": ["b3-M"], "arms": ["R0", "R2", "C1", "M1", "T1", "W1", "W2", "O1", "I1", "L1"], "conditions": ["tools"], "checkpoints": [4, 12, 26]},
   {"agent": "luna", "reader": "luna-api", "corpora": ["b3-M"], "arms": ["R0", "R2", "C1", "M1", "T1", "W1", "W2", "O1", "I1", "L1"], "conditions": ["tools"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 36},
-  {"agent": "haiku", "corpora": ["b4-M"], "arms": ["R0", "R2", "C1", "M1", "T1", "W1", "W2", "O1", "I1", "L1"], "conditions": ["tools"], "checkpoints": [4, 12, 26]},
-  {"agent": "luna", "reader": "luna-api", "corpora": ["b4-M"], "arms": ["R0", "R2", "C1", "M1", "T1", "W1", "W2", "O1", "I1", "L1"], "conditions": ["tools"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 36},
-  {"agent": "haiku", "corpora": ["b5-M"], "arms": ["R0", "R2", "C1", "M1", "T1", "W1", "W2", "O1", "I1", "L1"], "conditions": ["tools"], "checkpoints": [4, 12, 26]},
-  {"agent": "luna", "reader": "luna-api", "corpora": ["b5-M"], "arms": ["R0", "R2", "C1", "M1", "T1", "W1", "W2", "O1", "I1", "L1"], "conditions": ["tools"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 36},
-  {"agent": "haiku", "corpora": ["b2-M", "b3-M"], "arms": ["R0"], "conditions": ["oracle", "closed-book"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 33},
+  {"agent": "haiku", "corpora": ["b4-M"], "arms": ["R0", "R2", "C1", "M1", "T1", "W1", "W2", "O1", "I1", "L1"], "conditions": ["tools"], "checkpoints": [4, 12]},
+  {"agent": "luna", "reader": "luna-sub", "corpora": ["b4-M"], "arms": ["R0", "R2", "C1", "M1", "T1", "W1", "W2", "O1", "I1", "L1"], "conditions": ["tools"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 36},
+  {"agent": "haiku", "corpora": ["b5-M"], "arms": ["R0", "R2", "C1", "M1", "T1", "W1", "W2", "O1", "I1", "L1"], "conditions": ["tools"], "checkpoints": [4, 12]},
+  {"agent": "luna", "reader": "luna-sub", "corpora": ["b5-M"], "arms": ["R0", "R2", "C1", "M1", "T1", "W1", "W2", "O1", "I1", "L1"], "conditions": ["tools"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 36},
   {"agent": "luna", "reader": "luna-api", "corpora": ["b2-M", "b3-M"], "arms": ["R0"], "conditions": ["oracle", "closed-book"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 33},
-  {"agent": "haiku", "corpora": ["b2-M"], "arms": ["M1", "T1", "W1", "W2", "O1", "I1"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 33},
+  {"agent": "luna", "reader": "luna-api", "corpora": ["s2-S", "s2-L", "s3-S", "s3-L"], "arms": ["R0", "R2"], "conditions": ["tools"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 12},
   {"agent": "luna", "reader": "luna-api", "corpora": ["b2-M"], "arms": ["M1", "T1", "W1", "W2", "O1", "I1"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 20},
-  {"agent": "haiku", "corpora": ["b3-M"], "arms": ["M1", "T1", "W1", "W2", "O1", "I1"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 33},
   {"agent": "luna", "reader": "luna-api", "corpora": ["b3-M"], "arms": ["M1", "T1", "W1", "W2", "O1", "I1"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 20},
-  {"agent": "haiku", "corpora": ["b4-M"], "arms": ["M1", "T1", "W1", "W2", "O1", "I1"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 33},
-  {"agent": "luna", "reader": "luna-api", "corpora": ["b4-M"], "arms": ["M1", "T1", "W1", "W2", "O1", "I1"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 20},
-  {"agent": "haiku", "corpora": ["b5-M"], "arms": ["M1", "T1", "W1", "W2", "O1", "I1"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 33},
-  {"agent": "luna", "reader": "luna-api", "corpora": ["b5-M"], "arms": ["M1", "T1", "W1", "W2", "O1", "I1"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 20},
-  {"agent": "haiku", "corpora": ["s2-S", "s2-L", "s3-S", "s3-L"], "arms": ["R0", "R2"], "conditions": ["tools"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 33},
-  {"agent": "haiku", "corpora": ["b2-M", "b3-M"], "arms": ["R0"], "conditions": ["full-context"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 20},
+  {"agent": "luna", "reader": "luna-sub", "corpora": ["b4-M"], "arms": ["M1", "T1", "W1", "W2", "O1", "I1"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 20},
+  {"agent": "luna", "reader": "luna-sub", "corpora": ["b5-M"], "arms": ["M1", "T1", "W1", "W2", "O1", "I1"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 20},
   {"agent": "haiku", "reader": "hydrogen", "corpora": ["f21-S", "f22-S"], "arms": ["L1", "L2", "L3", "L4", "L5"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 20}
  ]
 }

@@ -202,7 +202,14 @@
       "input": 0.1,
       "cached": 0.01,
       "cache_write": 0.125,
-      "output": 0.5
+      "output": 0.5,
+      "long": {
+        "above": 100000,
+        "input": 0.5,
+        "cached": 0.05,
+        "cache_write": 0.625,
+        "output": 2.5
+      }
     }
   },
   "luna": {
@@ -437,6 +444,78 @@
       "api": "openai",
       "key": "~/.config/kbtrial/openai.key",
       "tokens_per_minute": 1800000
+    },
+    "price": {
+      "input": 0.1,
+      "cached": 0.01,
+      "cache_write": 0.125,
+      "output": 0.5,
+      "long": {
+        "above": 272000,
+        "input": 0.2,
+        "cached": 0.02,
+        "cache_write": 0.25,
+        "output": 0.75
+      }
+    }
+  },
+  "luna-sub": {
+    "label": "Oh My Pi / GPT-6 Luna, high effort, on a ChatGPT subscription",
+    "family": "openai",
+    "model": "gpt-6-luna",
+    "effort": "high",
+    "format": "omp",
+    "cmd": [
+      "/usr/lib/oh-my-pi/bin/omp",
+      "-p",
+      "--no-session",
+      "--no-extensions",
+      "--no-rules",
+      "--no-lsp",
+      "--no-title",
+      "--offline",
+      "--no-judge",
+      "--no-spotlight",
+      "--mode",
+      "json",
+      "--auto-approve",
+      "--model",
+      "openai-codex/gpt-6-luna",
+      "--thinking",
+      "high",
+      "--tools",
+      "read,grep,glob,bash,edit,write",
+      "{prompt}"
+    ],
+    "query_cmd": [
+      "/usr/lib/oh-my-pi/bin/omp",
+      "-p",
+      "--no-session",
+      "--no-extensions",
+      "--no-rules",
+      "--no-lsp",
+      "--no-title",
+      "--offline",
+      "--no-judge",
+      "--no-spotlight",
+      "--mode",
+      "json",
+      "--auto-approve",
+      "--model",
+      "openai-codex/gpt-6-luna",
+      "--thinking",
+      "high",
+      "--tools",
+      "read,grep,glob,bash",
+      "{prompt}"
+    ],
+    "sandbox": {
+      "files": {
+        "/home/agent/.omp/agent": "~/.cache/kbtrial/omp-codex/.omp/agent"
+      },
+      "binds": {
+        "/home/agent/.omp/natives": "~/.cache/kbtrial/omp-home/.omp/natives"
+      }
     },
     "price": {
       "input": 0.1,
