@@ -338,31 +338,6 @@ def contents(R, theme):
     return s
 
 
-def costs(R, theme):
-    """What 26 weeks of curation cost, and what every question adds."""
-    B, P = R["part_b"]["arms"], R["packages"]
-    s = Svg(theme, 760, 360, "Cost of 26 weeks of curation and of the questions after it")
-    left, right, top, bottom, n_max = 56, 590, 20, 310, 5000
-    arms = ["R0", *[a for a in CURATED if P.get(f"{a} luna", {}).get("build_cost") is not None]]
-    build = {a: P[f"{a} luna"]["build_cost"] if a != "R0" else 0.0 for a in arms}
-    ask = {a: B[a]["by_agent"]["luna"]["cost_per_1000"] / 1000 for a in arms}
-    ends = {a: build[a] + n_max * ask[a] for a in arms}
-    x, y_hi = scale(0, n_max, left, right), max(ends.values()) * 1.03
-    y = scale(0, y_hi, bottom, top)
-    for v in ticks(0, y_hi, 7):
-        s.line(left, y(v), right, y(v))
-        s.text(left - 8, y(v) + 4, dollars(v), 12, "soft", "end")
-    for v in (0, 1000, 2000, 3000, 4000, 5000):
-        s.text(x(v), bottom + 18, f"{v:,}", 12, "soft", "middle")
-    s.text((left + right) / 2, bottom + 40, "number of questions, at the mean cost of weeks 4, 12 and 26", 12, "soft", "middle")
-    places = dict(zip(arms, spread([y(ends[a]) for a in arms], 16)))
-    for a in arms:
-        color = "ink" if a == "R0" else "blue"
-        s.path([(x(0), y(build[a])), (x(n_max), y(ends[a]))], color, 2.8 if a == "R0" else 1.4)
-        s.text(right + 8, places[a] + 4, NAMES[a], 12.5, color, weight=600)
-    return s
-
-
 def sizes(R, theme):
     """Raw files and search at three sizes of the document pile."""
     S = R["size"]["arms"]
@@ -436,7 +411,7 @@ def asked(R, theme):
 
 
 FIGURES = {"design": (design, None), "form": (form, "part_a.arms"), "packages": (packages, "part_b.arms"), "agents": (agents, "both_agents.haiku.4"), "weeks": (weeks, "part_b.arms"), "types": (types, "part_b.arms"),
-           "contents": (contents, "packages"), "asked": (asked, "asked_facts.arms"), "costs": (costs, "packages"), "sizes": (sizes, "size.arms"), "told": (told, "told.all")}
+           "contents": (contents, "packages"), "asked": (asked, "asked_facts.arms"), "sizes": (sizes, "size.arms"), "told": (told, "told.all")}
 
 
 def main():

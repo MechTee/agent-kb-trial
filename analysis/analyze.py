@@ -14,6 +14,7 @@ in it for these agents, so all arms answer exactly the same questions of an agen
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -400,6 +401,24 @@ def asked_facts(rows, built: dict, corpora: Path) -> dict:
             "gain_by_world": y.tolist(), "difference": stats.contrast(y, [-1, 1])}
 
 
+def codenames(rows, built: dict, corpora: Path) -> dict:
+    """Exploratory: questions that name a project by its codename or by its name, for stores with and without second records under the codename.
+
+    Only I1 built such records. Weeks 12 and 26, all documents at hand, beside the raw files on the same questions.
+    """
+    cells = {(r["world"], r["arm"], r["qid"]): r for r in rows if r["condition"] == "tools" and r["agent"] in TESTED and r["arm"] in ("R0", "I1") and r["week"] > 4}
+    found = defaultdict(list)
+    for world in sorted({w for w, a, _ in cells if a == "I1"}):
+        codes = layouts.Known(corpora / world, 26).codes
+        for q in questions.load(corpora / world / "questions.jsonl"):
+            r, raw = cells.get((world, "I1", q.id)), cells.get((world, "R0", q.id))
+            by_code, by_name = (any(re.search(rf"\b{re.escape(n)}\b", q.text) for n in names) for names in (codes.values(), codes))
+            if r and raw and by_code != by_name:
+                split = built[f"{world}-I1-{r['builder']}"]["checkpoints"][f"cp-{q.checkpoint:02d}"]["split"] > 0
+                found["second_records" if split else "one_record", "codename" if by_code else "name"].append((correct(r), correct(raw)))
+    return {f"{store}_{name}": dict(zip(("right", "raw"), np.mean(v, axis=0).tolist())) | {"n": len(v)} for (store, name), v in sorted(found.items())}
+
+
 def controls(rows) -> dict:
     out = defaultdict(lambda: defaultdict(list))
     for r in rows:
@@ -432,6 +451,7 @@ def main():
         result["packages"] = packages(result["stores"], result["part_b"])
     result["contents_and_answers"] = contents_and_answers(rows, result["stores"])
     result["asked_facts"] = asked_facts(rows, result["stores"], args.corpora)
+    result["codenames"] = codenames(rows, result["stores"], args.corpora)
     result["told"] = told(result["stores"]) | {"answers": told_answers(everything)}
     # The same tests with the verdicts of the other judge; an answer that it has not graded keeps the first verdict.
     second = [r | {"correct": r["second"]["correct"] if r["second"] and not r["error"] else r["correct"]} for r in rows]
