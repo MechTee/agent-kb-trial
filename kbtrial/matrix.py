@@ -44,6 +44,7 @@ def sample(questions, corpus: str, checkpoint: int, size: Optional[int] = None) 
     """(position, question) of a checkpoint in the order of asking; `size` limits it to a subset with the same mix of types.
 
     The order depends on the world alone, so every arm gets the same questions, and a smaller sample is part of a larger one.
+    Worlds with one question list in several sizes get the same questions through `same_questions_as` in the plan.
     """
     chosen = [x for x in questions if x.checkpoint == checkpoint]
     random.Random(f"{corpus}:{checkpoint}").shuffle(chosen)
@@ -78,6 +79,7 @@ class Matrix:
                     for condition in block.get("conditions", ["tools"]):
                         for cp in block["checkpoints"]:
                             self.queues.append({"run": run, "agent": block.get("reader", block["agent"]), "prio": prio, "order": order, "condition": condition, "cp": cp,
+                                                "like": block.get("same_questions_as", {}).get(corpus, corpus),
                                                 "per_checkpoint": block.get("questions_per_checkpoint"), "todo": None, "asked": 0})
         # Builds in parallel are limited by the slowest one, so the plan names the slow arms first, across all blocks.
         order = plan.get("build_order", [])
@@ -194,7 +196,7 @@ class Matrix:
             self.askers[key] = runner.Asker(self.dir(q["run"]), self.corpora / q["run"][0] / "questions.jsonl", q["agent"], q["condition"],
                                             timeout=self.plan.get("query_timeout", 900), retries=2, retry_wait=30, patience=20)
         asker = self.askers[key]
-        ranked = sample(asker.questions, q["run"][0], q["cp"], q["per_checkpoint"])
+        ranked = sample(asker.questions, q["like"], q["cp"], q["per_checkpoint"])
         q["todo"] = [(pos, x) for pos, x in ranked if x.id not in asker.done]
         return bool(q["todo"])
 

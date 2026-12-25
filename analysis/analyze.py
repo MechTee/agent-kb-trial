@@ -8,8 +8,8 @@
     uv run analysis/analyze.py runs/main --out analysis/results.json
 
 An answer that never came (timeouts and errors after all retries) is wrong. An arm that is not complete in at least three
-worlds for both agents is unfinished and leaves the tests. After that a world counts only if every remaining arm is complete
-in it for both agents, so all arms answer exactly the same questions of an agent.
+worlds for every agent of a test is unfinished and leaves it. After that a world counts only if every remaining arm is complete
+in it for these agents, so all arms answer exactly the same questions of an agent.
 """
 
 import argparse
@@ -65,9 +65,10 @@ def planned(rows: list, plan: dict, corpora: Path) -> list:
         for world in block["corpora"]:
             asked = questions.load(corpora / world / "questions.jsonl")
             agent = READER.get(block.get("reader", block["agent"]), block.get("reader", block["agent"]))
+            like = block.get("same_questions_as", {}).get(world, world)
             for condition in block.get("conditions", ["tools"]):
                 for week in block["checkpoints"]:
-                    wanted[world, agent, condition].update(q.id for _, q in sample(asked, world, week, block.get("questions_per_checkpoint")))
+                    wanted[world, agent, condition].update(q.id for _, q in sample(asked, like, week, block.get("questions_per_checkpoint")))
     return [r for r in rows if r["qid"] in wanted[r["world"], r["agent"], r["condition"]]]
 
 
@@ -271,18 +272,28 @@ def contents_and_answers(rows, built: dict) -> dict:
 
 
 def size_curve(rows) -> dict:
-    """Raw files and search on the same two seeds at three sizes of the document pile, for the agents that answered all of it."""
-    sizes, arms = {"S": ("s2-S", "s3-S"), "M": ("b2-M", "b3-M"), "L": ("s2-L", "s3-L")}, ("R0", "R2")
-    cells = defaultdict(list)
+    """Raw files and search on the same two seeds and the same questions at three sizes of the document pile."""
+    seeds, arms = ({"S": "s2-S", "M": "b2-M", "L": "s2-L"}, {"S": "s3-S", "M": "b3-M", "L": "s3-L"}), ("R0", "R2")
+    cells = defaultdict(dict)
     for r in rows:
-        if r["condition"] == "tools":
-            cells[r["world"], r["arm"], r["agent"]].append(r)
-    agents = [g for g in AGENTS if all(cells.get((w, a, g)) for a in arms for worlds in sizes.values() for w in worlds)]
-    if not agents:
+        if r["condition"] == "tools" and r["agent"] in TESTED:
+            cells[r["world"], r["arm"]][r["qid"]] = r
+    same = [sorted(set.intersection(*(set(cells.get((w, a), ())) for w in seed.values() for a in arms))) for seed in seeds]
+    if not all(same):
         return {}
-    mean = lambda value, arm, worlds: float(np.mean([np.mean([value(r) for r in cells[w, arm, g]]) for w in worlds for g in agents]))
-    return {"agents": agents, "arms": {a: {s: {"accuracy": mean(correct, a, worlds), "cost_per_1000": mean(dollars, a, worlds), "tokens": mean(lambda r: r["tokens"], a, worlds),
-                                               "n": sum(len(cells[w, a, g]) for w in worlds for g in agents)} for s, worlds in sizes.items()} for a in arms}}
+    values = lambda arm, size, value=correct: [[value(cells[seed[size], arm][q]) for q in qs] for seed, qs in zip(seeds, same)]
+    mean = lambda per_seed: float(np.mean([np.mean(v) for v in per_seed]))
+
+    def gap(one, other):  # both sides answer the same questions; the interval is about these questions, not about other companies
+        diff = [np.subtract(x, y).tolist() for x, y in zip(one, other)]
+        low, high = stats.question_bootstrap(diff)
+        return {"estimate": mean(diff), "low": low, "high": high}
+
+    return {"agents": TESTED, "n": sum(map(len, same)),
+            "arms": {a: {s: {"accuracy": mean(values(a, s)), "cost_per_1000": mean(values(a, s, dollars)), "tokens": mean(values(a, s, lambda r: r["tokens"])),
+                             "n": sum(map(len, same))} for s in "SML"} for a in arms},
+            "search_minus_raw": {s: gap(values("R2", s), values("R0", s)) for s in "SML"},
+            "large_minus_small": {a: gap(values(a, "L"), values(a, "S")) for a in arms}}
 
 
 def controls(rows) -> dict:

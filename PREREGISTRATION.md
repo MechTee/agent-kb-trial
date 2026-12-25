@@ -204,3 +204,7 @@ listed below.
     judges Luna's answers of part B over a subscription.
 16. At 02:40 two processes built on the same four Luna stores (T1 in b2, b4 and b5, O1 in b4) after a mistake in the run control. All four were reset to the last week
     that one process had finished alone (18, 25, 24 and 24) and built on from there. No question had been put to the weeks in between.
+17. The size curve gets the same questions at all three sizes: 24 per checkpoint, part of the 36 that Luna answers in b2 and b3. Until now each size would have drawn
+    its own questions, which would have shown chance more than size. No question of the size curve had been asked yet.
+18. Power of the design that remains (one agent, 108 questions per company, `analysis/simulate.py`): a difference of 8 points of the six packages together is found
+    in 88 to 99% of simulated studies, one of 5 points in 46 to 73%. For a single arm it is 30 to 59% and 10 to 19%.

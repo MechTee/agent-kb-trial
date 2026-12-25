@@ -5,6 +5,7 @@
 
 import json
 import random
+import shutil
 import sys
 import tempfile
 import unittest
@@ -71,6 +72,19 @@ class AnalysisTest(unittest.TestCase):
             self.assertLess(small, large)
             self.assertEqual({TYPES[int(q[1:]) % 9] for q in small}, set(TYPES))
             self.assertEqual(analyze.planned([{**data[0], "agent": "haiku"}], plan(27), corpora), [])
+            # the same company in another size gets the same questions, but only if the plan says so
+            shutil.copytree(corpora / "b2-M", corpora / "s2-L")
+            other = [{**r, "world": "s2-L"} for r in data]
+            chosen = lambda extra: {r["qid"] for r in analyze.planned(other, {"blocks": [{**block, "corpora": ["s2-L"], "questions_per_checkpoint": 9, **extra}]}, corpora)}  # noqa: E731
+            self.assertEqual(chosen({"same_questions_as": {"s2-L": "b2-M"}}), small)
+            self.assertNotEqual(chosen({}), small)
+
+    def test_the_size_curve_compares_the_same_questions(self):
+        data = rows(("s2-S", "b2-M", "s2-L", "s3-S", "b3-M", "s3-L"), ["R0", "R2"], lambda w, a: float(a == "R2"), questions=60)
+        out = analyze.size_curve([r for r in data if r["world"].startswith("b") or int(r["qid"][1:]) < 40])
+        self.assertEqual((out["n"], out["arms"]["R0"]["M"]["n"]), (80, 80))
+        self.assertEqual(out["search_minus_raw"]["L"], {"estimate": 100.0, "low": 100.0, "high": 100.0})
+        self.assertEqual(analyze.size_curve([r for r in data if r["world"] != "s3-L"]), {})
 
     def test_a_failed_session_is_a_wrong_answer(self):
         with tempfile.TemporaryDirectory() as tmp:
