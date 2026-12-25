@@ -123,13 +123,13 @@ we read every contradiction.
 == Part A: the same facts in five layouts
 
 A program writes the ledger as _pages_ (one per project, client and person, current values first), _notes_ (one file per subject, dated lines in order), a _journal_ (one file per week),
-a _table_ (one CSV file with a period for each row) or a _fact base_ (the same rows in SQLite with a search command). Every layout holds the same statements with their dates and sources.
+a _table_ (one CSV file with a period for each row) or a _fact base_ (the same rows in SQLite with a search command). Every layout holds the same statements with their dates and sources. A layout includes its way in: the pages repeat facts on several pages, and the fact base brings its search command.
 The original documents are removed. Six worlds, two agents and 149 questions per world give #thousands(A.questions) answers.
 
 == Part B: packages
 
 An arm is a layout together with its instructions and tools (@tab-arms). W1 and O1 run with the skills of their own authors. I1 is a workspace that we set up by its author's method and with his
-scripts, T1 follows the schema and the extraction rules of Graphiti, and M1 and W2 are our own designs. We changed no wording to help or hurt an arm. But the instructions are not equally well informed: M1 and I1 name the kinds of facts to record, and we also wrote the questions (@sec-told).
+scripts, T1 follows the schema and the extraction rules of Graphiti, and M1 and W2 are our own designs. We changed no wording to help or hurt an arm; the one change after the start named the directory in which W1 finds its skills, and its builds began again after that. But the instructions are not equally well informed: M1 and I1 name the kinds of facts to record, and we also wrote the questions (@sec-told).
 Every arm keeps the raw documents, so a reader can always fall back on them. The perfect pages of part A, placed next to the documents, mark what a faultless
 curator would achieve.
 
@@ -192,8 +192,8 @@ The plan was fixed before the main runs, and every later change is dated in the 
 = Testing the benchmark first <sec-gates>
 
 Before the main runs we worked through nine checks, with pass criteria written down in advance (@tab-gates). The checks with agents used a world that never enters the results. Two of them fell short of their criteria, and we went on knowingly.
-Luna's stores were to be examined after four weeks; most of them we saw after two, and its first builds started twelve minutes before the last one had been seen. And no analysis finds five points for a single arm with so few worlds, which is why
-the group comparison is the primary test.
+Luna's stores were to be examined after four weeks; most of them we saw after two, and its first builds started twelve minutes before the last one had been seen. And a difference of five points for a single arm was found in only 22 to 76% of simulated studies, which is why
+the group comparison is the primary test. That readers use the curated files could be checked for Luna only in the main runs: it opened them for every question.
 
 #figure(
   small(table(columns: (auto, 1fr, 1.25fr), align: left,
@@ -224,9 +224,9 @@ The checks changed the study more than once, and some of the lessons apply to ot
 = Discussion
 
 *Facts before form.* Five layouts with the same correct facts were equivalent within five points. Six packages with facts that an agent had filed spread over #n0(calc.max(..six.map(a => B.arms.at(a).accuracy)) - calc.min(..six.map(a => B.arms.at(a).accuracy))) points. Part B alone cannot say what causes such a spread, because packages differ in many ways
-at once. But the answers followed the contents: Luna gained where a store stated the fact and lost where it did not. A comparison of knowledge bases that does not measure what the stores contain cannot tell a bad layout from a gap in the facts.
+at once. But the answers followed the contents: with question and package held fixed, a stated fact was worth #n0(R.asked_facts.within_question.estimate) points. A comparison of knowledge bases that does not measure what the stores contain cannot tell a bad layout from a gap in the facts.
 
-*A store needs a way back.* Luna was worst where the store lacked the fact and Luna opened no original. Most of these cases come from the package whose query skill tells the reader to answer from the wiki. An agent should be told that "not in the notes" does not mean "not known".
+*A store needs a way back.* Luna was worst where the store lacked the fact and Luna opened no original. More than half of these cases come from the package whose query skill tells the reader to answer from the wiki. We did not test another instruction, but it seems a cheap precaution to tell an agent that "not in the notes" does not mean "not known".
 
 *Instructions should name the content.* The recipes that people share describe folders, page types and links. In our follow-up one sentence about the content changed what the stores held. It costs nothing to try.
 
@@ -234,8 +234,8 @@ at once. But the answers followed the contents: Luna gained where a store stated
 
 = Limits <sec-limits>
 
-- *A handicap of our making.* The cross-linker of obsidian-wiki refuses to write into a git repository with open changes. Our runner keeps every store in one and commits after the session. Luna reported this for 6 of 104 weeks, four of them in one world. The step adds links between pages and no facts, so we do not think that it
-  explains the gaps in this store. But the result holds for obsidian-wiki as we ran it.
+- *A handicap of our making.* The cross-linker of obsidian-wiki refuses to write into a git repository with open changes. Our runner keeps every store in one and commits after the session. Luna reported this for 6 of 104 weeks: four in the first world, one each in the third and the fourth, and none in the second, where the package did best (#signed(B.sensitivity.each_vs_raw_own_scatter.W1.by_world.at(1)) points).
+  The step adds links and no facts, but we cannot rule out that it cost answers. It does not explain everything: in the third and fourth world the first such week came after week 4, and by then the package was 5 and 13 points behind. The result holds for obsidian-wiki as we ran it.
 - *Synthetic text.* Templates write the documents. They contain contradictions, late arrivals and two languages, but no person's style. The levels of accuracy will differ elsewhere; we rely only on comparisons between arms.
 - *Few worlds from one generator.* Six and four worlds cover one kind of company. The intervals describe other companies from the same generator, not all companies. With four worlds, results for single packages depend on the error model (@sec-packages).
 - *Two small models.* Stronger models may need less help, or curate better.
@@ -249,7 +249,7 @@ at once. But the answers followed the contents: Luna gained where a store stated
 
 An AI agent (Claude Opus 5.6) wrote the generator, the arms, the analysis and this text, ran the study and checked the thirty answers by hand. A person set the question, the budget and the constraints. No person has yet checked the answer key or the grading.
 Haiku belongs to the same model family as that agent; Luna and the review model come from another vendor. The two contestants also grade each other's answers, but the rule decides.
-The review model also read the finished draft together with the data. Its 18 points led to the analyses that we mark as not planned in @sec-packages and @sec-contents and to more careful wording.
+The review model also read the finished draft together with the data, twice. Its 18 and 14 points led to the analyses that we mark as not planned, to the repair of the rule and to more careful wording.
 
 The repository contains the generator with all seeds, the solver, the arms with pinned versions, the preregistration with its amendments, the checks and the analysis. Every number in the results is read from one file that the analysis writes. Prices are list prices of December 2026. We make no claims about time, because the machine was shared.
 

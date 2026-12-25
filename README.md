@@ -14,8 +14,20 @@ gives them the same correct facts in five layouts, so that form and curation can
 ## Status
 
 Version 1 has run: 6 worlds with five layouts and 4 worlds of about 400,000 words with ten arms. GPT-6 Luna went through all of it, Claude
-Haiku 5.5 through the layouts and the first 4 to 12 weeks of the arms. No person has audited the golds or the grading yet. The other pages of the site show an older pilot (one run per
+Haiku 5.5 through the layouts and the questions of weeks 4 and 12, because the API credit ended. No person has audited the golds or the grading yet. The other pages of the site show an older pilot (one run per
 arm, 21,000 words); its numbers come from the analysis at commit `5fb60e8`.
+
+## What came out
+
+| Question | Answer |
+|---|---|
+| Does the form matter? | Hardly. Five layouts with the same correct facts are answered 98.1 to 99.5% right, and all pairs are equivalent within ±5 points. Pages cost 1.52 times as much per question as a table. |
+| Does it pay to let an agent curate? | Not surely. With Luna the six packages together gain +3.9 [−2.4, +10.2] points over the raw files. The best, a file of notes, is +13.3, the worst, obsidian-wiki, −13.1, perfect pages +23.3. |
+| When does a store help? | When it states the fact: 86% right, against 74% with the raw files on the same questions. When it does not: 52 against 66%. |
+| What makes a store fuller? | One sentence that names what to record: +9.6 [+4.9, +14.4] points of all current facts in four packages (exploratory). |
+
+Two of the six packages are designs of this project, the companies are synthetic and both agents are small models. The paper lists the
+limits, among them a handicap that our runner caused for obsidian-wiki.
 
 ## Layout
 
