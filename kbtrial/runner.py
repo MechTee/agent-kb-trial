@@ -318,8 +318,7 @@ def _build(corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], ar
                     part = f"{name}-part{turn + 1}" if turn else name
                     r = agents.work(h, CONTINUE if turn else prompt, store, True, tbin.parent if tbin else None, timeout,
                                     logs / f"{part}.trace.jsonl.gz", Path(home), resume=turn > 0)
-                    if h["format"] == "codex":  # counts a resumed session from its start
-                        r["usage"], thread = agents.used_since(r["usage"], thread), r["usage"]
+                    r["usage"], thread = agents.used_since(h, r["usage"], thread), r["usage"]
                     r["complete"] = bool(_COMPLETE.search(r.get("text") or ""))
                     (logs / f"{part}.json").write_text(json.dumps(r, indent=1))
                     if agent_failed(r):

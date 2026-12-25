@@ -34,8 +34,8 @@ def _path(p: str) -> Path:
 def cost(h: Dict[str, Any], fresh: int, cached: int, written: int, output: int, one_request: bool = False) -> float:
     """List price in USD. A subscription run costs its tokens at the same public price, so arms stay comparable.
 
-    The surcharge for long prompts goes by the size of a single request. Sessions report only their sum, and none of
-    their requests comes near the limit, so the surcharge applies to single requests alone."""
+    The surcharge for long prompts goes by the size of a single request, but most harnesses report only the sum of a
+    session. Luna's requests stay below its limit; for Haiku, Claude Code reports the cost itself."""
     p = h["price"]
     if one_request and "long" in p and fresh + cached + written > p["long"]["above"]:
         p = {**p, **p["long"]}
@@ -56,9 +56,9 @@ def add_usage(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def used_since(total: Dict[str, Any], before: Dict[str, Any]) -> Dict[str, Any]:
-    """What one turn used, for a harness that counts tokens from the start of the session."""
-    counted = [k for k in USAGE_KEYS if k not in ("turns", "tool_calls")]
+def used_since(h: Dict[str, Any], total: Dict[str, Any], before: Dict[str, Any]) -> Dict[str, Any]:
+    """What one turn of a resumed session used. Codex counts everything from the start of the session, Claude Code only the cost."""
+    counted = {"codex": [k for k in USAGE_KEYS if k not in ("turns", "tool_calls")], "claude": ["cost_usd"]}.get(h["format"], [])
     return {**total, **{k: total[k] - (before.get(k) or 0) for k in counted if total.get(k) is not None}}
 
 
@@ -81,6 +81,8 @@ def _parse_claude(h, events):
     u = end["usage"]
     usage = _usage(h, u.get("input_tokens", 0), u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0),
                    u.get("output_tokens", 0), end.get("num_turns"), calls)
+    # Claude Code knows the size of every request. Haiku 5.5 costs five times as much in requests above 100,000 tokens.
+    usage["cost_usd"] = end.get("total_cost_usd", usage["cost_usd"])
     if end.get("subtype") == "error_max_turns":
         return "", usage, None  # the agent used up its turns: that is its answer, not a harness failure
     return end.get("result") or "", usage, (str(end.get("result"))[:500] or "error") if end.get("is_error") else None

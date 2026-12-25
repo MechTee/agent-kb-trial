@@ -223,6 +223,16 @@ class AgentOutputTest(unittest.TestCase):
         self.assertEqual((text, error, usage["tool_calls"], usage["input_tokens"]), ("A", None, 1, 2_000_000))
         self.assertAlmostEqual(usage["cost_usd"], 0.10 + 0.01 + 0.50)
 
+    def test_claude_code_knows_the_price_of_long_requests(self):
+        def turn(cost, output):
+            return self.parse("haiku", {"type": "result", "subtype": "success", "result": "A", "num_turns": 2, "total_cost_usd": cost,
+                                        "usage": {"input_tokens": 1, "output_tokens": output}})[1]
+        h = runner.load_harness("haiku")
+        first, second = turn(0.30, 100), turn(0.35, 40)  # a resumed session: the cost adds up, the tokens start again
+        self.assertAlmostEqual(agents.used_since(h, second, first)["cost_usd"], 0.05)
+        self.assertEqual(agents.used_since(h, second, first)["output_tokens"], 40)
+        self.assertAlmostEqual(agents.cost(h, 200_000, 0, 0, 1_000, one_request=True), 0.1025)
+
     def test_running_out_of_turns_is_an_answer_and_an_api_error_is_not(self):
         usage = {"input_tokens": 1, "output_tokens": 1}
         self.assertIsNone(self.parse("haiku", {"type": "result", "subtype": "error_max_turns", "is_error": True, "usage": usage})[2])
