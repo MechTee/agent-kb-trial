@@ -226,9 +226,9 @@ The checks changed the study more than once, and some of the lessons apply to ot
 *Facts before form.* Five layouts with the same correct facts were equivalent within five points. Six packages with facts that an agent had filed spread over #n0(calc.max(..six.map(a => B.arms.at(a).accuracy)) - calc.min(..six.map(a => B.arms.at(a).accuracy))) points. Part B alone cannot say what causes such a spread, because packages differ in many ways
 at once. But the answers followed the contents: with question and package held fixed, a stated fact was worth #n0(R.asked_facts.within_question.estimate) points. A comparison of knowledge bases that does not measure what the stores contain cannot tell a bad layout from a gap in the facts.
 
-*A store needs a way back.* Luna was worst where the store lacked the fact and Luna opened no original. More than half of these cases come from the package whose query skill tells the reader to answer from the wiki. We did not test another instruction, but it seems a cheap precaution to tell an agent that "not in the notes" does not mean "not known".
+*A store needs a way back.* Without the documents every package answered worse (@tab-alone). Luna was worst where the store lacked the fact and Luna opened no original. More than half of these cases come from the package whose query skill tells the reader to answer from the wiki. We did not test another instruction, but it seems a cheap precaution to tell an agent that "not in the notes" does not mean "not known".
 
-*Instructions should name the content.* The recipes that people share describe folders, page types and links. In our follow-up one sentence about the content changed what the stores held. It costs nothing to try.
+*Instructions should name the content.* The recipes that people share describe folders, page types and links. In our follow-up one sentence about the content changed what the stores held, although not yet the answers. It costs nothing to try.
 
 *A recipe is half of a system.* On the same questions obsidian-wiki was ahead of the raw files with one agent and behind them with the other. Results for a package hold for the agent that was tested with it, and that includes ours.
 

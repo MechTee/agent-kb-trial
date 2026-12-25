@@ -69,6 +69,7 @@ We searched every store for the facts that hold at each checkpoint (@fig-content
 
 #let last(a) = P.at(a + " luna").states.cp-26
 #let share(a, k) = n0(100 * last(a).at(k))
+#let flip(c) = (estimate: -c.estimate, low: -c.high, high: -c.low)
 #let sure(a) = n0(100 * (last(a).stated - last(a).decoys) / (1 - last(a).decoys))
 *Facts never get in.* After 26 weeks Luna's memory file states #share("M1", "stated")% of all current facts and its ICM workspace #share("I1", "stated")%, the other four packages between #n0(100 * calc.min(..("T1", "W1", "W2", "O1").map(a => last(a).stated)))
 and #n0(100 * calc.max(..("T1", "W1", "W2", "O1").map(a => last(a).stated)))%. The temporal fact store states an outdated value for another #share("T1", "stale")%. The gap is widest for tasks and promises.
@@ -106,11 +107,11 @@ The search is not perfect. We read 26 of the answers for which it had not found 
 #if "all" in R.told [
   #let T = R.told
   #figure(
-    small(table(columns: 5, align: (left, right, right, right, right),
-      rule, table.header([Package], table.cell(colspan: 2, align: center)[All current facts (%)], table.cell(colspan: 2, align: center)[Tasks and promises (%)],
-        [], [without], [with], [without], [with]), thin,
-      ..for (a, v) in T.all.arms { let i = T.items.arms.at(a); ([#names.at(a)], n0(v.without), n0(v.at("with")), n0(i.without), n0(i.at("with"))) }, rule)),
-    caption: [Follow-up. Share of the facts that the store states after four weeks, without and with the sentence that names what to record. Agent Luna, means over #T.worlds.len() worlds.]) <tab-told>
+    small(table(columns: 7, align: (left, right, right, right, right, right, right),
+      rule, table.header([Package], table.cell(colspan: 2, align: center)[All current facts (%)], table.cell(colspan: 2, align: center)[Tasks and promises (%)], table.cell(colspan: 2, align: center)[Correct answers (%)],
+        [], [without], [with], [without], [with], [without], [with]), thin,
+      ..for (a, v) in T.all.arms { let (i, r) = (T.items.arms.at(a), T.answers.arms.at(a)); ([#names.at(a)], n0(v.without), n0(v.at("with")), n0(i.without), n0(i.at("with")), n0(r.without), n0(r.at("with"))) }, rule)),
+    caption: [Follow-up. Share of the facts that the store states after four weeks, and accuracy on #T.answers.questions questions of that week with all documents at hand, without and with the sentence that names what to record. Agent Luna, means over #T.worlds.len() worlds.]) <tab-told>
 ]
 
 Two packages kept nearly all tasks and promises, the memory file and the ICM workspace. We had written the instructions of both, and only these two name what belongs in the store. The others explain how to file it. This is an objection to our comparison, and a
@@ -118,7 +119,10 @@ hypothesis that can be tested. We built the other four again for four weeks with
 state, facts about projects, clients and people." The memory file was built without that list.
 
 With the sentence, the four packages state #ci(R.told.all.added) points more of all current facts ($p #pv(R.told.all.added.p)$) and #ci(R.told.items.added) points more of the tasks and promises ($p #pv(R.told.items.added.p)$). The memory file without it loses
-#n1(calc.abs(R.told.all.removed.estimate)) and #n1(calc.abs(R.told.items.removed.estimate)) points ($p #pv(R.told.all.removed.p)$ and $p #pv(R.told.items.removed.p)$). TODO-TOLD-ANSWERS
+#n1(calc.abs(R.told.all.removed.estimate)) and #n1(calc.abs(R.told.items.removed.estimate)) points ($p #pv(R.told.all.removed.p)$ and $p #pv(R.told.items.removed.p)$).
+
+The answers did not follow. The same stores were asked the questions of week 4, with all documents at hand. The sentence is worth #ci(R.told.answers.added) points for the four packages and #ci(flip(R.told.answers.removed)) for the memory file. After four weeks the pile is still small, and a reader finds in
+the documents what the store lacks. Even if every added fact were worth the #n0(F.within_question.estimate) points of @sec-contents, the gain would be about #n0(R.told.all.added.estimate * F.within_question.estimate / 100) points, less than this experiment can detect. Whether the sentence pays off when the pile has grown is open.
 
 We designed this experiment after we had seen what the stores contain, so it is exploratory and the $p$ values are nominal; Holm's correction over these four gives #(R.told.all.added, R.told.all.removed, R.told.items.added, R.told.items.removed).map(c => str(calc.round(c.p_holm, digits: 3))).join(", ", last: " and "). There is a second reason for caution. The stores without the sentence are those of the main runs, and we chose the four packages after we had seen what they lacked. Part of the gain may be regression to the mean; a second pair of builds would tell. The effect is also uneven. The agent-first wiki held
 fewer facts with the sentence than without it in two of the four worlds, and for the tasks and promises alone the change per store ranges from #signed(calc.min(..R.told.items.arms.values().map(v => v.gain_by_world).flatten())) to #signed(calc.max(..R.told.items.arms.values().map(v => v.gain_by_world).flatten())) points.
@@ -174,7 +178,9 @@ the #R.judges.contradictions.len() contradictions that remain the rule is right.
 #if "arms" in R.size [
   #let Z = R.size
   #let at(a, s, k) = Z.arms.at(a).at(s).at(k)
-  *Size.* The size curve asks the same #Z.n questions about the same facts in 30,000, 400,000 and 1.8 million words, for the raw files and for search (@fig-sizes). From the smallest to the largest pile the raw files lose #n1(calc.abs(Z.large_minus_small.R0.estimate)) points \[#n1(calc.abs(Z.large_minus_small.R0.high)), #n1(calc.abs(Z.large_minus_small.R0.low))\] and search loses #n1(calc.abs(Z.large_minus_small.R2.estimate)) \[#n1(calc.abs(Z.large_minus_small.R2.high)), #n1(calc.abs(Z.large_minus_small.R2.low))\],
+  *Asking twice.* For the follow-up, five stores each of two worlds answered the questions of week 4 a second time, over the API key instead of the subscription. #n0(R.told.answers.access.same)% of #R.told.answers.access.n verdicts stayed the same; #n0(R.told.answers.access.subscription)% of the answers were right the first time and #n0(R.told.answers.access.key)% the second.
+
+*Size.* The size curve asks the same #Z.n questions about the same facts in 30,000, 400,000 and 1.8 million words, for the raw files and for search (@fig-sizes). From the smallest to the largest pile the raw files lose #n1(calc.abs(Z.large_minus_small.R0.estimate)) points \[#n1(calc.abs(Z.large_minus_small.R0.high)), #n1(calc.abs(Z.large_minus_small.R0.low))\] and search loses #n1(calc.abs(Z.large_minus_small.R2.estimate)) \[#n1(calc.abs(Z.large_minus_small.R2.high)), #n1(calc.abs(Z.large_minus_small.R2.low))\],
   while the cost of a question grows #calc.round(at("R0", "L", "cost_per_1000") / at("R0", "S", "cost_per_1000"), digits: 1)-fold and #calc.round(at("R2", "L", "cost_per_1000") / at("R2", "S", "cost_per_1000"), digits: 1)-fold. The facts and the answers are the same; what grows is the number of documents and the talk in them. Search is ahead of the raw files by #n1(Z.search_minus_raw.S.estimate), #n1(Z.search_minus_raw.M.estimate) and #n1(Z.search_minus_raw.L.estimate) points at the three sizes. The intervals come from
   resampling the questions of two worlds, so they say nothing about other companies.
 ]

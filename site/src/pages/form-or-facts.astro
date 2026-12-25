@@ -30,6 +30,7 @@ const span = (xs) => { const s = xs.map(Math.abs).sort((a, b) => a - b); return 
 const worlds = (a) => S.each_vs_raw_own_scatter[a].by_world;
 const haiku = (week) => CURATED.map((a) => R.both_agents.haiku[week].arms[a]?.vs_raw).filter((x) => x !== undefined);
 const filed = (g) => span(CURATED.map((a) => 100 * P[`${a} ${g}`].states["cp-04"].stated));
+const told4 = (k) => mean(Object.entries(R.told.answers.arms).filter(([a]) => a !== "M1").map(([, v]) => v[k]));
 const lost = Object.values(B.curated_only.arms).map((v) => v.store_and_raw - v.store_only);
 const ci = (c) => `${c.estimate > 0 ? "+" : c.estimate < 0 ? "−" : ""}${n1(Math.abs(c.estimate))} [${n1(c.low)}, ${n1(c.high)}]`.replaceAll("-", "−");
 ---
@@ -48,7 +49,7 @@ const ci = (c) => `${c.estimate > 0 ? "+" : c.estimate < 0 ? "−" : ""}${n1(Mat
         <li><strong>A knowledge base is no sure win.</strong> Together, six packages were not measurably better than the raw files. The one with the highest score, a plain file of notes, was {n0(B.B2_each_vs_raw.M1.estimate)} points ahead, the one with the lowest {n0(-B.B2_each_vs_raw.W1.estimate)} behind. One
           without mistakes would have been {n0(B.arms.L1.accuracy - B.arms.R0.accuracy)} ahead.</li>
         <li><strong>It helps with what it states, and only with that.</strong> Where the store had the fact, {n0(F.all.stated.right)}% of the answers were right, against {n0(F.all.stated.raw)}% with the raw files on the same questions. Where it did not, the advantage was gone.</li>
-        <li><strong>Say what to record.</strong> One more sentence in the instructions, and four packages kept {n0(mean(added.map((v) => v.with)))}% of the tasks and promises instead of {n0(mean(added.map((v) => v.without)))}%.</li>
+        <li><strong>Keep the originals.</strong> Without them every package got worse, by {n0(Math.min(...lost))} to {n0(Math.max(...lost))} points. One sentence that says what to record made the stores fuller, but after four weeks the answers were no better for it.</li>
       </ul>
     </div>
 
@@ -149,8 +150,10 @@ const ci = (c) => `${c.estimate > 0 ? "+" : c.estimate < 0 ? "−" : ""}${n1(Mat
       that against our result. One can also test it. So we built the four again with one sentence taken from the notes file: "Record what a reader will ask for later: decisions, who is responsible for what, dates, tasks and
       promises with their state, facts about projects, clients and people." And we built the notes file without it.</p>
     <Figure svg={told} title="Without and with the sentence" caption="Luna, means over four companies after four weeks." />
-    <p>With the sentence the four packages stated {n1(T.all.added.estimate)} points more of all current facts (95% interval {n1(T.all.added.low)} to {n1(T.all.added.high)}). Without it, the notes file lost {n1(Math.abs(T.all.removed.estimate))} points. The effect is uneven: in two of the four companies the
-      agent-first wiki held fewer facts with the sentence than without. TODO-TOLD-ARTICLE We thought of this test only after we had looked into the stores, and we did not build the stores without the sentence a second time. Some of the gain may be luck that evens out, so somebody should repeat it. But it is the cheapest advice in this article.</p>
+    <p>With the sentence the four packages stated {n1(T.all.added.estimate)} points more of all current facts (95% interval {n1(T.all.added.low)} to {n1(T.all.added.high)}). Of the tasks and promises they kept {n0(mean(added.map((v) => v.with)))}% instead of {n0(mean(added.map((v) => v.without)))}%. Without it, the notes file lost {n1(Math.abs(T.all.removed.estimate))} points. The effect is uneven: in two of the four companies the
+      agent-first wiki held fewer facts with the sentence than without. </p>
+    <p>The answers did not follow. With the originals at hand, {n0(told4("without"))}% were right without the sentence and {n0(told4("with"))}% with it. After four weeks the pile is still small, and the agent finds in the originals what the store lacks. Whether a fuller store pays off when the pile has grown, we did not test. We also thought of
+      this experiment only after we had looked into the stores, and we did not build the stores without the sentence a second time. Some of the gain in facts may be luck that evens out.</p>
 
     <h2>The second agent files more</h2>
     <p>With Haiku the picture is friendlier. After four weeks its stores held {filed("haiku")}% of the facts, Luna's {filed("luna")}%; only the notes file was a little fuller with Luna. On the same questions all six packages were ahead of the raw files after four weeks, by {span(haiku("4"))} points, and the four that got as
@@ -167,10 +170,10 @@ const ci = (c) => `${c.estimate > 0 ? "+" : c.estimate < 0 ? "−" : ""}${n1(Mat
 
     <h2>What we would do</h2>
     <ol>
-      <li><strong>Say what to record, not only where.</strong> Name the kinds of facts that somebody will ask for. Tasks and promises are the first to go missing.</li>
+      <li><strong>Keep the originals, and tell the agent to look there.</strong> "Not in the notes" is not the same as "not known". This is the advice we are surest of.</li>
       <li><strong>Start with one file of notes.</strong> We have not shown that it is the best, only that nothing more elaborate did measurably better. But it needs no special tools, and it kept {stated("M1")}% of the facts. When it gets too long to read, move to pages or a table. For the reader the layout makes little difference.</li>
+      <li><strong>Say what to record, not only where.</strong> Name the kinds of facts that somebody will ask for. Tasks and promises are the first to go missing. We have seen fuller stores from it, not yet better answers, but it costs one sentence.</li>
       <li><strong>One record per thing, with all its names.</strong> Codenames, abbreviations and first names belong at the top of the record.</li>
-      <li><strong>Keep the originals, and tell the agent to look there.</strong> "Not in the notes" is not the same as "not known".</li>
       <li><strong>Test your own.</strong> Take twenty questions whose answers you know. Ask them once with the knowledge base and once with only the files. If the files win, the knowledge base costs you answers.</li>
     </ol>
 
