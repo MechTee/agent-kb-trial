@@ -354,7 +354,7 @@ def costs(R, theme):
         s.text(left - 8, y(v) + 4, dollars(v), 12, "soft", "end")
     for v in (0, 1000, 2000, 3000, 4000, 5000):
         s.text(x(v), bottom + 18, f"{v:,}", 12, "soft", "middle")
-    s.text((left + right) / 2, bottom + 40, "questions asked after 26 weeks", 12, "soft", "middle")
+    s.text((left + right) / 2, bottom + 40, "number of questions, at the mean cost of weeks 4, 12 and 26", 12, "soft", "middle")
     places = dict(zip(arms, spread([y(ends[a]) for a in arms], 16)))
     for a in arms:
         color = "ink" if a == "R0" else "blue"
@@ -453,6 +453,8 @@ def main():
     R = json.loads(source.read_text(encoding="utf-8"))
     for folder, theme in (("paper/figures", PAPER), ("site/src/figures", SITE)):
         (out / folder).mkdir(parents=True, exist_ok=True)
+        for old in (out / folder).glob("*.svg"):  # a figure without data must not survive from an earlier run
+            old.unlink()
         for name, (draw, needs) in FIGURES.items():
             node = R
             for key in needs.split(".") if needs else ():

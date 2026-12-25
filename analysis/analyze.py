@@ -120,6 +120,7 @@ def summary(t: Table) -> dict:
             "accuracy": accuracy[:, i].mean(), "by_world": dict(zip(t.worlds, accuracy[:, i].tolist())), "cost_per_1000": cost[:, i].mean(),
             "tokens": float(np.mean([r["tokens"] for r in rows])), "calls": float(np.mean([r["calls"] for r in rows])),
             "failed": sum(bool(r["error"]) for r in rows),
+            "wrong_costs_more": 100 * float(np.mean([dollars(r) for r in rows if not r["correct"]] or [np.nan]) / np.mean([dollars(r) for r in rows if r["correct"]]) - 1),
             "by_agent": {g: {"accuracy": t.mean(correct, agent=g)[:, i].mean(), "cost_per_1000": t.mean(dollars, agent=g)[:, i].mean()} for g in t.agents},
             "by_week": {w: t.mean(correct, lambda r, w=w: r["week"] == w)[:, i].mean() for w in sorted({r["week"] for r in rows})},
             "by_type": {k: t.mean(correct, lambda r, k=k: r["type"] == k)[:, i].mean() for k in sorted({r["type"] for r in rows})},

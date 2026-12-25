@@ -217,3 +217,4 @@ listed below.
 20. The follow-up experiment of item 19 gets a second outcome, decided at 03:55 after its first one was known: the stores with and without the sentence answer the same 36 questions
     of week 4 as the arms of the main runs, with all documents available, over the API key in all four companies. In b4 and b5 the main runs used the subscription, so T1, W1, W2, O1
     and M1 answer these questions there once more over the key. This also shows whether the way of access changes the answers. Exploratory, and no part of any other result.
+21. The subscription reached the share set for this study (50% of its week) at 04:10. The last 40 answers without the source documents that belong to it (I1 in b4 and b5, week 26) come over the key.
