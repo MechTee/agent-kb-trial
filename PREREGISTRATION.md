@@ -173,3 +173,8 @@ listed below.
    reported: as planned, without that arm, and on the questions of weeks 4 and 12 with every arm that has reached week 12. B6 then
    compares week 12 with week 4.
 6. Builds and questions run in separate processes, and the builds have priority on the processor. This changes nothing that an agent sees.
+
+**25 December 2026, 01:25.** No curated store of part B had been questioned.
+
+7. The measured pace of W1 and W2 leaves no margin at 06:50. The runs stop at 07:10, or earlier once every build has finished. This is the
+   last change of the stop time; what is not complete then falls under rule 5.
