@@ -1461,37 +1461,73 @@
      "store_only": 82.94573643410853,
      "store_and_raw": 87.59689922480621,
      "raw_only": 77.13178294573643,
-     "n": 258
+     "n": 258,
+     "same_access": {
+      "store_only": 82.94573643410853,
+      "store_and_raw": 87.59689922480621,
+      "raw_only": 77.13178294573643,
+      "n": 258
+     }
     },
     "T1": {
      "store_only": 63.565891472868216,
      "store_and_raw": 76.35658914728683,
      "raw_only": 77.13178294573643,
-     "n": 258
+     "n": 258,
+     "same_access": {
+      "store_only": 63.565891472868216,
+      "store_and_raw": 76.35658914728683,
+      "raw_only": 77.13178294573643,
+      "n": 258
+     }
     },
     "W1": {
      "store_only": 50.3875968992248,
      "store_and_raw": 61.24031007751938,
      "raw_only": 77.13178294573643,
-     "n": 258
+     "n": 258,
+     "same_access": {
+      "store_only": 50.3875968992248,
+      "store_and_raw": 61.24031007751938,
+      "raw_only": 77.13178294573643,
+      "n": 258
+     }
     },
     "W2": {
      "store_only": 65.89147286821705,
      "store_and_raw": 84.10852713178295,
      "raw_only": 77.13178294573643,
-     "n": 258
+     "n": 258,
+     "same_access": {
+      "store_only": 65.89147286821705,
+      "store_and_raw": 84.10852713178295,
+      "raw_only": 77.13178294573643,
+      "n": 258
+     }
     },
     "O1": {
      "store_only": 51.93798449612403,
      "store_and_raw": 83.33333333333333,
      "raw_only": 77.13178294573643,
-     "n": 258
+     "n": 258,
+     "same_access": {
+      "store_only": 51.93798449612403,
+      "store_and_raw": 83.33333333333333,
+      "raw_only": 77.13178294573643,
+      "n": 258
+     }
     },
     "I1": {
      "store_only": 72.86821705426357,
      "store_and_raw": 78.68217054263566,
      "raw_only": 77.13178294573643,
-     "n": 258
+     "n": 258,
+     "same_access": {
+      "store_only": 73.48837209302326,
+      "store_and_raw": 78.6046511627907,
+      "raw_only": 78.6046511627907,
+      "n": 215
+     }
     }
    }
   }
@@ -2085,17 +2121,18 @@
  },
  "judges": {
   "all": {
-   "n": 21408,
-   "agree": 99.71038863976084
+   "n": 22887,
+   "agree": 99.72036527286232
   },
+  "not_graded_twice": 2,
   "by_arm": {
    "C1": {
     "n": 1093,
     "agree": 100.0
    },
    "I1": {
-    "n": 901,
-    "agree": 99.66703662597114
+    "n": 974,
+    "agree": 99.69199178644764
    },
    "L1": {
     "n": 3001,
@@ -2118,11 +2155,19 @@
     "agree": 99.37106918238993
    },
    "M1": {
-    "n": 1202,
-    "agree": 99.58402662229618
+    "n": 1358,
+    "agree": 99.55817378497791
+   },
+   "M1g": {
+    "n": 147,
+    "agree": 100.0
    },
    "O1": {
-    "n": 1276,
+    "n": 1393,
+    "agree": 99.92821249102656
+   },
+   "O1n": {
+    "n": 147,
     "agree": 100.0
    },
    "R0": {
@@ -2134,16 +2179,28 @@
     "agree": 100.0
    },
    "T1": {
-    "n": 1125,
+    "n": 1266,
+    "agree": 100.0
+   },
+   "T1n": {
+    "n": 147,
     "agree": 100.0
    },
    "W1": {
-    "n": 902,
+    "n": 1024,
+    "agree": 100.0
+   },
+   "W1n": {
+    "n": 147,
     "agree": 100.0
    },
    "W2": {
-    "n": 1125,
-    "agree": 99.91111111111111
+    "n": 1260,
+    "agree": 99.92063492063492
+   },
+   "W2n": {
+    "n": 147,
+    "agree": 100.0
    }
   },
   "contradictions": [
@@ -2642,6 +2699,22 @@
     "qid": "Q0131",
     "rule": true,
     "reason": "only names dealer network; set incomplete or unclear, gold set is exactly dealer network so matches"
+   },
+   {
+    "run": "b4-M-M1-luna",
+    "agent": "luna",
+    "condition": "tools",
+    "qid": "Q0037",
+    "rule": true,
+    "reason": "set names both projects but omits aliases; alias-free names still match, so correct"
+   },
+   {
+    "run": "b3-M-O1-luna",
+    "agent": "luna",
+    "condition": "tools",
+    "qid": "Q0199",
+    "rule": true,
+    "reason": "answer is Sven Winter, matches gold"
    }
   ]
  },
@@ -10027,20 +10100,10 @@
   "raw": 83.98268398268398,
   "opened_stated": 55.41125541125541,
   "opened_deleted": 73.5930735930736,
-  "silent_stated": 3.0303030303030303,
-  "silent_deleted": 11.255411255411255,
+  "repeats": 28.138528138528137,
   "other_facts": {
    "kept": 6831,
    "lost": 209
-  },
-  "second_judge": {
-   "n": 231,
-   "agree": 100.0,
-   "loss": {
-    "estimate": 29.437229437229437,
-    "low": 22.46696035242291,
-    "high": 36.32575757575758
-   }
   },
   "wrong": {
    "not_recorded": 26,
@@ -10054,8 +10117,7 @@
    "raw": 82.94117647058823,
    "opened_stated": 66.47058823529412,
    "opened_deleted": 100.0,
-   "silent_stated": 2.9411764705882355,
-   "silent_deleted": 5.882352941176471
+   "repeats": 24.705882352941178
   },
   "not_opened": {
    "n": 61,
@@ -10064,8 +10126,7 @@
    "raw": 86.88524590163935,
    "opened_stated": 24.59016393442623,
    "opened_deleted": 0.0,
-   "silent_stated": 3.278688524590164,
-   "silent_deleted": 26.229508196721312
+   "repeats": 37.704918032786885
   },
   "changed_before": {
    "n": 133,
@@ -10074,8 +10135,7 @@
    "raw": 74.43609022556392,
    "opened_stated": 55.6390977443609,
    "opened_deleted": 75.18796992481202,
-   "silent_stated": 4.511278195488722,
-   "silent_deleted": 9.022556390977444
+   "repeats": 48.87218045112782
   },
   "first_value": {
    "n": 98,
@@ -10084,8 +10144,7 @@
    "raw": 96.93877551020408,
    "opened_stated": 55.10204081632653,
    "opened_deleted": 71.42857142857143,
-   "silent_stated": 1.0204081632653061,
-   "silent_deleted": 14.285714285714286
+   "repeats": 0.0
   },
   "loss": {
    "estimate": 29.437229437229437,
@@ -10097,6 +10156,11 @@
    "low": -36.799370157739254,
    "high": -15.31905309564884
   },
+  "second_judge_loss": {
+   "estimate": 29.437229437229437,
+   "low": 22.46696035242291,
+   "high": 36.32575757575758
+  },
   "arms": {
    "M1": {
     "n": 50,
@@ -10105,8 +10169,7 @@
     "raw": 82.0,
     "opened_stated": 58.0,
     "opened_deleted": 70.0,
-    "silent_stated": 2.0,
-    "silent_deleted": 6.0
+    "repeats": 36.0
    },
    "T1": {
     "n": 42,
@@ -10115,8 +10178,7 @@
     "raw": 83.33333333333333,
     "opened_stated": 92.85714285714286,
     "opened_deleted": 83.33333333333333,
-    "silent_stated": 0.0,
-    "silent_deleted": 16.666666666666668
+    "repeats": 30.952380952380953
    },
    "W1": {
     "n": 29,
@@ -10125,8 +10187,7 @@
     "raw": 89.65517241379311,
     "opened_stated": 3.4482758620689653,
     "opened_deleted": 34.48275862068966,
-    "silent_stated": 3.4482758620689653,
-    "silent_deleted": 27.586206896551722
+    "repeats": 31.03448275862069
    },
    "W2": {
     "n": 36,
@@ -10135,8 +10196,7 @@
     "raw": 80.55555555555556,
     "opened_stated": 44.44444444444444,
     "opened_deleted": 91.66666666666667,
-    "silent_stated": 0.0,
-    "silent_deleted": 2.7777777777777777
+    "repeats": 13.88888888888889
    },
    "O1": {
     "n": 27,
@@ -10145,8 +10205,7 @@
     "raw": 85.18518518518519,
     "opened_stated": 100.0,
     "opened_deleted": 100.0,
-    "silent_stated": 0.0,
-    "silent_deleted": 0.0
+    "repeats": 11.11111111111111
    },
    "I1": {
     "n": 47,
@@ -10155,78 +10214,195 @@
     "raw": 85.1063829787234,
     "opened_stated": 34.04255319148936,
     "opened_deleted": 63.829787234042556,
-    "silent_stated": 10.638297872340425,
-    "silent_deleted": 14.893617021276595
+    "repeats": 36.170212765957444
    }
-  }
- },
- "history_taken_out": {
-  "missing": 0,
-  "questions": 31,
-  "n": 133,
-  "stated": 81.203007518797,
-  "outdated": 41.35338345864662,
-  "neither": 57.142857142857146,
-  "raw": 74.43609022556392,
-  "silent": 15.037593984962406,
-  "gain": {
-   "estimate": 15.789473684210526,
-   "low": 5.262175962293795,
-   "high": 26.207752506725363
   },
-  "neither_vs_raw": {
-   "estimate": -17.293233082706767,
-   "low": -30.3289313904068,
-   "high": -3.1237980769230727
-  },
-  "arms": {
-   "M1": {
-    "n": 30,
-    "stated": 80.0,
-    "outdated": 36.666666666666664,
-    "neither": 56.666666666666664,
-    "raw": 73.33333333333333,
-    "silent": 6.666666666666667
+  "history": {
+   "questions": 31,
+   "missing": 0,
+   "n": 133,
+   "stated": 81.203007518797,
+   "deleted": 41.35338345864662,
+   "raw": 74.43609022556392,
+   "opened_stated": 55.6390977443609,
+   "opened_deleted": 75.18796992481202,
+   "repeats": 48.87218045112782,
+   "neither": 57.142857142857146,
+   "other_facts": {
+    "kept": 6741,
+    "lost": 90
    },
-   "T1": {
-    "n": 23,
-    "stated": 82.6086956521739,
-    "outdated": 34.78260869565217,
-    "neither": 34.78260869565217,
-    "raw": 73.91304347826087,
-    "silent": 26.08695652173913
+   "gain": {
+    "estimate": 15.789473684210526,
+    "low": 5.262175962293795,
+    "high": 26.207752506725363
    },
-   "W1": {
-    "n": 17,
-    "stated": 76.47058823529412,
-    "outdated": 23.529411764705884,
-    "neither": 29.41176470588235,
-    "raw": 82.3529411764706,
-    "silent": 47.05882352941177
+   "neither_vs_raw": {
+    "estimate": -17.293233082706767,
+    "low": -30.3289313904068,
+    "high": -3.1237980769230727
    },
-   "W2": {
-    "n": 23,
-    "stated": 100.0,
-    "outdated": 73.91304347826087,
-    "neither": 82.6086956521739,
-    "raw": 69.56521739130434,
-    "silent": 0.0
+   "second_judge_gain": {
+    "estimate": 15.037593984962406,
+    "low": 4.545454545454546,
+    "high": 25.547856868448495
    },
-   "O1": {
-    "n": 14,
-    "stated": 92.85714285714286,
-    "outdated": 78.57142857142857,
-    "neither": 92.85714285714286,
-    "raw": 71.42857142857143,
-    "silent": 0.0
+   "still_there": 0,
+   "left": {
+    "n": 93,
+    "stated": 77.41935483870968,
+    "deleted": 26.881720430107528,
+    "raw": 77.41935483870968,
+    "opened_stated": 47.31182795698925,
+    "opened_deleted": 69.89247311827957,
+    "repeats": 65.59139784946237,
+    "neither": 56.98924731182796,
+    "questions": 28,
+    "gain": {
+     "estimate": 30.107526881720432,
+     "low": 17.706801470588236,
+     "high": 41.83732795443759
+    },
+    "arms": {
+     "M1": {
+      "n": 22,
+      "stated": 81.81818181818181,
+      "deleted": 22.727272727272727,
+      "raw": 72.72727272727273,
+      "opened_stated": 59.09090909090909,
+      "opened_deleted": 77.27272727272727,
+      "repeats": 77.27272727272727,
+      "neither": 54.54545454545455
+     },
+     "T1": {
+      "n": 13,
+      "stated": 76.92307692307692,
+      "deleted": 15.384615384615385,
+      "raw": 76.92307692307692,
+      "opened_stated": 92.3076923076923,
+      "opened_deleted": 100.0,
+      "repeats": 84.61538461538461,
+      "neither": 38.46153846153846
+     },
+     "W1": {
+      "n": 13,
+      "stated": 76.92307692307692,
+      "deleted": 23.076923076923077,
+      "raw": 84.61538461538461,
+      "opened_stated": 0.0,
+      "opened_deleted": 30.76923076923077,
+      "repeats": 61.53846153846154,
+      "neither": 38.46153846153846
+     },
+     "W2": {
+      "n": 15,
+      "stated": 100.0,
+      "deleted": 66.66666666666667,
+      "raw": 80.0,
+      "opened_stated": 40.0,
+      "opened_deleted": 93.33333333333333,
+      "repeats": 33.333333333333336,
+      "neither": 86.66666666666667
+     },
+     "O1": {
+      "n": 5,
+      "stated": 80.0,
+      "deleted": 40.0,
+      "raw": 80.0,
+      "opened_stated": 100.0,
+      "opened_deleted": 100.0,
+      "repeats": 60.0,
+      "neither": 100.0
+     },
+     "I1": {
+      "n": 25,
+      "stated": 60.0,
+      "deleted": 12.0,
+      "raw": 76.0,
+      "opened_stated": 32.0,
+      "opened_deleted": 48.0,
+      "repeats": 68.0,
+      "neither": 52.0
+     }
+    }
    },
-   "I1": {
-    "n": 26,
-    "stated": 61.53846153846154,
-    "outdated": 15.384615384615385,
-    "neither": 53.84615384615385,
-    "raw": 76.92307692307692,
-    "silent": 15.384615384615385
+   "none_left": {
+    "n": 40,
+    "stated": 90.0,
+    "deleted": 75.0,
+    "raw": 67.5,
+    "opened_stated": 75.0,
+    "opened_deleted": 87.5,
+    "repeats": 10.0,
+    "neither": 57.5,
+    "questions": 22,
+    "gain": {
+     "estimate": -17.5,
+     "low": -28.571428571428573,
+     "high": -7.6923076923076925
+    },
+    "arms": {
+     "M1": {
+      "n": 8,
+      "stated": 75.0,
+      "deleted": 75.0,
+      "raw": 75.0,
+      "opened_stated": 75.0,
+      "opened_deleted": 75.0,
+      "repeats": 12.5,
+      "neither": 62.5
+     },
+     "T1": {
+      "n": 10,
+      "stated": 90.0,
+      "deleted": 60.0,
+      "raw": 70.0,
+      "opened_stated": 90.0,
+      "opened_deleted": 90.0,
+      "repeats": 20.0,
+      "neither": 30.0
+     },
+     "W1": {
+      "n": 4,
+      "stated": 75.0,
+      "deleted": 25.0,
+      "raw": 75.0,
+      "opened_stated": 25.0,
+      "opened_deleted": 50.0,
+      "repeats": 25.0,
+      "neither": 0.0
+     },
+     "W2": {
+      "n": 8,
+      "stated": 100.0,
+      "deleted": 87.5,
+      "raw": 50.0,
+      "opened_stated": 50.0,
+      "opened_deleted": 100.0,
+      "repeats": 0.0,
+      "neither": 75.0
+     },
+     "O1": {
+      "n": 9,
+      "stated": 100.0,
+      "deleted": 100.0,
+      "raw": 66.66666666666667,
+      "opened_stated": 100.0,
+      "opened_deleted": 100.0,
+      "repeats": 0.0,
+      "neither": 88.88888888888889
+     },
+     "I1": {
+      "n": 1,
+      "stated": 100.0,
+      "deleted": 100.0,
+      "raw": 100.0,
+      "opened_stated": 100.0,
+      "opened_deleted": 100.0,
+      "repeats": 0.0,
+      "neither": 100.0
+     }
+    }
    }
   }
  },

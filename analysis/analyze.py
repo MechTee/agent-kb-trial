@@ -196,9 +196,10 @@ def part_b(rows, prefix="b", agents=AGENTS) -> dict:
         same = [w for w in alone.worlds if w in t.worlds]
         out["curated_only"] = {"worlds": same, "arms": {}}
         for a in alone.arms:
-            pairs = [(correct(r), correct(t.cells[w, g, a][q]), correct(t.cells[w, g, "R0"][q])) for w in same for g in agents
-                     for q, r in alone.cells[w, g, a].items() if q in t.cells.get((w, g, a), ())]
-            out["curated_only"]["arms"][a] = dict(zip(("store_only", "store_and_raw", "raw_only"), np.mean(pairs, axis=0).tolist())) | {"n": len(pairs)}
+            there = [(r, t.cells[w, g, a][q], t.cells[w, g, "R0"][q]) for w in same for g in agents for q, r in alone.cells[w, g, a].items() if q in t.cells.get((w, g, a), ())]
+            means = lambda some: dict(zip(("store_only", "store_and_raw", "raw_only"), np.mean([[correct(r) for r in case] for case in some], axis=0).tolist())) | {"n": len(some)}
+            # A few answers came over the API while their twins came over the subscription (amendment of item 21).
+            out["curated_only"]["arms"][a] = means(there) | {"same_access": means([case for case in there if case[0]["reader"] == case[1]["reader"]])}
     return out
 
 
@@ -224,7 +225,7 @@ def judges(rows) -> dict:
     """Agreement of the rule judge with the judge of the other family, per arm and overall, and every contradiction."""
     seen = [r for r in rows if r["second"] and not r["error"]]
     share = lambda rs: {"n": len(rs), "agree": 100 * float(np.mean([r["correct"] == r["second"]["correct"] for r in rs]))}
-    return {"all": share(seen), "by_arm": {a: share([r for r in seen if r["arm"] == a]) for a in sorted({r["arm"] for r in seen})},
+    return {"all": share(seen), "not_graded_twice": sum(not r["second"] for r in rows), "by_arm": {a: share([r for r in seen if r["arm"] == a]) for a in sorted({r["arm"] for r in seen})},
             "contradictions": [{"run": r["run"], "agent": r["agent"], "condition": r["condition"], "qid": r["qid"], "rule": r["correct"],
                                 "reason": r["second"]["reason"]} for r in seen if r["correct"] != r["second"]["correct"]]}
 
@@ -433,63 +434,64 @@ def question_interval(cases: list, plus: str, minus: str, draws: int) -> dict:
 
 
 def taken_out(rows, built: dict, corpora: Path, root: Path, draws: int = 4000) -> dict:
-    """The same questions to the same stores, once as they were and once without the facts that are asked for (item 30). The interval resamples questions.
+    """The same questions to the same stores: as they were, without the facts asked for (item 30), and without their earlier values, too (`history`, item 33).
 
-    `wrong` says what the wrong answers after the cut give instead. Values that held earlier stay in the stores.
+    `wrong` says what the wrong answers after the first cut give instead. `left` holds the cases in which that cut left an outdated value of the fact in the store.
     """
-    main = {(r["run"], r["reader"], r["qid"]): r for r in rows if r["condition"] == "tools"}
+    key = lambda r: (r["run"], r["reader"], r["qid"])
+    main = {key(r): r for r in rows if r["condition"] == "tools"}
     raw = {(r["world"], r["reader"], r["qid"]): r for r in rows if r["condition"] == "tools" and r["arm"] == "R0"}
-    changed = {(r["run"], r["reader"], r["qid"]): r for r in load(root)}
-    wanted = {(f.parent.name, qid) for f in root.glob("*/knockout.json") for c in json.loads(f.read_text(encoding="utf-8")).values() for qid in c["questions"]}
+    second_root = root.with_name(root.name + "-history")
+    changed, both = ({key(r): r for r in load(path)} for path in (root, second_root))
     if not changed:
         return {}
-    cases, wrong, earlier, asked = [], Counter(), {}, defaultdict(set)
+    wanted = lambda path: sum(len(c["questions"]) for f in path.glob("*/knockout.json") for c in json.loads(f.read_text(encoding="utf-8")).values())
+    after = {path: {f.parent.name: json.loads(f.read_text(encoding="utf-8")) for f in path.glob("*/stores.json")} for path in (root, second_root)}
+    facts, earlier = {}, {}
     for world in {r["world"] for r in changed.values()}:
+        ids = {r["qid"] for r in changed.values() if r["world"] == world}
         for q in questions.load(corpora / world / "questions.jsonl"):
-            if any(k[2] == q.id and r["world"] == world for k, r in changed.items()):
+            if q.id in ids:
                 known = layouts.Known(corpora / world, q.checkpoint)
-                fact = coverage.asked(q, known)
+                facts[world, q.id] = fact = coverage.asked(q, known)
                 held = [coverage._value(v) for page, what, v, *_ in known.rows if coverage._label(page, what) == fact]
-                asked[world, f"cp-{q.checkpoint:02d}"].add(fact)
                 earlier[world, q.id] = {form.lower() for v in set(held) - {held[-1]} for form in (v, *lexicon.aliases(v))}
+    cases, wrong = [], Counter()
     for (run, reader, qid), r in changed.items():
-        old = earlier[r["world"], qid]
-        if not r["correct"]:
-            wrong["not_recorded" if r["verdict"]["false_abstain"] else "earlier_value" if any(v in r["answer"].lower() for v in old) else "other"] += 1
-        tag, stores = f"cp-{r['week']:02d}", json.loads((root / run / "stores.json").read_text(encoding="utf-8"))
-        cases.append({"arm": r["arm"], "question": (r["world"], qid), "changed": bool(old), "stated": correct(main[run, reader, qid]), "deleted": correct(r), "raw": correct(raw[r["world"], reader, qid]),
-                      "opened_stated": 100.0 * (qid in built[run]["checkpoints"][tag]["read"][reader]["originals"]), "opened_deleted": 100.0 * (qid in stores[tag]["read"][reader]["originals"]),
-                      "silent_stated": 100.0 * main[run, reader, qid]["verdict"]["false_abstain"], "silent_deleted": 100.0 * r["verdict"]["false_abstain"],
-                      "second_stated": again(main[run, reader, qid]), "second_deleted": again(r)})
-    share = lambda some: {"n": len(some)} | {k: float(np.mean([c[k] for c in some])) for k in ("stated", "deleted", "raw", "opened_stated", "opened_deleted", "silent_stated", "silent_deleted")}
-    others = Counter()  # what went with the facts: other statements on the same lines
-    for f in root.glob("*/stores.json"):
-        for tag, after in json.loads(f.read_text(encoding="utf-8")).items():
-            store = built[f.parent.name]
-            others.update("lost" if after["statements"][k] != "stated" else "kept" for k, v in store["checkpoints"][tag]["statements"].items()
-                          if v == "stated" and k not in asked[store["world"], tag])
-    difference = lambda plus, minus: question_interval(cases, plus, minus, draws)
-    return {"questions": len({c["question"] for c in cases}), "worlds": len({c["question"][0] for c in cases}), "raw_per_question": float(np.mean(list({c["question"]: c["raw"] for c in cases}.values()))),
-            "missing": len(wanted) - len(cases), **share(cases), "other_facts": others,
-            "second_judge": {"n": sum(bool(r["second"]) for r in changed.values()), "agree": float(np.mean([100.0 * (again(r) == correct(r)) for r in changed.values()])),
-                             "loss": difference("second_stated", "second_deleted")}, "wrong": wrong, "opened": share([c for c in cases if c["opened_deleted"]]), "not_opened": share([c for c in cases if not c["opened_deleted"]]), "changed_before": share([c for c in cases if c["changed"]]),
-            "first_value": share([c for c in cases if not c["changed"]]), "loss": difference("stated", "deleted"), "deleted_vs_raw": difference("deleted", "raw"),
-            "arms": {a: share([c for c in cases if c["arm"] == a]) for a in CURATED if any(c["arm"] == a for c in cases)}}
+        question, tag = (r["world"], qid), f"cp-{r['week']:02d}"
+        said = None if r["correct"] else "not_recorded" if r["verdict"]["false_abstain"] else "earlier_value" if any(v in r["answer"].lower() for v in earlier[question]) else "other"
+        wrong.update([said] if said else [])
+        old, last = main[run, reader, qid], both.get((run, reader, qid))
+        cases.append({"arm": r["arm"], "question": question, "changed": bool(earlier[question]), "stated": correct(old), "deleted": correct(r), "raw": correct(raw[r["world"], reader, qid]),
+                      "opened_stated": 100.0 * (qid in built[run]["checkpoints"][tag]["read"][reader]["originals"]), "opened_deleted": 100.0 * (qid in after[root][run][tag]["read"][reader]["originals"]),
+                      "repeats": 100.0 * (said == "earlier_value"), "left": after[root][run][tag]["statements"][facts[question]] == "stale", "second_stated": again(old), "second_deleted": again(r)}
+                     | ({"neither": correct(last), "second_neither": again(last), "gone": after[second_root][run][tag]["statements"][facts[question]] == "missing"} if last else {}))
 
+    def share(some, *more):
+        return {"n": len(some)} | {k: float(np.mean([c[k] for c in some])) for k in ("stated", "deleted", "raw", "opened_stated", "opened_deleted", "repeats", *more)}
 
-def history_taken_out(rows, root: Path, history: Path, draws: int = 4000) -> dict:
-    """The same questions to stores that miss the current value and to stores that miss the earlier ones, too (item 33)."""
-    main = {(r["run"], r["reader"], r["qid"]): r for r in rows if r["condition"] == "tools"}
-    raw = {(r["world"], r["reader"], r["qid"]): r for r in rows if r["condition"] == "tools" and r["arm"] == "R0"}
-    one, both = ({(r["run"], r["reader"], r["qid"]): r for r in load(p)} for p in (root, history))
-    wanted = sum(len(c["questions"]) for f in history.glob("*/knockout.json") for c in json.loads(f.read_text(encoding="utf-8")).values())
-    if not both:
-        return {}
-    cases = [{"arm": r["arm"], "question": (r["world"], k[2]), "stated": correct(main[k]), "outdated": correct(one[k]), "neither": correct(r), "raw": correct(raw[r["world"], k[1], k[2]]),
-              "silent": 100.0 * r["verdict"]["false_abstain"]} for k, r in both.items()]
-    share = lambda some: {"n": len(some)} | {k: float(np.mean([c[k] for c in some])) for k in ("stated", "outdated", "neither", "raw", "silent")}
-    return {"missing": wanted - len(cases), "questions": len({c["question"] for c in cases}), **share(cases), "gain": question_interval(cases, "neither", "outdated", draws),
-            "neither_vs_raw": question_interval(cases, "neither", "raw", draws), "arms": {a: share([c for c in cases if c["arm"] == a]) for a in CURATED if any(c["arm"] == a for c in cases)}}
+    def lost(before: dict, now: dict) -> Counter:  # other facts on the deleted lines
+        names = defaultdict(set)
+        for (run, _, qid), r in changed.items():
+            names[run, f"cp-{r['week']:02d}"].add(facts[r["world"], qid])
+        return Counter("kept" if now[run][tag]["statements"][k] == "stated" else "lost" for run in now for tag in now[run] for k, v in before[run][tag]["statements"].items()
+                       if v == "stated" and k not in names[run, tag])
+
+    by_arm = lambda some, *more: {a: share([c for c in some if c["arm"] == a], *more) for a in CURATED if any(c["arm"] == a for c in some)}
+    difference = lambda some, plus, minus: question_interval(some, plus, minus, draws)
+    out = {"questions": len({c["question"] for c in cases}), "worlds": len({c["question"][0] for c in cases}), "raw_per_question": float(np.mean(list({c["question"]: c["raw"] for c in cases}.values()))),
+           "missing": wanted(root) - len(cases), **share(cases), "other_facts": lost({run: s["checkpoints"] for run, s in built.items()}, after[root]), "wrong": wrong,
+           "opened": share([c for c in cases if c["opened_deleted"]]), "not_opened": share([c for c in cases if not c["opened_deleted"]]), "changed_before": share([c for c in cases if c["changed"]]),
+           "first_value": share([c for c in cases if not c["changed"]]), "loss": difference(cases, "stated", "deleted"), "deleted_vs_raw": difference(cases, "deleted", "raw"),
+           "second_judge_loss": difference(cases, "second_stated", "second_deleted"), "arms": by_arm(cases)}
+    again_asked = [c for c in cases if "neither" in c]
+    if again_asked:
+        split = {name: [c for c in again_asked if c["left"] == left] for name, left in (("left", True), ("none_left", False))}
+        out["history"] = {"questions": len({c["question"] for c in again_asked}), "missing": wanted(second_root) - len(again_asked), **share(again_asked, "neither"), "other_facts": lost(after[root], after[second_root]),
+                          "gain": difference(again_asked, "neither", "deleted"), "neither_vs_raw": difference(again_asked, "neither", "raw"), "second_judge_gain": difference(again_asked, "second_neither", "second_deleted"),
+                          "still_there": sum(not c["gone"] for c in again_asked)} | {
+                          name: share(some, "neither") | {"questions": len({c["question"] for c in some}), "gain": difference(some, "neither", "deleted"), "arms": by_arm(some, "neither")} for name, some in split.items()}
+    return out
 
 
 def codenames(rows, built: dict, corpora: Path) -> dict:
@@ -546,14 +548,13 @@ def main():
     plan = json.loads(args.plan.read_text(encoding="utf-8"))
     rows, missing = planned(everything, plan, args.corpora)
     followed, missing_follow_up = planned(everything, plan, args.corpora, follow_up=True)
-    result = {"answers": len(rows), "answers_by_reader": Counter(r["agent"] for r in rows), "missing": missing | {f"{k} (follow-up)": n for k, n in missing_follow_up.items()}, "follow_up_answers": len(followed), "part_a": part_a(rows), "part_b": part_b(rows, agents=TESTED), "part_b_week_12": None, "both_agents": beside(rows), "third_reader": third_reader(rows), "controls": controls(rows), "size": size_curve(rows), "judges": judges(rows), "stores": stores(args.runs)}
+    result = {"answers": len(rows), "answers_by_reader": Counter(r["agent"] for r in rows), "missing": missing | {f"{k} (follow-up)": n for k, n in missing_follow_up.items()}, "follow_up_answers": len(followed), "part_a": part_a(rows), "part_b": part_b(rows, agents=TESTED), "part_b_week_12": None, "both_agents": beside(rows), "third_reader": third_reader(rows), "controls": controls(rows), "size": size_curve(rows), "judges": judges([*rows, *followed, *load(args.knockout), *load(args.knockout.with_name(args.knockout.name + "-history"))]), "stores": stores(args.runs)}
     if result["part_b"].get("unfinished"):  # fifth amendment: the same tests on weeks 4 and 12, with every arm that got there
         result["part_b_week_12"] = part_b([r for r in rows if r["week"] <= 12], agents=TESTED)
     if "arms" in result["part_b"]:
         result["packages"] = packages(result["stores"], result["part_b"], rows)
     result["asked_facts"] = asked_facts(rows, result["stores"], args.corpora)
     result["taken_out"] = taken_out(rows, result["stores"], args.corpora, args.knockout)
-    result["history_taken_out"] = history_taken_out(rows, args.knockout, args.knockout.with_name(args.knockout.name + "-history"))
     result["codenames"] = codenames(rows, result["stores"], args.corpora)
     result["told"] = told(result["stores"]) | {"answers": told_answers(rows + followed)}
     # The same tests with the verdicts of the other judge; an answer that it has not graded keeps the first verdict.

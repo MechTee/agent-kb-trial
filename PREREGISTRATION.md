@@ -260,3 +260,8 @@ the data and listed 18 points. The planned tests stay as they are; what follows 
     about a value that has changed before are asked. Outcome: right answers without both values minus right answers without the current value only, on the same questions, with an
     interval from resampling the questions. If the earlier value misleads, this difference is positive.
 34. Also not planned: the interval for the changed stores against the raw files in item 30, and what the wrong answers name instead.
+
+**25 December 2026, 07:15.** After all answers. A fifth review by the same model asked whether item 33 measures the outdated value or only a second deletion.
+
+35. So the cases of item 33 are split by whether the store still stated an outdated value after the first cut (same text search as in item 23). This split, the comparison of item 33 with the raw files,
+    and the loss of the ICM workspace without documents over one and the same access were not planned.

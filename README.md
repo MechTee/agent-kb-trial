@@ -23,7 +23,7 @@ arm, 21,000 words); its numbers come from the analysis at commit `5fb60e8`.
 |---|---|
 | Does the form matter? | Hardly. Five layouts with the same correct facts are answered 98.1 to 99.5% right, and all pairs are equivalent within ±5 points. Pages cost 1.52 times as much per question as a table. |
 | Does it pay to let an agent curate? | Not surely. With Luna the six packages together gain +4.0 [−2.3, +10.3] points over the raw files. The one with the highest mean, a file of notes, is at +13.5, the one with the lowest, obsidian-wiki, at −13.1, perfect pages at +23.4. |
-| When does a store help? | Where it states the fact that is asked for: 86% right, against 74% with the raw files on the same questions. When these facts are deleted from the stores of two companies, 87% become 58%, below the 84% of the raw files. Where a fact had changed before, deleting the outdated value as well brings +15.8 [+5.3, +26.2] points: an outdated note is worse than none. |
+| When does a store help? | Where it states the fact that is asked for: 86% right, against 74% with the raw files on the same questions. When these facts are deleted from the stores of two companies, 87% become 58%, below the 84% of the raw files. Where an outdated value was left, deleting it as well raises 27% to 57%: an outdated note is worse than none. |
 | What makes a store fuller? | One sentence that names what to record: +9.6 [+4.9, +14.4] points of all current facts in four packages (exploratory). After four weeks no gain in the answers is visible: +0.2 [−5.8, +6.2]. |
 
 Two of the six packages are designs of this project, the companies are synthetic and both agents are small models. The paper lists the

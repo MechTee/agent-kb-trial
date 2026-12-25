@@ -70,20 +70,20 @@ We searched every store for the facts that hold at each checkpoint (@fig-content
 #let last(a) = P.at(a + " luna").states.cp-26
 #let share(a, k) = n0(100 * last(a).at(k))
 #let K = R.taken_out
-#let H = R.history_taken_out
+#let H = K.history
 #let short = ("M1", "T1", "W1", "I1")
 #let gap(a) = K.arms.at(a).raw - K.arms.at(a).deleted
 #let flip(c) = (estimate: -c.estimate, low: -c.high, high: -c.low)
 #let sure(a) = n0(100 * last(a).corrected)
 #let sures = ("T1", "W1", "W2", "O1").map(a => int(sure(a))).sorted()
-*Facts never get in.* After 26 weeks Luna's memory file states #share("M1", "stated")% of all current facts and its ICM workspace #share("I1", "stated")%, the other four packages between #n0(100 * calc.min(..("T1", "W1", "W2", "O1").map(a => last(a).stated)))
+*Facts are missing.* After 26 weeks Luna's memory file states #share("M1", "stated")% of all current facts and its ICM workspace #share("I1", "stated")%, the other four packages between #n0(100 * calc.min(..("T1", "W1", "W2", "O1").map(a => last(a).stated)))
 and #n0(100 * calc.max(..("T1", "W1", "W2", "O1").map(a => last(a).stated)))%. The temporal fact store states an outdated value for another #share("T1", "stale")%. The gap is widest for tasks and promises.
 
 *Facts are filed under a second name.* Every project has a codename. In three of the four worlds Luna's ICM workspace held a second record for each of the twelve projects by week 12, under the codename and without the name of the project. A
 reader who asks about the codename usually opens that record and misses the other. The answers show it (weeks 12 and 26, not planned). For projects with two records Luna answers #n0(R.codenames.second_record_codename.right)% of the questions right that use the codename (raw files: #n0(R.codenames.second_record_codename.raw)%), but #n0(R.codenames.second_record_name.right)% of those that use the name (raw files: #n0(R.codenames.second_record_name.raw)%).
 For projects with one record it is #n0(R.codenames.one_record_codename.right) and #n0(R.codenames.one_record_name.right)% (raw files: #n0(R.codenames.one_record_codename.raw) and #n0(R.codenames.one_record_name.raw)%). The logs agree: where Luna opened only the record under the codename, #n0(R.codenames.opened.only_the_other.right)% of the #R.codenames.opened.only_the_other.n answers are right, and where it opened the other one, alone or as well, #n0(R.codenames.opened.the_right_one.right)% of #R.codenames.opened.the_right_one.n. So the workspace could state #n0(100 * P.at("I1 luna").states.cp-12.stated)% of the facts at week 12 and still be answered no better than the raw files. No store that Haiku built had second records of this kind.
 
-*Readers stop checking.* Every arm keeps the documents, but the query skill of obsidian-wiki tells the reader to answer from the wiki. With it, Luna opened an original for #share("W1", "opened")% of the questions of week 26, against #share("O1", "opened")% with the OKF bundle, #share("T1", "opened")% with the temporal fact store and #share("M1", "opened")%
+*Readers stop checking.* Every arm keeps the documents, but the query skill of obsidian-wiki tells the reader to answer from the wiki. With it, Luna opened an original (a tool call names its file) for #share("W1", "opened")% of the questions of week 26, against #share("O1", "opened")% with the OKF bundle, #share("T1", "opened")% with the temporal fact store and #share("M1", "opened")%
 with the memory file. At that time its wiki stated the current value of #share("W1", "stated")% of the facts, an outdated value of another #share("W1", "stale")% and nothing of the rest. Over all three checkpoints #n0(B.arms.W1.false_abstentions.all)% of its answers with this package were false abstentions, against #n0(B.arms.R0.false_abstentions.all)% with the raw files.
 
 #let F = R.asked_facts
@@ -101,13 +101,15 @@ The search is not perfect. We read 26 of the answers for which it had not found 
 
 *Taking the facts out.* We therefore turned the question into an experiment. From the stores of #K.worlds worlds we deleted every line that states one of the current values asked for at that checkpoint, left the documents in place, and put the same questions again (@fig-deleted): #K.questions questions, each to every package that had stated the value, #K.n answers in all. The cut took #K.other_facts.lost of #thousands(K.other_facts.lost + K.other_facts.kept) other facts with it. With the unchanged stores
 #n0(K.stated)% of the answers had been right, with the changed ones #n0(K.deleted)% are: a loss of #n1(K.loss.estimate) points [#n1(K.loss.low), #n1(K.loss.high)]. With the raw files alone #n0(K.raw)% of the same cases are right (#n0(K.raw_per_question)% if each question counts once). So these stores did worse than no store, by #n1(-K.deleted_vs_raw.estimate) points [#n1(-K.deleted_vs_raw.high), #n1(-K.deleted_vs_raw.low)]. Both intervals resample the questions and describe these stores, and the second was not registered.
-The second judge agrees with all #K.second_judge.n verdicts. Asking an unchanged store twice brings no such loss (@sec-controls).
+With the verdicts of the second judge the loss is #n1(K.second_judge_loss.estimate) points, too. Asking an unchanged store twice brings no such loss (@sec-controls).
 
 With the changed stores Luna turned to the documents more often, for #n0(K.opened_deleted)% of the questions instead of #n0(K.opened_stated)%. Where it did, #n0(K.opened.deleted)% of the answers are right (raw files: #n0(K.opened.raw)%), where it did not, #n0(K.not_opened.deleted)% (raw files: #n0(K.not_opened.raw)%). With the OKF bundle (#n0(K.arms.O1.opened_deleted)%) and the agent-first wiki (#n0(K.arms.W2.opened_deleted)%) it opened an original almost every time, and with these two it was right about as often as with the raw files.
 With the other four it ended #n0(calc.min(..short.map(gap))) to #n0(calc.max(..short.map(gap))) points below them.
 
-*Outdated values.* Of the #K.wrong.values().sum() wrong answers with the changed stores #K.wrong.earlier_value name a value that had held earlier, #K.wrong.not_recorded say that the fact is not recorded, and #K.wrong.other name something else. The cut had left earlier values in place, which is what a store looks like after a missed update. To see whether they mislead, we deleted them as well and asked again; this test was registered before its first answer. For the #H.n cases whose value had changed before,
-#n0(H.stated)% of the answers are right with the unchanged stores, #n0(H.outdated)% when only the current value is missing, and #n0(H.neither)% when the earlier ones are missing, too. Taking the outdated value away is thus worth #ci(H.gain) points. In these stores an outdated note is worse than none. But even without it they stay #n1(-H.neither_vs_raw.estimate) points [#n1(-H.neither_vs_raw.high), #n1(-H.neither_vs_raw.low)] behind the raw files, which reach #n0(H.raw)% here.
+*Outdated values.* Of the #K.wrong.values().sum() wrong answers with the changed stores #K.wrong.earlier_value name a value that had held earlier, #K.wrong.not_recorded say that the fact is not recorded, and #K.wrong.other name something else. The cut had left earlier values in place, which is what a store looks like after a missed update. To see whether they mislead, we deleted them as well and asked again the #H.n questions whose value had changed before; this test was registered before its first answer. After the first cut #n0(H.deleted)% of these answers are right, after the second #n0(H.neither)%, a gain of #ci(H.gain) points.
+
+The gain comes from where it should. In #H.left.n of the #H.n cases the store still stated an outdated value after the first cut, and in #n0(H.left.repeats)% of these Luna's answer was an earlier value. There accuracy rises from #n0(H.left.deleted) to #n0(H.left.neither)% (#ci(H.left.gain) points), and it rises with each of the six packages. In the other #H.none_left.n cases there was nothing outdated to take away. There it falls from #n0(H.none_left.deleted) to #n0(H.none_left.neither)%: the second cut took another #H.other_facts.lost facts with it and does not help by itself. This split was not registered.
+In these stores an outdated note is thus worse than none. But even without it Luna stays #n1(-H.neither_vs_raw.estimate) points [#n1(-H.neither_vs_raw.high), #n1(-H.neither_vs_raw.low)] behind the raw files on these questions (not registered either).
 
 #let alone = B.curated_only.arms
 #let lost(a) = alone.at(a).store_and_raw - alone.at(a).store_only
