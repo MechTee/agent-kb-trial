@@ -12,13 +12,15 @@ from __future__ import annotations
 import gzip
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import zlib
 from collections import Counter, defaultdict
+from contextlib import closing
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from . import layouts, lexicon, questions
 from .runner import load_arm, snapshot
@@ -37,45 +39,88 @@ def curated_files(store: Path, arm: Dict) -> List[Path]:
             and not (rel := p.relative_to(store).as_posix()).startswith(skip + (".",)) and "/." not in rel]
 
 
+def _facts(store: Path) -> List[Dict]:
+    """The rows of a fact store that hold now."""
+    out = subprocess.run([sys.executable, "_tools/facts.py", "export"], cwd=store, capture_output=True, text=True).stdout
+    return [row for row in map(json.loads, out.splitlines()) if not row["invalid_at"]]
+
+
+def _sentence(row: Dict) -> str:
+    return f"{row['source']} {row['relation'].replace('_', ' ')} {row['target']} {row['fact']}"
+
+
+def _in_context(p: Path, rel: str) -> Iterator[Tuple[str, str]]:
+    """(context, line) of a text file. The context is its name, its titles and the headings above the line."""
+    try:
+        text = p.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return
+    title = " ".join(re.findall(r"^(?:# |title: |aliases: )(.+)$", text, re.M)[:3])
+    page = f"{rel.replace('-', ' ').replace('_', ' ')} {title}".lower()
+    heads: Dict[int, str] = {}
+    for line in text.splitlines():
+        if m := re.match(r"(#{1,6}) (.+)", line):
+            heads = {k: v for k, v in heads.items() if k < len(m[1])} | {len(m[1]): m[2].lower()}
+        yield f"{page} {' '.join(heads.values())}", line
+
+
 def lines(store: Path, arm: Dict) -> Iterator[Tuple[str, str]]:
     """(context, line) in lower case for everything the curated layer says."""
     for p in curated_files(store, arm):
-        rel = p.relative_to(store).as_posix()
+        read = (("", _sentence(row)) for row in _facts(store)) if p.suffix == ".db" else _in_context(p, p.relative_to(store).as_posix())
+        yield from ((context, line.lower()) for context, line in read)
+
+
+def _states(page: Tuple[str, str], what: str, value: str, known: layouts.Known) -> Callable[[str, str], bool]:
+    """A test for one line in its context: does it give this value to this subject?"""
+    if item := re.match(r"(?:Action item|Commitment) ([AC]\d+)", what):
+        names, forms = [item[1].lower()], _STATE[value]
+    else:
+        names, forms = _names(page, known), [v.lower() for v in (value, *lexicon.aliases(value))]
+        if re.fullmatch(r"\d{4}-\d\d-\d\d", value):
+            forms += [lexicon.date(value, language).lower() for language in ("en", "de")]
+    words = _ROLE_WORDS.get(what)
+    return lambda context, line: (any(f in line for f in forms) and any(n in context or n in line for n in names)
+                                  and (not words or any(w in line or w in context for w in words)))
+
+
+def cut(store: Path, arm: Dict, facts: Iterable[Tuple], known: layouts.Known) -> int:
+    """Delete every line of the curated files that states one of these facts (page, what, value). Returns how many lines went."""
+    tests, n = [_states(*fact, known) for fact in facts], 0
+    hit = lambda context, line: any(states(context, line.lower()) for states in tests)
+    for p in curated_files(store, arm):
         if p.suffix == ".db":
-            out = subprocess.run([sys.executable, "_tools/facts.py", "export"], cwd=store, capture_output=True, text=True).stdout
-            for row in map(json.loads, out.splitlines()):
-                if not row["invalid_at"]:
-                    yield "", f"{row['source']} {row['relation'].replace('_', ' ')} {row['target']} {row['fact']}".lower()
+            gone = [(row["id"],) for row in _facts(store) if hit("", _sentence(row))]
+            with closing(sqlite3.connect(p)) as db, db:
+                db.executemany("DELETE FROM facts WHERE id = ?", gone)
+                db.execute("INSERT INTO words(words) VALUES ('rebuild')")
+            n += len(gone)
             continue
-        try:
-            text = p.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            continue
-        title = " ".join(re.findall(r"^(?:# |title: |aliases: )(.+)$", text, re.M)[:3])
-        page = f"{rel.replace('-', ' ').replace('_', ' ')} {title}".lower()
-        heads: Dict[int, str] = {}
-        for line in text.splitlines():
-            if m := re.match(r"(#{1,6}) (.+)", line):
-                heads = {k: v for k, v in heads.items() if k < len(m[1])} | {len(m[1]): m[2].lower()}
-            yield f"{page} {' '.join(heads.values())}", line.lower()
+        read = list(_in_context(p, p.relative_to(store).as_posix()))
+        kept = [line for context, line in read if not hit(context, line)]
+        if len(kept) < len(read):
+            p.write_text("\n".join(kept) + "\n", encoding="utf-8")
+            n += len(read) - len(kept)
+    return n
 
 
 def _slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
 
 
-def split(store: Path, arm: Dict, known: layouts.Known) -> int:
+def split(store: Path, arm: Dict, known: layouts.Known) -> List[str]:
     """Projects with a second page under their codename that does not say which project it is.
 
     A reader who looks up the codename opens that page and misses what the first one says.
     """
     pages = {_slug(p.stem): p for p in curated_files(store, arm) if p.suffix == ".md"}
-    n = 0
+    found = []
     for name, code in known.codes.items():
         if _slug(name) in pages and _slug(code) in pages:
             second = pages[_slug(code)].read_text(encoding="utf-8").lower()
-            n += name.lower() not in second and _slug(name) not in second
-    return n
+            if name.lower() not in second and _slug(name) not in second:
+                found.append(name)
+    return found
 
 
 def _label(page: Tuple[str, str], what: str) -> str:
@@ -109,17 +154,8 @@ def coverage(store: Path, arm: Dict, corpus: Path, week: int) -> Dict:
         by_statement[page, what].append(_value(value))
 
     def stated(page, what, value) -> bool:
-        item = re.match(r"(?:Action item|Commitment) ([AC]\d+)", what)
-        names = [item[1].lower()] if item else _names(page, known)
-        if item:
-            forms = _STATE[value]
-        else:
-            forms = [v.lower() for v in (value, *lexicon.aliases(value))]
-            if re.fullmatch(r"\d{4}-\d\d-\d\d", value):
-                forms += [lexicon.date(value, language).lower() for language in ("en", "de")]
-        words = _ROLE_WORDS.get(what)
-        return any(any(f in line for f in forms) and any(n in context or n in line for n in names)
-                   and (not words or any(w in line or w in context for w in words)) for context, line in said)
+        states = _states(page, what, value, known)
+        return any(states(context, line) for context, line in said)
 
     result: Dict[str, Counter] = defaultdict(Counter)
     each = {}

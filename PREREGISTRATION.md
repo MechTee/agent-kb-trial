@@ -242,3 +242,13 @@ the data and listed 18 points. The planned tests stay as they are; what follows 
 28. Questions that use a project's codename are compared with those that use its name, in stores with and without a second record under the codename, together with the record that
     the reader opened (`codenames`). Not planned.
 29. The analysis had drawn the sample of the oracle control from all question types and not from those that this control was asked, so half of its answers were left out. All 197 count now.
+
+**25 December 2026, 05:55.** The results of part B and of the follow-up were known. The same model had read the next draft and listed ten points. No answer to item 30 existed.
+
+30. The review called the comparison of stated and missing facts (items 23 and 27) an association and asked for matched stores with and without a fact. So facts are now taken out on
+    purpose (`kbtrial/knockout.py`). Stores: all six curated packages of Luna in b2 and b3, the two companies whose main answers came over the API key. From the curated files at weeks 4, 12
+    and 26 every line is deleted that states one of the current values that the main run was asked for and that the store states. The documents stay. Luna gets the same questions over
+    the same access. Outcome: right answers with the unchanged store of the main run minus right answers with the changed store, on the same questions, with an interval from resampling
+    the questions, so it describes these stores. The raw files on the same questions and each package are shown beside it, without tests.
+31. Correction to item 26: the 66 contradictions between rule and second judge belong to the whole study, not to part B alone.
+32. Codename questions (item 28) are now sorted by project and not by store, because in two of the six stores one of the twelve projects had no second record.

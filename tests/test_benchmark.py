@@ -112,6 +112,18 @@ class CorpusTest(unittest.TestCase):
                         self.assertIn(part, everything, (arm_id, what))
                 self.assertEqual(coverage.coverage(store, arm, self.small, 26)["all"]["stated"], 1.0, arm_id)
 
+    def test_a_fact_that_is_cut_is_gone_and_the_others_stay(self):
+        known = layouts.Known(self.small, 26)
+        page, what, value = [(p, w, coverage._value(v)) for p, w, v, *_ in known.rows if w == "Hosting"][-1]
+        for arm_id in ("L1", "L4", "L5"):  # pages, a table, a database
+            with tempfile.TemporaryDirectory() as tmp:
+                store, arm = Path(tmp) / "store", runner.load_arm(arm_id)
+                shutil.copytree(ROOT / "arms" / arm_id / "template", store)
+                layouts.write(arm["layout"], store, self.small, 26)
+                self.assertGreater(coverage.cut(store, arm, [(page, what, value)], known), 0)
+                after = coverage.coverage(store, arm, self.small, 26)["statements"]
+                self.assertEqual([k for k, v in after.items() if v != "stated"], [coverage._label(page, what)], arm_id)
+
     def test_a_question_about_one_current_value_finds_its_statement(self):
         known, seen = {week: layouts.Known(self.small, week) for week in (4, 12, 26)}, 0
         for q in questions.load(self.small / "questions.jsonl"):
@@ -140,12 +152,12 @@ class CorpusTest(unittest.TestCase):
             store = Path(tmp)
             (store / "projects").mkdir()
             (store / "projects" / f"{slug(name)}.md").write_text(f"# {name}\n- Owner: Ada Berg\n")
-            self.assertEqual(coverage.split(store, arm, known), 0)
+            self.assertEqual(coverage.split(store, arm, known), [])
             second = store / "projects" / f"{slug(code)}.md"
             second.write_text(f"# {code}\n- Go-live: 2026-05-01\n")
-            self.assertEqual(coverage.split(store, arm, known), 1)
+            self.assertEqual(coverage.split(store, arm, known), [name])
             second.write_text(f"# {code}\n- See [{name}]({slug(name)}.md)\n")
-            self.assertEqual(coverage.split(store, arm, known), 0)
+            self.assertEqual(coverage.split(store, arm, known), [])
 
     def test_a_reader_opened_an_original_only_if_a_call_names_it(self):
         path = "_raw/_archived/week-01/2026-01-05-S0001-doc.md"

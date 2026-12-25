@@ -270,7 +270,7 @@ def packages(built: dict, part: dict, rows: list) -> dict:
                           for ids in [asked.get((n, reader, tag))] if ids]
                 if len(there) >= 3:
                     states[tag] = {k: float(np.mean([c["all"][k] for c in there])) for k in ("stated", "stale", "missing")} \
-                        | {k: float(np.mean([c[k] for c in there])) for k in ("words", "files")} | {"split": [c["split"] for c in there], "stores": len(there), "opened": float(np.mean(opened)) if opened else None,
+                        | {k: float(np.mean([c[k] for c in there])) for k in ("words", "files")} | {"split": [len(c["split"]) for c in there], "stores": len(there), "opened": float(np.mean(opened)) if opened else None,
                                                                                                  "decoys": float(np.mean([c["decoys"]["found"] / c["decoys"]["n"] for c in there]))}
             row = out[f"{arm} {agent}"] = {"weeks": weeks, "cost_per_week": sum(s["cost"] for s in mine) / weeks, "turns": sum(s["turns"] for s in mine) / weeks,
                                            "unfinished_weeks": sum(s["unfinished_weeks"] for s in mine), "states": states}
@@ -402,11 +402,43 @@ def asked_facts(rows, built: dict, corpora: Path) -> dict:
             "gain_by_world": y.tolist(), "difference": stats.contrast(y, [-1, 1])}
 
 
+def taken_out(rows, built: dict, root: Path, draws: int = 4000) -> dict:
+    """The same questions to the same stores, once as they were and once without the facts that are asked for (item 30). The interval resamples questions."""
+    main = {(r["run"], r["reader"], r["qid"]): r for r in rows if r["condition"] == "tools"}
+    raw = {(r["world"], r["reader"], r["qid"]): r for r in rows if r["condition"] == "tools" and r["arm"] == "R0"}
+    changed = {(r["run"], r["reader"], r["qid"]): r for r in load(root)}
+    wanted = {(f.parent.name, qid) for f in root.glob("*/knockout.json") for c in json.loads(f.read_text(encoding="utf-8")).values() for qid in c["questions"]}
+    if not changed:
+        return {}
+    cases = []
+    for (run, reader, qid), r in changed.items():
+        tag, stores = f"cp-{r['week']:02d}", json.loads((root / run / "stores.json").read_text(encoding="utf-8"))
+        cases.append({"arm": r["arm"], "question": (r["world"], qid), "stated": correct(main[run, reader, qid]), "deleted": correct(r), "raw": correct(raw[r["world"], reader, qid]),
+                      "opened_stated": 100.0 * (qid in built[run]["checkpoints"][tag]["read"][reader]["originals"]), "opened_deleted": 100.0 * (qid in stores[tag]["read"][reader]["originals"])})
+    share = lambda some: {"n": len(some)} | {k: float(np.mean([c[k] for c in some])) for k in ("stated", "deleted", "raw", "opened_stated", "opened_deleted")}
+    names = sorted({c["question"] for c in cases})
+    rng = np.random.default_rng(1)
+    strata = [np.array([i for i, q in enumerate(names) if q[0] == w]) for w in sorted({q[0] for q in names})]
+    picks = [np.concatenate([rng.choice(s, len(s)) for s in strata]) for _ in range(draws)]
+
+    def difference(plus, minus):
+        total, n = np.zeros(len(names)), np.zeros(len(names))
+        for c in cases:
+            total[names.index(c["question"])] += c[plus] - c[minus]
+            n[names.index(c["question"])] += 1
+        low, high = np.percentile([total[i].sum() / n[i].sum() for i in picks], [2.5, 97.5])
+        return {"estimate": float(total.sum() / n.sum()), "low": float(low), "high": float(high)}
+
+    return {"questions": len(names), "worlds": len(strata), "missing": len(wanted) - len(cases), **share(cases), "loss": difference("stated", "deleted"), "deleted_vs_raw": difference("deleted", "raw"),
+            "arms": {a: share([c for c in cases if c["arm"] == a]) for a in CURATED if any(c["arm"] == a for c in cases)}}
+
+
 def codenames(rows, built: dict, corpora: Path) -> dict:
     """Exploratory: questions that name a project by its codename or by its name, for stores with and without second records under the codename.
 
     I1 built them for nearly every project in three worlds; elsewhere they are rare. Weeks 12 and 26, all documents at hand, beside the raw
-    files on the same questions. `opened` says which record the reader opened when it was asked by codename in such a store.
+    files on the same questions, which name one project. `opened` says which record the reader opened when asked by the codename of a project
+    that has two.
     """
     cells = {(r["world"], r["arm"], r["qid"]): r for r in rows if r["condition"] == "tools" and r["agent"] in TESTED and r["arm"] in ("R0", "I1") and r["week"] > 4}
     found, opened = defaultdict(list), defaultdict(list)
@@ -414,12 +446,14 @@ def codenames(rows, built: dict, corpora: Path) -> dict:
         codes = layouts.Known(corpora / world, 26).codes
         for q in questions.load(corpora / world / "questions.jsonl"):
             r, raw = cells.get((world, "I1", q.id)), cells.get((world, "R0", q.id))
-            by_code, by_name = (any(re.search(rf"\b{re.escape(n)}\b", q.text) for n in names) for names in (codes.values(), codes))
-            if r and raw and by_code != by_name:
+            says = lambda word: re.search(rf"\b{re.escape(word)}\b", q.text)
+            by_code, by_name = [name for name, code in codes.items() if says(code)], [name for name in codes if says(name)]
+            if r and raw and len(by_code + by_name) == 1:
                 store = built[f"{world}-I1-{r['builder']}"]["checkpoints"][f"cp-{q.checkpoint:02d}"]
-                found["second_records" if store["split"] else "one_record", "codename" if by_code else "name"].append((correct(r), correct(raw)))
+                second = (by_code + by_name)[0] in store["split"]
+                found["second_record" if second else "one_record", "codename" if by_code else "name"].append((correct(r), correct(raw)))
                 code, name = store["read"][r["reader"]].get("records", {}).get(q.id, (False, False))
-                if by_code and (code or name):
+                if by_code and second and (code or name):
                     opened["the_right_one" if name else "only_the_other"].append(correct(r))
     return {f"{store}_{name}": dict(zip(("right", "raw"), np.mean(v, axis=0).tolist())) | {"n": len(v)} for (store, name), v in sorted(found.items())} \
         | {"opened": {k: {"n": len(v), "right": float(np.mean(v))} for k, v in sorted(opened.items())}}
@@ -447,6 +481,7 @@ def main():
     ap.add_argument("--out", type=Path, default=Path(__file__).with_name("results.json"))
     ap.add_argument("--plan", type=Path, default=ROOT / "benchmark" / "plan.json")
     ap.add_argument("--corpora", type=Path, default=ROOT / "corpus")
+    ap.add_argument("--knockout", type=Path, default=ROOT / "runs" / "knockout")
     args = ap.parse_args()
     everything = load(args.runs)
     plan = json.loads(args.plan.read_text(encoding="utf-8"))
@@ -458,6 +493,7 @@ def main():
     if "arms" in result["part_b"]:
         result["packages"] = packages(result["stores"], result["part_b"], rows)
     result["asked_facts"] = asked_facts(rows, result["stores"], args.corpora)
+    result["taken_out"] = taken_out(rows, result["stores"], args.knockout)
     result["codenames"] = codenames(rows, result["stores"], args.corpora)
     result["told"] = told(result["stores"]) | {"answers": told_answers(rows + followed)}
     # The same tests with the verdicts of the other judge; an answer that it has not graded keeps the first verdict.
