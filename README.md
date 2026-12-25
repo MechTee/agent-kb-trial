@@ -40,7 +40,8 @@ site/                 Astro site, deployed to GitHub Pages from main
 
 Arms of part B: `R0` raw files, `R2` BM25 search, `C1` contextual search, `M1` memory file, `T1` temporal fact store, `W1`
 obsidian-wiki, `W2` agent-first wiki, `O1` OKF bundle, `I1` ICM workspace, `L1` perfect pages. Part A: `L1` to `L5`. `R1` (qmd)
-and `X0` (a store that is no longer updated, a control) are not part of the study.
+and `X0` (a store that is no longer updated, a control) are not part of the study. `T1n`, `W1n`, `W2n`, `O1n` and `M1g` are
+variants for one follow-up experiment: the same arm with, or `M1` without, the sentence that names what to record.
 
 ## Reproduce the study
 

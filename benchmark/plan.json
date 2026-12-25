@@ -29,6 +29,7 @@
   {"agent": "luna", "reader": "luna-api", "corpora": ["b3-M"], "arms": ["M1", "T1", "W1", "W2", "O1", "I1"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 20},
   {"agent": "luna", "reader": "luna-sub", "corpora": ["b4-M"], "arms": ["M1", "T1", "W1", "W2", "O1", "I1"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 20},
   {"agent": "luna", "reader": "luna-sub", "corpora": ["b5-M"], "arms": ["M1", "T1", "W1", "W2", "O1", "I1"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 20},
+  {"agent": "luna", "corpora": ["b2-M", "b3-M", "b4-M", "b5-M"], "arms": ["T1n", "W1n", "W2n", "O1n", "M1g"], "weeks": 4, "conditions": [], "checkpoints": [4]},
   {"agent": "haiku", "reader": "hydrogen", "corpora": ["f21-S", "f22-S"], "arms": ["L1", "L2", "L3", "L4", "L5"], "conditions": ["curated-only"], "checkpoints": [4, 12, 26], "questions_per_checkpoint": 20}
  ]
 }

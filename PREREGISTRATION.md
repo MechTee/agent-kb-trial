@@ -208,3 +208,9 @@ listed below.
     its own questions, which would have shown chance more than size. No question of the size curve had been asked yet.
 18. Power of the design that remains (one agent, 108 questions per company, `analysis/simulate.py`): a difference of 8 points of the six packages together is found
     in 88 to 99% of simulated studies, one of 5 points in 46 to 73%. For a single arm it is 30 to 59% and 10 to 19%.
+19. A follow-up experiment, designed at 03:20 after a look at what the stores contain and therefore exploratory. With Luna, stores differ most in tasks and promises.
+    M1 and I1 keep nearly all of them, and these are the two whose instructions (written by us) name such facts; the other four say how to file, not what. So T1, W1, W2 and
+    O1 are built again with one more sentence, the one that M1 has ("Record what a reader will ask for later: decisions, who is responsible for what, dates, tasks and promises
+    with their state, facts about projects, clients and people."), and M1 without its list. Agent Luna, companies b2 to b5, four weeks, one build each. Outcome: the share of the
+    current facts that the store states after week 4, against the store of the main runs in the same company, for all facts and for tasks and promises. No questions are asked.
+    These variants (`T1n`, `W1n`, `W2n`, `O1n`, `M1g`) enter no other result.

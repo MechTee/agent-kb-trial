@@ -1,0 +1,5 @@
+{
+  "name": "W2 Agent-first layout, told what to record",
+  "variant_of": "W2",
+  "ingest_instruction": "Record what a reader will ask for later: decisions, who is responsible for what, dates, tasks and promises with their state, facts about projects, clients and people."
+}

@@ -28,6 +28,8 @@ ROOT = Path(__file__).resolve().parent.parent
 def load_arm(arm: str) -> Dict[str, Any]:
     d = ROOT / "arms" / arm
     cfg = json.loads((d / "arm.json").read_text(encoding="utf-8"))
+    if "variant_of" in cfg:  # the same store with another instruction for the ingest
+        return {**load_arm(cfg["variant_of"]), **cfg, "id": arm}
     cfg["dir"] = d
     cfg["id"] = arm
     return cfg
