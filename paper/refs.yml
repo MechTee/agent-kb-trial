@@ -1,0 +1,189 @@
+locomo:
+  type: article
+  title: Evaluating Very Long-Term Conversational Memory of LLM Agents
+  author: ["Maharana, Adyasha", "Lee, Dong-Ho", "Tulyakov, Sergey", "Bansal, Mohit", "Barbieri, Francesco", "Fang, Yuwei"]
+  date: 2024
+  serial-number: { arxiv: "2402.17753" }
+  url: https://arxiv.org/abs/2402.17753
+longmemeval:
+  type: article
+  title: "LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory"
+  author: ["Wu, Di", "Wang, Hongwei", "Yu, Wenhao", "Zhang, Yuwei", "Chang, Kai-Wei", "Yu, Dong"]
+  date: 2024
+  serial-number: { arxiv: "2410.10813" }
+  url: https://arxiv.org/abs/2410.10813
+longmemeval2:
+  type: article
+  title: "LongMemEval-V2: Evaluating Long-Term Agent Memory Toward Experienced Colleagues"
+  author: ["Wu, Di", "Ji, Zixiang", "Kawatkar, Asmi", "others"]
+  date: 2026
+  serial-number: { arxiv: "2605.12493" }
+  url: https://arxiv.org/abs/2605.12493
+memoryagentbench:
+  type: article
+  title: Evaluating Memory in LLM Agents via Incremental Multi-Turn Interactions
+  author: ["Hu, Yuanzhe", "Wang, Yu", "McAuley, Julian"]
+  date: 2025
+  serial-number: { arxiv: "2507.05257" }
+  url: https://arxiv.org/abs/2507.05257
+beam:
+  type: article
+  title: "Beyond a Million Tokens: Benchmarking and Enhancing Long-Term Memory in LLMs"
+  author: ["Tavakoli, Mohammad", "Salemi, Alireza", "Ye, Carrie", "others"]
+  date: 2025
+  serial-number: { arxiv: "2510.27246" }
+  url: https://arxiv.org/abs/2510.27246
+penfield:
+  type: web
+  title: "We audited LoCoMo: 6.4% of the answer key is wrong and the judge accepts up to 63% of intentionally wrong answers"
+  author: Penfield Labs
+  date: 2026-04-08
+  url: https://github.com/dial481/locomo-audit
+zep:
+  type: article
+  title: "Zep: A Temporal Knowledge Graph Architecture for Agent Memory"
+  author: ["Rasmussen, Preston", "Paliychuk, Pavlo", "Beauvais, Travis", "Ryan, Jack", "Chalef, Daniel"]
+  date: 2025
+  serial-number: { arxiv: "2501.13956" }
+  url: https://arxiv.org/abs/2501.13956
+amem:
+  type: article
+  title: "A-MEM: Agentic Memory for LLM Agents"
+  author: ["Xu, Wujiang", "Liang, Zujie", "Mei, Kai", "Gao, Hang", "Tan, Juntao", "Zhang, Yongfeng"]
+  date: 2025
+  serial-number: { arxiv: "2502.12110" }
+  url: https://arxiv.org/abs/2502.12110
+mem0:
+  type: article
+  title: "Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory"
+  author: ["Chhikara, Prateek", "Khant, Dev", "Aryan, Saket", "Singh, Taranjeet", "Yadav, Deshraj"]
+  date: 2025
+  serial-number: { arxiv: "2504.19413" }
+  url: https://arxiv.org/abs/2504.19413
+hipporag:
+  type: article
+  title: "From RAG to Memory: Non-Parametric Continual Learning for Large Language Models"
+  author: ["Jiménez Gutiérrez, Bernal", "Shu, Yiheng", "Qi, Weijian", "Zhou, Sizhe", "Su, Yu"]
+  date: 2025
+  serial-number: { arxiv: "2502.14802" }
+  url: https://arxiv.org/abs/2502.14802
+ace:
+  type: article
+  title: "Agentic Context Engineering: Evolving Contexts for Self-Improving Language Models"
+  author: ["Zhang, Qizheng", "Hu, Changran", "Upasani, Shubhangi", "others"]
+  date: 2025
+  serial-number: { arxiv: "2510.04618" }
+  url: https://arxiv.org/abs/2510.04618
+icm:
+  type: article
+  title: "Interpretable Context Methodology: Folder Structure as Agentic Architecture"
+  author: ["Van Clief, Jake", "McDermott, David"]
+  date: 2026
+  serial-number: { arxiv: "2603.16021" }
+  url: https://arxiv.org/abs/2603.16021
+okf:
+  type: web
+  title: "Open Knowledge Format"
+  author: open-knowledge-format
+  date: 2026
+  url: https://github.com/open-knowledge-format/open-knowledge-format
+owiki:
+  type: web
+  title: "obsidian-wiki, version 2026.12.5"
+  author: Ar9av
+  date: 2026
+  url: https://pypi.org/project/obsidian-wiki
+karpathy:
+  type: web
+  title: LLM Wiki
+  author: ["Karpathy, Andrej"]
+  date: 2026-04-04
+  url: https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f
+contextual:
+  type: web
+  title: Introducing Contextual Retrieval
+  author: Anthropic
+  date: 2024-09-19
+  url: https://www.anthropic.com/research/contextual-retrieval
+letta:
+  type: web
+  title: "Benchmarking AI Agent Memory: Is a Filesystem All You Need?"
+  author: Letta
+  date: 2025-08-12
+  url: https://www.letta.com/blog/benchmarking-ai-agent-memory/
+grep:
+  type: article
+  title: Is Grep All You Need? How Agent Harnesses Reshape Agentic Search
+  author: ["Sen, Sahil", "Kasturi, Akhil", "Lumer, Elias", "others"]
+  date: 2026
+  serial-number: { arxiv: "2605.15184" }
+  url: https://arxiv.org/abs/2605.15184
+gitofthoughts:
+  type: article
+  title: "GitOfThoughts: Version-Controlled Reasoning and Agent Memory You Can Replay, Diff, and Merge"
+  author: ["Shekar, Pavan C", "H S, Abhishek", "Krishnan, Aswanth"]
+  date: 2026
+  serial-number: { arxiv: "2606.14470" }
+  url: https://arxiv.org/abs/2606.14470
+fsmemory:
+  type: article
+  title: "Filesystem-Based Memory for LLM Agents: Organization, Evolution, and Sustainability"
+  author: ["Zhou, Sizhe", "Yu, Sheldon", "Wei, Hui", "others"]
+  date: 2026
+  serial-number: { arxiv: "2607.26637" }
+  url: https://arxiv.org/abs/2607.26637
+cochran:
+  type: article
+  title: "Progressive Disclosure for LLM-Maintained Wiki Knowledge Bases: a Preregistered Ablation"
+  author: ["Cochran, Theodore O."]
+  date: 2026
+  serial-number: { arxiv: "2607.04576" }
+  url: https://arxiv.org/abs/2607.04576
+structmem:
+  type: article
+  title: Evaluating Memory Structure in LLM Agents
+  author: ["Shutova, Alina", "Olenina, Alexandra", "Vinogradov, Ivan", "Sinitsin, Anton"]
+  date: 2026
+  serial-number: { arxiv: "2602.11243" }
+  url: https://arxiv.org/abs/2602.11243
+judges:
+  type: article
+  title: Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena
+  author: ["Zheng, Lianmin", "Chiang, Wei-Lin", "Sheng, Ying", "others"]
+  date: 2023
+  serial-number: { arxiv: "2306.05685" }
+  url: https://arxiv.org/abs/2306.05685
+selfpreference:
+  type: article
+  title: Self-Preference Bias in LLM-as-a-Judge
+  author: ["Wataoka, Koki", "Takahashi, Tsubasa", "Ri, Ryokan"]
+  date: 2024
+  serial-number: { arxiv: "2410.21819" }
+  url: https://arxiv.org/abs/2410.21819
+power:
+  type: article
+  title: With Little Power Comes Great Responsibility
+  author: ["Card, Dallas", "Henderson, Peter", "Khandelwal, Urvashi", "others"]
+  date: 2020
+  url: https://aclanthology.org/2020.emnlp-main.745
+evalstats:
+  type: article
+  title: "How to Run Statistics over LLM Judges and Trust the Results: Calibrated Inference for Small-Sample AI Evaluation with evalstats"
+  author: ["Arawjo, Ian"]
+  date: 2026
+  serial-number: { arxiv: "2609.35815" }
+  url: https://arxiv.org/abs/2609.35815
+lost:
+  type: article
+  title: "Lost in the Middle: How Language Models Use Long Contexts"
+  author: ["Liu, Nelson F.", "Lin, Kevin", "Hewitt, John", "others"]
+  date: 2023
+  serial-number: { arxiv: "2307.03172" }
+  url: https://arxiv.org/abs/2307.03172
+nolima:
+  type: article
+  title: "NoLiMa: Long-Context Evaluation Beyond Literal Matching"
+  author: ["Modarressi, Ali", "Deilamsalehy, Hanieh", "Dernoncourt, Franck", "others"]
+  date: 2025
+  serial-number: { arxiv: "2502.05167" }
+  url: https://arxiv.org/abs/2502.05167
