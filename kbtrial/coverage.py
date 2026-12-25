@@ -117,6 +117,22 @@ def layers(trace: Path, store: Path, arm: Dict) -> Tuple[bool, bool]:
     return curated or "facts.py" in text or "search.py" in text, raw
 
 
+def opened(trace: Path, arm: Dict) -> bool:
+    """Did the reader open an original document, that is, name one in a tool call? Seeing its name in a result does not count."""
+    original = re.compile(rf"\b(?:{'|'.join(map(re.escape, arm['raw']))})/[\w./-]*S\d{{4}}")
+    with gzip.open(trace, "rt", encoding="utf-8") as f:
+        for line in f:
+            if '"tool_execution_start"' in line:  # Oh My Pi
+                calls = [json.loads(line).get("args")]
+            elif '"tool_use"' in line and '"assistant"' in line:  # Claude Code
+                calls = [c.get("input") for c in json.loads(line)["message"]["content"] if c.get("type") == "tool_use"]
+            else:
+                continue
+            if any(original.search(json.dumps(c)) for c in calls):
+                return True
+    return False
+
+
 def main() -> None:
     for run in map(Path, sys.argv[1:]):
         meta = json.loads((run / "run.json").read_text(encoding="utf-8"))

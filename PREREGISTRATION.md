@@ -214,3 +214,6 @@ listed below.
     with their state, facts about projects, clients and people."), and M1 without its list. Agent Luna, companies b2 to b5, four weeks, one build each. Outcome: the share of the
     current facts that the store states after week 4, against the store of the main runs in the same company, for all facts and for tasks and promises. No questions are asked.
     These variants (`T1n`, `W1n`, `W2n`, `O1n`, `M1g`) enter no other result.
+20. The follow-up experiment of item 19 gets a second outcome, decided at 03:55 after its first one was known: the stores with and without the sentence answer the same 36 questions
+    of week 4 as the arms of the main runs, with all documents available, over the API key in all four companies. In b4 and b5 the main runs used the subscription, so T1, W1, W2, O1
+    and M1 answer these questions there once more over the key. This also shows whether the way of access changes the answers. Exploratory, and no part of any other result.

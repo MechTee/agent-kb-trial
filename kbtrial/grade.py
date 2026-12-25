@@ -57,7 +57,7 @@ def measure(run: Path) -> None:
             if traces:
                 readers[folder.name] = traces
         entry = known.get(tag)
-        if entry and all(entry["read"].get(r, {}).get("n", 0) >= len(t) for r, t in readers.items()):
+        if entry and all(entry["read"].get(r, {}).get("n", 0) >= len(t) and "opened" in entry["read"][r] for r, t in readers.items()):
             continue
         with tempfile.TemporaryDirectory() as tmp:
             store = snapshot(run / "store", tag, Path(tmp) / "s")
@@ -65,7 +65,8 @@ def measure(run: Path) -> None:
             entry["read"] = {}
             for reader, traces in readers.items():
                 seen = [coverage.layers(t, store, arm) for t in traces]
-                entry["read"][reader] = {"n": len(seen), "curated": sum(c for c, _ in seen) / len(seen), "raw": sum(r for _, r in seen) / len(seen)}
+                entry["read"][reader] = {"n": len(seen), "curated": sum(c for c, _ in seen) / len(seen), "raw": sum(r for _, r in seen) / len(seen),
+                                         "opened": sum(coverage.opened(t, arm) for t in traces) / len(traces)}
     out.write_text(json.dumps(known, indent=1) + "\n", encoding="utf-8")
 
 

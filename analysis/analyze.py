@@ -50,7 +50,7 @@ def load(runs: Path) -> list:
         for j in lines(judged):
             a = answers[j["qid"]]
             use = a.get("usage") or {}
-            rows.append({"world": Path(meta["corpus"]).name, "arm": meta["arm"], "agent": READER.get(a["harness"], a["harness"]), "builder": meta["harness"],
+            rows.append({"world": Path(meta["corpus"]).name, "arm": meta["arm"], "agent": READER.get(a["harness"], a["harness"]), "reader": a["harness"], "builder": meta["harness"],
                          "condition": a["condition"], "qid": a["qid"], "type": a["type"], "week": a["checkpoint"],
                          "correct": bool(j["correct"]) and not a["error"], "error": a["error"], "cost": use.get("cost_usd") or 0.0,
                          "tokens": (use.get("input_tokens") or 0) + (use.get("output_tokens") or 0), "calls": use.get("tool_calls") or 0,
@@ -59,17 +59,19 @@ def load(runs: Path) -> list:
 
 
 def planned(rows: list, plan: dict, corpora: Path) -> list:
-    """Only the questions that the plan gives an agent. A sample was made smaller while it was being asked (eighth amendment)."""
+    """Only the questions that the plan gives a reader. A sample was made smaller while it was being asked (eighth amendment)."""
     wanted = defaultdict(set)
     for block in plan["blocks"]:
+        if block.get("follow_up"):
+            continue
         for world in block["corpora"]:
             asked = questions.load(corpora / world / "questions.jsonl")
-            agent = READER.get(block.get("reader", block["agent"]), block.get("reader", block["agent"]))
+            reader = block.get("reader", block["agent"])
             like = block.get("same_questions_as", {}).get(world, world)
             for condition in block.get("conditions", ["tools"]):
                 for week in block["checkpoints"]:
-                    wanted[world, agent, condition].update(q.id for _, q in sample(asked, like, week, block.get("questions_per_checkpoint")))
-    return [r for r in rows if r["qid"] in wanted[r["world"], r["agent"], r["condition"]]]
+                    wanted[world, reader, condition].update(q.id for _, q in sample(asked, like, week, block.get("questions_per_checkpoint")))
+    return [r for r in rows if r["qid"] in wanted[r["world"], r["reader"], r["condition"]]]
 
 
 class Table:
@@ -230,9 +232,10 @@ def packages(built: dict, part: dict) -> dict:
             states = {}
             for tag in ("cp-04", "cp-12", "cp-26"):
                 there = [s["checkpoints"][tag] for s in mine if tag in s["checkpoints"]]
+                opened = [v["opened"] for c in there for reader, v in c["read"].items() if READER.get(reader, reader) == agent and "opened" in v]
                 if len(there) >= 3:
                     states[tag] = {k: float(np.mean([c["all"][k] for c in there])) for k in ("stated", "stale", "missing")} \
-                        | {k: float(np.mean([c[k] for c in there])) for k in ("words", "files")} | {"split": [c["split"] for c in there], "stores": len(there)}
+                        | {k: float(np.mean([c[k] for c in there])) for k in ("words", "files")} | {"split": [c["split"] for c in there], "stores": len(there), "opened": float(np.mean(opened)) if opened else None}
             row = out[f"{arm} {agent}"] = {"weeks": weeks, "cost_per_week": sum(s["cost"] for s in mine) / weeks, "turns": sum(s["turns"] for s in mine) / weeks,
                                            "unfinished_weeks": sum(s["unfinished_weeks"] for s in mine), "states": states}
             if arm in part["arms"] and agent in part["arms"][arm]["by_agent"] and all(s["weeks"] == 26 for s in mine):
@@ -256,6 +259,28 @@ def told(built: dict) -> dict:
         out[kind] = {"arms": {arm: {"without": v[:, 0].mean(), "with": v[:, 1].mean(), "gain_by_world": (v[:, 1] - v[:, 0]).tolist()} for arm, v in y.items()},
                      "added": stats.contrast(np.mean([v for arm, v in y.items() if arm != "M1"], axis=0), np.array([-1.0, 1.0])),
                      "removed": stats.contrast(y["M1"], np.array([1.0, -1.0]))}
+    return out
+
+
+def told_answers(rows) -> dict:
+    """The same experiment, second outcome (item 20): right answers in week 4, all over the API key. In b4 and b5 the main runs used a subscription."""
+    pairs = {"T1": ("T1", "T1n"), "W1": ("W1", "W1n"), "W2": ("W2", "W2n"), "O1": ("O1", "O1n"), "M1": ("M1g", "M1")}
+    cells = defaultdict(dict)
+    for r in rows:
+        if r["condition"] == "tools" and r["week"] == 4 and r["world"].startswith("b") and r["agent"] == "luna":
+            cells[r["world"], r["arm"], r["reader"]][r["qid"]] = correct(r)
+    worlds = ("b2-M", "b3-M", "b4-M", "b5-M")
+    asked = {w: set.intersection(*(set(cells.get((w, a, "luna-api"), ())) for pair in pairs.values() for a in pair)) for w in worlds}
+    out = {}
+    if all(len(q) > 30 for q in asked.values()):
+        y = {arm: np.array([[np.mean([cells[w, a, "luna-api"][q] for q in asked[w]]) for a in pair] for w in worlds]) for arm, pair in pairs.items()}
+        out = {"questions": sum(map(len, asked.values())),
+               "arms": {arm: {"without": v[:, 0].mean(), "with": v[:, 1].mean(), "gain_by_world": (v[:, 1] - v[:, 0]).tolist()} for arm, v in y.items()},
+               "added": stats.contrast(np.mean([v for arm, v in y.items() if arm != "M1"], axis=0), np.array([-1.0, 1.0])),
+               "removed": stats.contrast(y["M1"], np.array([1.0, -1.0]))}
+    both = [(cells[w, a, "luna-sub"][q], right) for (w, a, reader), v in cells.items() if reader == "luna-api" for q, right in v.items() if q in cells.get((w, a, "luna-sub"), ())]
+    if both:
+        out["access"] = {"n": len(both), "subscription": float(np.mean([s for s, _ in both])), "key": float(np.mean([k for _, k in both])), "same": 100 * float(np.mean([s == k for s, k in both]))}
     return out
 
 
@@ -335,14 +360,15 @@ def main():
     ap.add_argument("--plan", type=Path, default=ROOT / "benchmark" / "plan.json")
     ap.add_argument("--corpora", type=Path, default=ROOT / "corpus")
     args = ap.parse_args()
-    rows = planned(load(args.runs), json.loads(args.plan.read_text(encoding="utf-8")), args.corpora)
+    everything = load(args.runs)
+    rows = planned(everything, json.loads(args.plan.read_text(encoding="utf-8")), args.corpora)
     result = {"answers": len(rows), "part_a": part_a(rows), "part_b": part_b(rows, agents=TESTED), "part_b_week_12": None, "both_agents": {g: beside(rows, g) for g in AGENTS}, "third_reader": third_reader(rows), "controls": controls(rows), "size": size_curve(rows), "judges": judges(rows), "stores": stores(args.runs)}
     if result["part_b"].get("unfinished"):  # fifth amendment: the same tests on weeks 4 and 12, with every arm that got there
         result["part_b_week_12"] = part_b([r for r in rows if r["week"] <= 12], agents=TESTED)
     if "arms" in result["part_b"]:
         result["packages"] = packages(result["stores"], result["part_b"])
     result["contents_and_answers"] = contents_and_answers(rows, result["stores"])
-    result["told"] = told(result["stores"])
+    result["told"] = told(result["stores"]) | {"answers": told_answers(everything)}
     # The same tests with the verdicts of the other judge; an answer that it has not graded keeps the first verdict.
     second = [r | {"correct": r["second"]["correct"] if r["second"] and not r["error"] else r["correct"]} for r in rows]
     result["second_judge"] = {"part_a": part_a(second).get("A1_accuracy_pairs"), "part_b": {k: v for k, v in part_b(second, agents=TESTED).items() if k.startswith("B")}}

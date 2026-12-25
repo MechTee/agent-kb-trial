@@ -28,7 +28,7 @@ TYPES = ["single", "multi_hop", "temporal", "update", "aggregation", "set", "cau
 def rows(worlds, arms, accuracy, condition="tools", questions=90, seed=1):
     """One answer per question, world, arm and agent; `accuracy(world, arm)` is the chance that it is right."""
     rng = random.Random(seed)
-    return [{"world": w, "arm": a, "agent": g, "builder": g, "condition": condition, "qid": f"Q{i:04d}", "type": TYPES[i % 9],
+    return [{"world": w, "arm": a, "agent": g, "reader": g, "builder": g, "condition": condition, "qid": f"Q{i:04d}", "type": TYPES[i % 9],
              "week": (4, 12, 26)[i // 9 % 3], "correct": rng.random() < accuracy(w, a), "error": None,
              "cost": 0.002 if a in analyze.CURATED else 0.004, "tokens": 1000, "calls": 3, "run": "r", "verdict": {"false_abstain": False}, "second": None}
             for w in worlds for a in arms for g in analyze.AGENTS for i in range(questions)]
@@ -66,12 +66,13 @@ class AnalysisTest(unittest.TestCase):
             (corpora / "b2-M" / "questions.jsonl").write_text("".join(json.dumps(q.__dict__) + "\n" for q in asked))
             block = {"agent": "luna", "reader": "luna-api", "corpora": ["b2-M"], "arms": ["R0"], "conditions": ["tools"], "checkpoints": [4, 12]}
             plan = lambda n: {"blocks": [{**block, "questions_per_checkpoint": n}]}  # noqa: E731
-            data = [{"world": "b2-M", "agent": "luna", "condition": "tools", "qid": q.id} for q in asked]
+            data = [{"world": "b2-M", "reader": "luna-api", "condition": "tools", "qid": q.id} for q in asked]
             small, large = ({r["qid"] for r in analyze.planned(data, plan(n), corpora)} for n in (9, 27))
             self.assertEqual((len(small), len(large)), (18, 54))
             self.assertLess(small, large)
             self.assertEqual({TYPES[int(q[1:]) % 9] for q in small}, set(TYPES))
-            self.assertEqual(analyze.planned([{**data[0], "agent": "haiku"}], plan(27), corpora), [])
+            self.assertEqual(analyze.planned([{**data[0], "reader": "luna-sub"}], plan(27), corpora), [])
+            self.assertEqual(analyze.planned(data, {"blocks": [{**block, "follow_up": True}]}, corpora), [])
             # the same company in another size gets the same questions, but only if the plan says so
             shutil.copytree(corpora / "b2-M", corpora / "s2-L")
             other = [{**r, "world": "s2-L"} for r in data]

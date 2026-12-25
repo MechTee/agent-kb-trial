@@ -422,8 +422,29 @@ def facts(R, theme):
     return s
 
 
+def told(R, theme):
+    """Follow-up experiment: what a store states after four weeks without and with the sentence that names what to record."""
+    T = R["told"]
+    rows = list(T["all"]["arms"])
+    top, bottom = 62, 64 + 30 * len(rows)
+    s = Svg(theme, 760, bottom + 46, "Facts stated by five stores without and with one more sentence")
+    for (kind, label), (left, right) in zip((("all", "All current facts"), ("items", "Tasks and promises")), ((188, 448), (490, 750))):
+        x = scale(0, 100, left, right)
+        grid_x(s, x, [0, 25, 50, 75, 100], top, bottom, "stated by the store after 4 weeks (%)")
+        s.text(left, 48, label, 13, "ink", weight=600)
+        for i, a in enumerate(rows):
+            y, v = top + 18 + 30 * i, T[kind]["arms"][a]
+            if kind == "all":
+                s.text(176, y + 4.5, NAMES[a], 13, "ink", "end", 600)
+            s.line(x(v["without"]), y, x(v["with"]), y, "soft", 2)
+            s.dot(x(v["without"]), y, 5, "blue", hollow=True)
+            s.dot(x(v["with"]), y, 5.5, "blue")
+    legend(s, 194, 20, (("without the sentence", "blue", True, 5), ("with it", "blue", False, 5.5)))
+    return s
+
+
 FIGURES = {"design": (design, None), "form": (form, "part_a.arms"), "packages": (packages, "part_b.arms"), "agents": (agents, "both_agents.haiku.4"), "weeks": (weeks, "part_b.arms"), "types": (types, "part_b.arms"),
-           "contents": (contents, "packages"), "facts": (facts, "contents_and_answers.slope"), "costs": (costs, "packages"), "sizes": (sizes, "size.arms")}
+           "contents": (contents, "packages"), "facts": (facts, "contents_and_answers.slope"), "costs": (costs, "packages"), "sizes": (sizes, "size.arms"), "told": (told, "told.all")}
 
 
 def main():

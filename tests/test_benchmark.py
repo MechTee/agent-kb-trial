@@ -1,5 +1,6 @@
 """Benchmark corpora, their proof, set and cause grading, controls, the scheduler and the arms' own tools. Offline."""
 
+import gzip
 import json
 import shutil
 import subprocess
@@ -132,6 +133,20 @@ class CorpusTest(unittest.TestCase):
             self.assertEqual(coverage.split(store, arm, known), 1)
             second.write_text(f"# {code}\n- See [{name}]({slug(name)}.md)\n")
             self.assertEqual(coverage.split(store, arm, known), 0)
+
+    def test_a_reader_opened_an_original_only_if_a_call_names_it(self):
+        path = "_raw/_archived/week-01/2026-01-05-S0001-doc.md"
+        events = [({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": f"/kb/{path}"}}]}}, True),
+                  ({"type": "tool_execution_start", "args": {"path": path}}, True),
+                  ({"type": "tool_execution_end", "result": {"content": [{"type": "text", "text": path}]}}, False),
+                  ({"type": "tool_execution_start", "args": {"path": "references/2026-01-05-s0001-doc.md"}}, False),
+                  ({"type": "tool_execution_start", "args": {"command": "rg Quast --glob '!_raw/**'"}}, False)]
+        with tempfile.TemporaryDirectory() as tmp:
+            for event, expected in events:
+                trace = Path(tmp) / "t.jsonl.gz"
+                with gzip.open(trace, "wt", encoding="utf-8") as f:
+                    f.write(json.dumps(event) + "\n")
+                self.assertEqual(coverage.opened(trace, runner.load_arm("W1")), expected, event)
 
     def test_oracle_context_holds_the_evidence_and_nothing_else(self):
         run = Path(self.tmp.name) / "run"
