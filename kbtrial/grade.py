@@ -38,6 +38,11 @@ def _corpus(run: Path) -> Path:
     return Path(json.loads((run / "run.json").read_text(encoding="utf-8"))["corpus"])
 
 
+def grade(job: Tuple[Path, str, str]) -> None:
+    run, reader, condition = job
+    judge.judge(run, _corpus(run) / "questions.jsonl", reader, condition)
+
+
 def measure(run: Path) -> None:
     """stores.json: what the curated layer states at each checkpoint, and which layer readers opened."""
     arm, corpus, out = load_arm(json.loads((run / "run.json").read_text(encoding="utf-8"))["arm"]), _corpus(run), run / "stores.json"
@@ -71,9 +76,8 @@ def main() -> None:
     ap.add_argument("--no-stores", action="store_true")
     args = ap.parse_args()
     files = answer_files(args.runs)
-    for run, reader, condition in files:
-        judge.judge(run, _corpus(run) / "questions.jsonl", reader, condition)
-    print(f"rule judge: {len(files)} answer files")
+    with ProcessPoolExecutor(8) as pool:
+        print(f"rule judge: {len(list(pool.map(grade, files)))} answer files")
     if not args.no_panel:
         def ask(job):
             run, reader, condition = job

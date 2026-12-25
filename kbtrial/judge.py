@@ -7,6 +7,7 @@ disagreements are flagged for the human audit.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -26,6 +27,11 @@ _RAW_SOURCE = re.compile(r"(?:\d{4}-\d\d-\d\d-)?(S\d+)-\w+\.md")
 
 def norm(s: str) -> str:
     return re.sub(r"[^a-z0-9#+\-]+", " ", s.lower()).strip()
+
+
+def name(s: str) -> str:
+    """`norm` for names and values: "supply-forecast" is the file name of "supply forecast". Dates keep their hyphens."""
+    return norm(re.sub(r"(?<=[a-z])-|-(?=[a-z])", " ", s.lower()))
 
 
 NUMBER_WORDS = {w: i for i, w in enumerate(
@@ -207,9 +213,9 @@ def named_set(q: qmod.Question, answer: str) -> set:
                 if not m[2]:
                     found.add(m[1])
             continue
-        plain = f" {norm(sentence.replace('<out>', ''))} "
+        plain = f" {name(sentence.replace('<out>', ''))} "
         # The longest name first, so that a project whose name contains another's is not counted twice.
-        for alias, member in sorted(((norm(a), m) for m, names in q.set_options.items() for a in names), key=lambda x: -len(x[0])):
+        for alias, member in sorted(((name(a), m) for m, names in q.set_options.items() for a in names), key=lambda x: -len(x[0])):
             if f" {alias} " in plain:
                 found.add(member)
                 plain = plain.replace(f" {alias} ", " | ")
@@ -230,13 +236,13 @@ def _plain_value(q: qmod.Question, ans: str) -> Optional[bool]:
     if q.gold_set is not None:
         if re.search(r"\(|[.!?:]\s", ans):
             return None
-        items = [norm(re.sub(r"^\W*(?:and|und) ", "", i)) for i in re.split(r"[;,\n]|\s(?:and|und)\s", ans) if norm(i)]
+        items = [name(re.sub(r"^\W*(?:and|und) ", "", i)) for i in re.split(r"[;,\n]|\s(?:and|und)\s", ans) if norm(i)]
         if q.set_options is None:
-            known = {norm(i): i for i in items if re.fullmatch(r"[ac]\d{3,}", norm(i))}
-            gold = {norm(i) for i in q.gold_set}
+            known = {i: i for i in items if re.fullmatch(r"[ac]\d{3,}", i)}
+            gold = {name(i) for i in q.gold_set}
         else:
-            known = {norm(n): norm(m) for m, names in q.set_options.items() for n in (m, *names)}
-            gold = {norm(m) for m in q.gold_set}
+            known = {name(n): name(m) for m, names in q.set_options.items() for n in (m, *names)}
+            gold = {name(m) for m in q.gold_set}
         if not items or any(len(i.split()) > 6 for i in items):
             return None
         if all(i in known for i in items):
@@ -244,10 +250,10 @@ def _plain_value(q: qmod.Question, ans: str) -> Optional[bool]:
         # A short item that is no member at all is an invented one.
         invented = q.set_options is not None and not any(f" {k} " in f" {i} " for i in items if i not in known for k in known)
         return False if invented else None
-    said = norm(ans)
-    if said in {norm(v) for v in [q.gold, *q.aliases]}:
+    said = name(ans)
+    if said in {name(v) for v in [q.gold, *q.aliases]}:
         return True
-    if said in {norm(v) for v in q.distractors}:
+    if said in {name(v) for v in q.distractors}:
         return False
     return None
 
@@ -280,8 +286,8 @@ def rule_correct(q: qmod.Question, a: Dict) -> bool:
 
 def _first(ans: str, values: List[str]) -> Optional[int]:
     """Position of the earliest of `values` in the answer, as whole tokens ("one" is not in "none")."""
-    na = f" {norm(ans)} "
-    found = [na.find(f" {norm(v)} ") for v in values if norm(v)]
+    na = f" {name(ans)} "
+    found = [na.find(f" {name(v)} ") for v in values if norm(v)]
     found = [i for i in found if i >= 0]
     return min(found) if found else None
 
@@ -289,6 +295,13 @@ def _first(ans: str, values: List[str]) -> Optional[int]:
 def multi_value(q: qmod.Question, a: Dict) -> bool:
     """The answer names another value of the gold's attribute, whichever comes first. Worth a second look."""
     return _first(a.get("answer", "") or "", q.distractors) is not None
+
+
+@functools.lru_cache(maxsize=2048)
+def _stored(store: Path, tag: str, path: str) -> Optional[str]:
+    """A file of a snapshot as text, or None. Stores also hold databases, so undecodable bytes are replaced."""
+    r = subprocess.run(["git", "show", f"{tag}:{path}"], cwd=store, capture_output=True)
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
 
 
 def citation_support(run_dir: Path, q: qmod.Question, a: Dict) -> Optional[float]:
@@ -300,10 +313,8 @@ def citation_support(run_dir: Path, q: qmod.Question, a: Dict) -> Optional[float
     ok = 0
     for c in cites:
         c = c.strip().lstrip("./").split("#")[0]
-        try:
-            body = subprocess.run(["git", "show", f"cp-{q.checkpoint:02d}:{c}"], cwd=store, capture_output=True,
-                                  text=True, check=True).stdout
-        except subprocess.CalledProcessError:
+        body = _stored(store, f"cp-{q.checkpoint:02d}", c)
+        if body is None:
             continue
         needles = q.gold_sources if q.type == "provenance" else [q.gold] + q.aliases
         # Raw structural evidence has an identity. A rejected option or another

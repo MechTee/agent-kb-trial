@@ -30,13 +30,18 @@ def _gold(q: qmod.Question) -> str:
     if q.abstain:
         return "Not in the knowledge base. Correct only if the answer says so."
     if q.gold_set is not None:
-        return f"exactly this set, in any order: {q.gold}"
+        def member(m: str) -> str:
+            others = [n for n in (q.set_options or {}).get(m, ()) if n != m]
+            return m + (f" (also called {', '.join(others)})" if others else "")
+        return f"exactly this set, in any order: {'; '.join(map(member, q.gold_set))}"
     return q.gold + (f" (also accepted: {', '.join(q.aliases)})" if q.aliases else "")
 
 
 def _item(n: int, q: qmod.Question, a: Dict[str, Any]) -> str:
     said = " ".join((a.get("answer") or "").split())[:1500] or "(empty)"
-    cites = f"\nCited files: {', '.join(map(str, a.get('citations') or [])) or 'none'}" if q.type == "provenance" else ""
+    # The files count only if the answer itself names no source, as with the rule judge.
+    ask_files = q.type == "provenance" and not re.search(r"\bS\d{4}\b", said)
+    cites = f"\nCited files: {', '.join(map(str, a.get('citations') or [])) or 'none'}" if ask_files else ""
     return f"### {n}\nQuestion: {q.text}\nGold: {_gold(q)}\nAnswer: {'(abstained) ' if a.get('abstain') else ''}{said}{cites}"
 
 

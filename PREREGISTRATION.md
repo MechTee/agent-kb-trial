@@ -160,3 +160,16 @@ listed below.
 3. Luna answers 45 questions per checkpoint of part B, 135 per world, instead of 200, and 10 instead of 20 per checkpoint with
    all documents in the prompt. Its provider limits the tokens per minute. The sample keeps the mix of question types and is the
    same for every arm. `benchmark/plan.json` said so when this text was frozen; the text did not.
+
+**25 December 2026, 01:20.** 90% of part A had been answered and graded. No curated store of part B had been questioned.
+
+4. The rule judge took "supply-forecast" and "supply forecast" for different names. The second judge showed it: it called lists exact that
+   the rule had marked wrong. Names in the spelling of their file name now count, for all arms. All answers were graded again:
+   29 of 7,899 changed from wrong to right (28 in layout L2 and 1 in L1, all by Haiku), none from right to wrong, and none of the
+   answers behind the gates G3 to G5. In the 74 contradictions that remained, the rule was right each time. Most came from the second
+   judge not knowing the codenames of projects; its prompt now gives them, and it grades part A again.
+5. Haiku writes up to 200,000 tokens per week for W1, I1 and W2, and their builds take longer than planned. The runs stop at 06:50
+   instead of 06:15. If an arm has then passed week 12 but not week 26, the tests are done twice and both results are
+   reported: as planned, without that arm, and on the questions of weeks 4 and 12 with every arm that has reached week 12. B6 then
+   compares week 12 with week 4.
+6. Builds and questions run in separate processes, and the builds have priority on the processor. This changes nothing that an agent sees.

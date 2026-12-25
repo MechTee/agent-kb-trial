@@ -131,6 +131,18 @@ class CorpusTest(unittest.TestCase):
 
 
 class JudgeTest(unittest.TestCase):
+    def test_a_citation_may_name_a_database(self):
+        q = questions.Question("Q1", "single", 4, "Who owns X?", "Mara Albers", gold_sources=["S0001"])
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "store"
+            store.mkdir()
+            (store / "facts.db").write_bytes(b"SQLite format 3\x00\x99Mara Albers\xff")
+            (store / "empty.db").write_bytes(b"\x99")
+            for cmd in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "w"], ["tag", "cp-04"]):
+                subprocess.run(["git", *cmd], cwd=store, check=True)
+            support = lambda *cites: judge.citation_support(Path(tmp), q, {"citations": list(cites)})  # noqa: E731
+            self.assertEqual((support("facts.db"), support("empty.db"), support("facts.db", "missing.md")), (1, 0, 0.5))
+
     def ids(self, answer, gold=("A046", "A047", "A060")):
         q = questions.Question("Q1", "set", 12, "Which open action items are assigned to X? Give all ids.", "; ".join(gold),
                                gold_set=list(gold))
@@ -150,10 +162,19 @@ class JudgeTest(unittest.TestCase):
         q = questions.Question("Q1", "set", 12, "Which projects does X own now?", "claims portal; data platform",
                                gold_set=["claims portal", "data platform"], set_options=options)
         for answer in ("data platform; claims portal", "Heron and Bison", "The data platform (since March) and the claims portal. ERP is no longer his.",
+                       "claims-portal; data-platform", "projects/claims-portal.md, projects/data-platform.md", "Data-Platform and claims_portal",
                        "Heron and Bison. No other project is his: ERP was handed over in March."):
             self.assertTrue(judge.rule_correct(q, {"answer": answer}), answer)
-        for answer in ("data platform", "data platform, claims portal, ERP"):
+        for answer in ("data platform", "data platform, claims portal, ERP", "data-platform; claims-portal; erp", "data-platform"):
             self.assertFalse(judge.rule_correct(q, {"answer": answer}), answer)
+
+    def test_a_value_in_the_spelling_of_its_file_name(self):
+        q = questions.Question("Q1", "single", 12, "Which project is meant?", "data platform", distractors=["claims portal"])
+        self.assertTrue(judge.rule_correct(q, {"answer": "data-platform"}))
+        self.assertFalse(judge.rule_correct(q, {"answer": "claims-portal"}))
+        q = questions.Question("Q2", "single", 12, "When is the go-live?", "2026-05-01", distractors=["2026-05-02"])
+        self.assertTrue(judge.rule_correct(q, {"answer": "go-live on 2026-05-01"}))
+        self.assertFalse(judge.rule_correct(q, {"answer": "go-live on 2026-05-02"}))
 
     def test_changed_attributes(self):
         options = {"go-live date": ["go-live date", "go-live"], "owner": ["owner"], "status": ["status"]}
