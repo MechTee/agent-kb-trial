@@ -97,7 +97,7 @@ class AnalysisTest(unittest.TestCase):
             run.mkdir()
             (run / "run.json").write_text(json.dumps({"corpus": "corpus/b2-M", "arm": "R0", "harness": "luna"}))
             for name, condition, right in (("luna-api", "tools", True), ("luna-api-closed-book", "closed-book", False)):
-                answer = {"qid": "Q0001", "harness": "luna-api", "condition": condition, "type": "single", "checkpoint": 4, "error": None}
+                answer = {"qid": "Q0001", "harness": "luna-api", "condition": condition, "type": "single", "checkpoint": 4, "answer": "x", "error": None}
                 (run / f"answers-{name}.jsonl").write_text(json.dumps(answer) + "\n")
                 (run / f"judged-{name}.jsonl").write_text(json.dumps({"qid": "Q0001", "correct": right}) + "\n")
                 (run / f"panel-{name}-haiku.jsonl").write_text(json.dumps({"qid": "Q0001", "correct": right, "reason": ""}) + "\n")
@@ -108,11 +108,20 @@ class AnalysisTest(unittest.TestCase):
             run = Path(tmp) / "b2-M-R0-haiku"
             run.mkdir()
             (run / "run.json").write_text(json.dumps({"corpus": "corpus/b2-M", "arm": "R0", "harness": "haiku"}))
-            answer = {"qid": "Q1", "harness": "luna-api", "condition": "tools", "type": "single", "checkpoint": 4, "usage": None}
+            answer = {"qid": "Q1", "harness": "luna-api", "condition": "tools", "type": "single", "checkpoint": 4, "answer": "x", "usage": None}
             (run / "answers-luna-api.jsonl").write_text(json.dumps({**answer, "error": "timeout"}) + "\n" + json.dumps({**answer, "qid": "Q2", "error": None}) + "\n")
             (run / "judged-luna-api.jsonl").write_text("".join(json.dumps({"qid": q, "correct": c}) + "\n" for q, c in (("Q1", True), ("Q2", True), ("Q2", False))))
             loaded = analyze.load(Path(tmp))
         self.assertEqual([(r["agent"], r["correct"]) for r in loaded], [("luna", False), ("luna", True)])
+
+    def test_the_answers_to_one_question_are_no_independent_cases(self):
+        cases = [{"question": ("b2-M", q), "with": 100.0 * (q == "Q1"), "without": 0.0} for q in ("Q1", "Q2") for _ in range(50)]
+        self.assertEqual(analyze.question_interval(cases, "with", "without", 200), {"estimate": 50.0, "low": 0.0, "high": 100.0})
+
+    def test_false_finds_are_taken_off_the_share_of_stated_facts(self):
+        store = {"all": {"n": 20}, "properties": {"n": 10, "stated": 0.9}, "items": {"n": 10, "stated": 0.5},
+                 "decoys": {"properties": {"n": 10, "found": 5}, "items": {"n": 10, "found": 0}}}
+        self.assertAlmostEqual(analyze.corrected(store), (10 * 0.8 + 10 * 0.5) / 20)
 
     def test_the_agents_are_compared_on_what_both_of_them_answered(self):
         worlds = ["b2-M", "b3-M", "b4-M", "b5-M"]
