@@ -16,7 +16,7 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-from . import coverage, judge, panel, questions
+from . import coverage, judge, layouts, panel, questions
 from .runner import load_arm, load_harness, snapshot, stem
 
 JUDGE = {"anthropic": "luna", "openai": "haiku", "google": "haiku"}  # no model grades its own family
@@ -46,13 +46,13 @@ def measure(run: Path) -> None:
     """stores.json: what the curated layer states at each checkpoint, and which layer readers opened."""
     arm, corpus, out = load_arm(json.loads((run / "run.json").read_text(encoding="utf-8"))["arm"]), _corpus(run), run / "stores.json"
     known: Dict[str, Dict] = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
-    weeks = {q.id: q.checkpoint for q in questions.load(corpus / "questions.jsonl")}
+    asked = {q.id: q for q in questions.load(corpus / "questions.jsonl")}
     tags = subprocess.run(["git", "tag"], cwd=run / "store", capture_output=True, text=True).stdout.split()
     for tag in sorted(tags):
         week = int(tag[3:])
         readers = {}
         for folder in sorted((run / "traces").glob("*")) if (run / "traces").exists() else []:
-            traces = [t for t in sorted(folder.glob("Q*.jsonl.gz")) if "-try" not in t.name and weeks.get(t.name.split(".")[0]) == week]
+            traces = [t for t in sorted(folder.glob("Q*.jsonl.gz")) if "-try" not in t.name and (q := asked.get(t.name.split(".")[0])) and q.checkpoint == week]
             if traces:
                 readers[folder.name] = traces
         entry = known.get(tag)
@@ -61,11 +61,14 @@ def measure(run: Path) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = snapshot(run / "store", tag, Path(tmp) / "s")
             entry = known.setdefault(tag, coverage.coverage(store, arm, corpus, week) if not entry else entry)
-            entry["read"] = {}
+            entry["read"], codes = {}, layouts.Known(corpus, week) if entry["split"] else None
             for reader, traces in readers.items():
                 seen = [coverage.layers(t, store, arm) for t in traces]
                 entry["read"][reader] = {"n": len(seen), "curated": sum(c for c, _ in seen) / len(seen), "raw": sum(r for _, r in seen) / len(seen),
                                          "originals": [t.name.split(".")[0] for t in traces if coverage.opened(t, arm)]}  # questions for which one was opened
+                if codes:
+                    both = {t.name.split(".")[0]: coverage.records(t, asked[t.name.split(".")[0]], codes) for t in traces}
+                    entry["read"][reader]["records"] = {qid: found for qid, found in both.items() if found}
     out.write_text(json.dumps(known, indent=1) + "\n", encoding="utf-8")
 
 

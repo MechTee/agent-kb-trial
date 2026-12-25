@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import zlib
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
@@ -59,18 +60,21 @@ def lines(store: Path, arm: Dict) -> Iterator[Tuple[str, str]]:
             yield f"{page} {' '.join(heads.values())}", line.lower()
 
 
+def _slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+
 def split(store: Path, arm: Dict, known: layouts.Known) -> int:
     """Projects with a second page under their codename that does not say which project it is.
 
     A reader who looks up the codename opens that page and misses what the first one says.
     """
-    slug = lambda s: re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
-    pages = {slug(p.stem): p for p in curated_files(store, arm) if p.suffix == ".md"}
+    pages = {_slug(p.stem): p for p in curated_files(store, arm) if p.suffix == ".md"}
     n = 0
     for name, code in known.codes.items():
-        if slug(name) in pages and slug(code) in pages:
-            second = pages[slug(code)].read_text(encoding="utf-8").lower()
-            n += name.lower() not in second and slug(name) not in second
+        if _slug(name) in pages and _slug(code) in pages:
+            second = pages[_slug(code)].read_text(encoding="utf-8").lower()
+            n += name.lower() not in second and _slug(name) not in second
     return n
 
 
@@ -131,7 +135,20 @@ def coverage(store: Path, arm: Dict, corpus: Path, week: int) -> Dict:
     out["files"] = len(curated_files(store, arm))
     out["split"] = split(store, arm, known)
     out["statements"] = each
+    out["decoys"] = _decoys(by_statement, stated)
     return out
+
+
+def _decoys(by_statement: Dict, stated) -> Dict:
+    """How often the search "finds" a value that the subject never had. This is the share of missing facts that may pass as stated."""
+    kind = lambda what: re.sub(r" of the .*", "", what)
+    held = {k: set(v) for k, v in by_statement.items() if not k[1].startswith(("Action item", "Commitment"))}
+    every = defaultdict(set)
+    for (_, what), values in held.items():
+        every[kind(what)] |= values
+    tried = [(k, sorted(every[kind(k[1])] - values)) for k, values in held.items()]
+    found = [stated(*k, others[zlib.crc32(_label(*k).encode()) % len(others)]) for k, others in tried if others]
+    return {"n": len(found), "found": sum(found)}
 
 
 def layers(trace: Path, store: Path, arm: Dict) -> Tuple[bool, bool]:
@@ -143,20 +160,31 @@ def layers(trace: Path, store: Path, arm: Dict) -> Tuple[bool, bool]:
     return curated or "facts.py" in text or "search.py" in text, raw
 
 
-def opened(trace: Path, arm: Dict) -> bool:
-    """Did the reader open an original document, that is, name one in a tool call? Seeing its name in a result does not count."""
-    original = re.compile(rf"\b(?:{'|'.join(map(re.escape, arm['raw']))})/[\w./-]*S\d{{4}}")
+def _calls(trace: Path) -> Iterator[str]:
+    """What the reader passed to its tools, call by call."""
     with gzip.open(trace, "rt", encoding="utf-8") as f:
         for line in f:
             if '"tool_execution_start"' in line:  # Oh My Pi
-                calls = [json.loads(line).get("args")]
+                yield json.dumps(json.loads(line).get("args"))
             elif '"tool_use"' in line and '"assistant"' in line:  # Claude Code
-                calls = [c.get("input") for c in json.loads(line)["message"]["content"] if c.get("type") == "tool_use"]
-            else:
-                continue
-            if any(original.search(json.dumps(c)) for c in calls):
-                return True
-    return False
+                yield from (json.dumps(c.get("input")) for c in json.loads(line)["message"]["content"] if c.get("type") == "tool_use")
+
+
+def opened(trace: Path, arm: Dict) -> bool:
+    """Did the reader open an original document, that is, name one in a tool call? Seeing its name in a result does not count."""
+    original = re.compile(rf"\b(?:{'|'.join(map(re.escape, arm['raw']))})/[\w./-]*S\d{{4}}")
+    return any(original.search(c) for c in _calls(trace))
+
+
+def records(trace: Path, q: questions.Question, known: layouts.Known) -> Optional[Tuple[bool, bool]]:
+    """For a question that uses only a codename: did the reader open the record under the codename, and the one under the project's name?"""
+    says = lambda n: re.search(rf"\b{re.escape(n)}\b", q.text)
+    asked_about = [(code, name) for name, code in known.codes.items() if says(code)]
+    if len(asked_about) != 1 or any(map(says, known.codes)):
+        return None
+    calls = " ".join(_calls(trace))
+    code, name = (f"{_slug(n)}.md" in calls for n in asked_about[0])
+    return code, name
 
 
 def main() -> None:

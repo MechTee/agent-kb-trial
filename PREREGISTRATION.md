@@ -230,3 +230,15 @@ the data and listed 18 points. The planned tests stay as they are; what follows 
 24. The two agents are compared on the questions that both answered. Until then Haiku's larger sample was used.
 25. Two questions of part A had been asked twice (Q0132 of L1 in f22, Q0039 of L3 in f24). The first answer counts. All four answers
     were right.
+
+**25 December 2026, 04:55.** The results of part B were known. The same model had read the corrected draft and listed 14 more points.
+
+26. All 66 contradictions between the rule and the second judge in part B were read. In five the rule was wrong. It had accepted four answers that named a second client
+    beside the right one (O1 of Luna in b2, Q0155; M1 of Luna in b5, Q0158; C1 and R2 of Haiku in b3, Q0157) and rejected "No day was agreed; Monday was only a preference."
+    (M1 of Luna in b5, Q0056). Both defects of the rule were repaired and all answers graded again. Exactly these five verdicts changed. Effect with Luna: O1 loses 0.2 points in the
+    mean over the four worlds, M1 stays the same.
+27. The analysis of item 23 is repeated with question and package held fixed (`within_question`) and without W1. How often the text search finds a value that the subject never had
+    is measured as well (`decoys` in `kbtrial/coverage.py`).
+28. Questions that use a project's codename are compared with those that use its name, in stores with and without a second record under the codename, together with the record that
+    the reader opened (`codenames`). Not planned.
+29. The analysis had drawn the sample of the oracle control from all question types and not from those that this control was asked, so half of its answers were left out. All 197 count now.

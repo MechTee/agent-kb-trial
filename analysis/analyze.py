@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from kbtrial import coverage, layouts, questions  # noqa: E402
 from kbtrial.matrix import sample  # noqa: E402
+from kbtrial.runner import NOT_IN_ORACLE  # noqa: E402
 
 CURATED = ["M1", "T1", "W1", "W2", "O1", "I1"]
 PACKAGES = ["R0", "R2", "C1", *CURATED]
@@ -62,20 +63,21 @@ def load(runs: Path) -> list:
     return rows
 
 
-def planned(rows: list, plan: dict, corpora: Path) -> tuple:
+def planned(rows: list, plan: dict, corpora: Path, follow_up: bool = False) -> tuple:
     """The answers that the plan asks for, and how many of them are missing per arm. A sample was made smaller while it was being asked (eighth amendment)."""
     wanted = defaultdict(set)
     for block in plan["blocks"]:
-        if block.get("follow_up"):
+        if bool(block.get("follow_up")) != follow_up:
             continue
         for world in block["corpora"]:
             asked = questions.load(corpora / world / "questions.jsonl")
             reader = block.get("reader", block["agent"])
             like = block.get("same_questions_as", {}).get(world, world)
             for week in block["checkpoints"]:
-                ids = {q.id for _, q in sample(asked, like, week, block.get("questions_per_checkpoint"))}
-                for arm in block["arms"]:
-                    for condition in block.get("conditions", ["tools"]):
+                for condition in block.get("conditions", ["tools"]):
+                    fit = [q for q in asked if condition != "oracle" or q.type not in NOT_IN_ORACLE]
+                    ids = {q.id for _, q in sample(fit, like, week, block.get("questions_per_checkpoint"))}
+                    for arm in block["arms"]:
                         wanted[world, arm, reader, condition] |= ids
     place = lambda r: (r["world"], r["arm"], r["reader"], r["condition"])
     kept = [r for r in rows if r["qid"] in wanted.get(place(r), ())]
@@ -160,7 +162,8 @@ def part_b(rows, prefix="b", agents=AGENTS) -> dict:
     test = lambda y, plus, minus, **kw: stats.contrast(y, t.weights(plus, minus), **kw)
     packages = [a for a in PACKAGES if a in t.arms]
     own = [t.arms.index(a) for a in packages]
-    out = {**summary(t), "B1_curated_vs_raw": test(accuracy, CURATED, ["R0"]),
+    count = lambda w, week: sum(r["week"] == week for r in t.cells[w, t.agents[0], "R0"].values())
+    out = {**summary(t), "asked": {w: {str(week): count(w, week) for week in (4, 12, 26)} for w in t.worlds}, "B1_curated_vs_raw": test(accuracy, CURATED, ["R0"]),
            "B2_each_vs_raw": stats.versus(accuracy[:, own], packages, "R0"),
            "B3_pairs": {f"{a}-{b}": r for (a, b), r in stats.all_pairs(accuracy[:, own], packages).items()}}
     # Not planned: how much of this hangs on the pooled error, on one arm, or on the two designs that are the authors' own?
@@ -241,27 +244,34 @@ def stores(runs: Path) -> dict:
         out[run.name] = {"world": Path(meta["corpus"]).name, "arm": meta["arm"], "agent": meta["harness"], "weeks": len(weeks),
                          "cost": sum((r.get("usage") or {}).get("cost_usd") or 0 for r in logs), "minutes": sum(r.get("seconds") or 0 for r in logs) / 60,
                          "turns": len(logs), "unfinished_weeks": sum(not any(r.get("complete", True) for r in w) for w in weeks.values()),
-                         "checkpoints": {tag: {k: c[k] for k in ("all", "properties", "items", "words", "files", "split", "read", "statements") if k in c} for tag, c in
+                         "checkpoints": {tag: {k: c[k] for k in ("all", "properties", "items", "words", "files", "split", "read", "statements", "decoys") if k in c} for tag, c in
                                          (json.loads(measured.read_text(encoding="utf-8")) if measured.exists() else {}).items()}}
     return out
 
 
-def packages(built: dict, part: dict) -> dict:
+def packages(built: dict, part: dict, rows: list) -> dict:
     """Per curated package and agent: what its stores state, what a week costs and, for finished builds, when they have paid for themselves."""
+    asked = defaultdict(set)
+    for r in rows:
+        if r["condition"] == "tools":
+            asked[r["run"], r["reader"], f"cp-{r['week']:02d}"].add(r["qid"])
     out = {}
     for arm in CURATED + ["C1"]:
         for agent in AGENTS:
-            mine = [s for s in built.values() if s["arm"] == arm and s["agent"] == agent and s["world"].startswith("b")]
+            names = [n for n, s in built.items() if s["arm"] == arm and s["agent"] == agent and s["world"].startswith("b")]
+            mine = [built[n] for n in names]
             if not mine:
                 continue
             weeks = sum(s["weeks"] for s in mine)
             states = {}
             for tag in ("cp-04", "cp-12", "cp-26"):
                 there = [s["checkpoints"][tag] for s in mine if tag in s["checkpoints"]]
-                opened = [len(v["originals"]) / v["n"] for c in there for reader, v in c["read"].items() if READER.get(reader, reader) == agent]
+                opened = [len(ids & set(v["originals"])) / len(ids) for n in names for reader, v in built[n]["checkpoints"].get(tag, {"read": {}})["read"].items()
+                          for ids in [asked.get((n, reader, tag))] if ids]
                 if len(there) >= 3:
                     states[tag] = {k: float(np.mean([c["all"][k] for c in there])) for k in ("stated", "stale", "missing")} \
-                        | {k: float(np.mean([c[k] for c in there])) for k in ("words", "files")} | {"split": [c["split"] for c in there], "stores": len(there), "opened": float(np.mean(opened)) if opened else None}
+                        | {k: float(np.mean([c[k] for c in there])) for k in ("words", "files")} | {"split": [c["split"] for c in there], "stores": len(there), "opened": float(np.mean(opened)) if opened else None,
+                                                                                                 "decoys": float(np.mean([c["decoys"]["found"] / c["decoys"]["n"] for c in there]))}
             row = out[f"{arm} {agent}"] = {"weeks": weeks, "cost_per_week": sum(s["cost"] for s in mine) / weeks, "turns": sum(s["turns"] for s in mine) / weeks,
                                            "unfinished_weeks": sum(s["unfinished_weeks"] for s in mine), "states": states}
             if arm in part["arms"] and agent in part["arms"][arm]["by_agent"] and all(s["weeks"] == 26 for s in mine):
@@ -299,9 +309,10 @@ def told_answers(rows) -> dict:
         if r["condition"] == "tools" and r["week"] == 4 and r["world"].startswith("b") and r["agent"] == "luna":
             cells[r["world"], r["arm"], r["reader"]][r["qid"]] = correct(r)
     worlds = ("b2-M", "b3-M", "b4-M", "b5-M")
-    asked = {w: set.intersection(*(set(cells.get((w, a, "luna-api"), ())) for pair in pairs.values() for a in pair)) for w in worlds}
+    sets = {w: [set(cells.get((w, a, "luna-api"), ())) for pair in pairs.values() for a in pair] for w in worlds}
+    asked = {w: s[0] for w, s in sets.items()}
     out = {}
-    if all(len(q) > 30 for q in asked.values()):
+    if all(s[0] and all(x == s[0] for x in s) for s in sets.values()):  # every store has answered every question
         y = {arm: np.array([[np.mean([cells[w, a, "luna-api"][q] for q in asked[w]]) for a in pair] for w in worlds]) for arm, pair in pairs.items()}
         out = {"questions": sum(map(len, asked.values())),
                "arms": {arm: {"without": v[:, 0].mean(), "with": v[:, 1].mean(), "gain_by_world": (v[:, 1] - v[:, 0]).tolist()} for arm, v in y.items()},
@@ -367,6 +378,23 @@ def size_curve(rows) -> dict:
             "large_minus_small": {a: gap(values(a, "L"), values(a, "S")) for a in arms}}
 
 
+def within_question(cases: list, draws: int = 4000) -> dict:
+    """What a stated value is worth with question and package held fixed: least squares inside each question, with a column per package.
+
+    A hard question is hard for every store and drops out, and so does a package that is better throughout. The interval resamples questions.
+    """
+    arms = sorted({c["arm"] for c in cases})[1:]
+    by_question = defaultdict(list)
+    for c in cases:
+        by_question[c["world"], c["qid"]].append([c["right"], c["stated"], *(c["arm"] == a for a in arms)])
+    centred = [m - m.mean(axis=0) for m in (np.array(v, float) for v in by_question.values())]
+    left, right = np.array([m[:, 1:].T @ m[:, 1:] for m in centred]), np.array([m[:, 1:].T @ m[:, 0] for m in centred])
+    worth = lambda times: float(np.linalg.lstsq(np.tensordot(times, left, 1), times @ right, rcond=None)[0][0])
+    rng = np.random.default_rng(1)
+    low, high = np.percentile([worth(np.bincount(rng.integers(0, len(centred), len(centred)), minlength=len(centred)).astype(float)) for _ in range(draws)], [2.5, 97.5])
+    return {"estimate": worth(np.ones(len(centred))), "low": float(low), "high": float(high), "both_kinds": sum(m[:, 1].any() for m in centred), "questions": len(centred)}
+
+
 def asked_facts(rows, built: dict, corpora: Path) -> dict:
     """Exploratory: answers to questions about one current value, split by whether the store states that value.
 
@@ -387,16 +415,18 @@ def asked_facts(rows, built: dict, corpora: Path) -> dict:
                 r = cells.get((world, arm, q.id))
                 store = built.get(f"{world}-{arm}-{r['builder']}", {}).get("checkpoints", {}).get(f"cp-{q.checkpoint:02d}") if r else None
                 if store:
-                    cases.append({"world": world, "arm": arm, "stated": store["statements"][fact] == "stated", "right": correct(r), "raw": correct(raw),
+                    cases.append({"world": world, "qid": q.id, "arm": arm, "stated": store["statements"][fact] == "stated", "right": correct(r), "raw": correct(raw),
                                   "opened": 100.0 * (q.id in store["read"][r["reader"]]["originals"]), "not_recorded": 100.0 * r["verdict"]["false_abstain"]})
     if not cases:
         return {}
+    others = [c for c in cases if c["arm"] != "W1"]
     share = lambda some: {"n": len(some)} | {k: float(np.mean([c[k] for c in some])) for k in ("right", "raw", "opened", "not_recorded") if some}
     halves = lambda some: {"stated": share([c for c in some if c["stated"]]), "not_stated": share([c for c in some if not c["stated"]])}
     gain = lambda world, stated: np.mean([c["right"] - c["raw"] for c in cases if c["world"] == world and c["stated"] == stated])
     y = np.array([[gain(w, False), gain(w, True)] for w in sorted({c["world"] for c in cases})])
     silent = [c for c in cases if not c["stated"]]
-    return {"n": len(cases), "all": halves(cases), "arms": {a: halves([c for c in cases if c["arm"] == a]) for a in CURATED},
+    return {"n": len(cases), "questions": len({(c["world"], c["qid"]) for c in cases}), "all": halves(cases), "without_W1": halves(others),
+            "within_question": within_question(cases), "within_question_without_W1": within_question(others), "arms": {a: halves([c for c in cases if c["arm"] == a]) for a in CURATED},
             "not_stated_and_opened": share([c for c in silent if c["opened"]]), "not_stated_not_opened": share([c for c in silent if not c["opened"]]),
             "gain_by_world": y.tolist(), "difference": stats.contrast(y, [-1, 1])}
 
@@ -404,19 +434,24 @@ def asked_facts(rows, built: dict, corpora: Path) -> dict:
 def codenames(rows, built: dict, corpora: Path) -> dict:
     """Exploratory: questions that name a project by its codename or by its name, for stores with and without second records under the codename.
 
-    Only I1 built such records. Weeks 12 and 26, all documents at hand, beside the raw files on the same questions.
+    I1 built them for nearly every project in three worlds; elsewhere they are rare. Weeks 12 and 26, all documents at hand, beside the raw
+    files on the same questions. `opened` says which record the reader opened when it was asked by codename in such a store.
     """
     cells = {(r["world"], r["arm"], r["qid"]): r for r in rows if r["condition"] == "tools" and r["agent"] in TESTED and r["arm"] in ("R0", "I1") and r["week"] > 4}
-    found = defaultdict(list)
+    found, opened = defaultdict(list), defaultdict(list)
     for world in sorted({w for w, a, _ in cells if a == "I1"}):
         codes = layouts.Known(corpora / world, 26).codes
         for q in questions.load(corpora / world / "questions.jsonl"):
             r, raw = cells.get((world, "I1", q.id)), cells.get((world, "R0", q.id))
             by_code, by_name = (any(re.search(rf"\b{re.escape(n)}\b", q.text) for n in names) for names in (codes.values(), codes))
             if r and raw and by_code != by_name:
-                split = built[f"{world}-I1-{r['builder']}"]["checkpoints"][f"cp-{q.checkpoint:02d}"]["split"] > 0
-                found["second_records" if split else "one_record", "codename" if by_code else "name"].append((correct(r), correct(raw)))
-    return {f"{store}_{name}": dict(zip(("right", "raw"), np.mean(v, axis=0).tolist())) | {"n": len(v)} for (store, name), v in sorted(found.items())}
+                store = built[f"{world}-I1-{r['builder']}"]["checkpoints"][f"cp-{q.checkpoint:02d}"]
+                found["second_records" if store["split"] else "one_record", "codename" if by_code else "name"].append((correct(r), correct(raw)))
+                code, name = store["read"][r["reader"]].get("records", {}).get(q.id, (False, False))
+                if by_code and (code or name):
+                    opened["the_right_one" if name else "only_the_other"].append(correct(r))
+    return {f"{store}_{name}": dict(zip(("right", "raw"), np.mean(v, axis=0).tolist())) | {"n": len(v)} for (store, name), v in sorted(found.items())} \
+        | {"opened": {k: {"n": len(v), "right": float(np.mean(v))} for k, v in sorted(opened.items())}}
 
 
 def controls(rows) -> dict:
@@ -443,16 +478,18 @@ def main():
     ap.add_argument("--corpora", type=Path, default=ROOT / "corpus")
     args = ap.parse_args()
     everything = load(args.runs)
-    rows, missing = planned(everything, json.loads(args.plan.read_text(encoding="utf-8")), args.corpora)
-    result = {"answers": len(rows), "answers_by_reader": Counter(r["agent"] for r in rows), "missing": missing, "part_a": part_a(rows), "part_b": part_b(rows, agents=TESTED), "part_b_week_12": None, "both_agents": beside(rows), "third_reader": third_reader(rows), "controls": controls(rows), "size": size_curve(rows), "judges": judges(rows), "stores": stores(args.runs)}
+    plan = json.loads(args.plan.read_text(encoding="utf-8"))
+    rows, missing = planned(everything, plan, args.corpora)
+    followed, missing_follow_up = planned(everything, plan, args.corpora, follow_up=True)
+    result = {"answers": len(rows), "answers_by_reader": Counter(r["agent"] for r in rows), "missing": missing | {f"{k} (follow-up)": n for k, n in missing_follow_up.items()}, "follow_up_answers": len(followed), "part_a": part_a(rows), "part_b": part_b(rows, agents=TESTED), "part_b_week_12": None, "both_agents": beside(rows), "third_reader": third_reader(rows), "controls": controls(rows), "size": size_curve(rows), "judges": judges(rows), "stores": stores(args.runs)}
     if result["part_b"].get("unfinished"):  # fifth amendment: the same tests on weeks 4 and 12, with every arm that got there
         result["part_b_week_12"] = part_b([r for r in rows if r["week"] <= 12], agents=TESTED)
     if "arms" in result["part_b"]:
-        result["packages"] = packages(result["stores"], result["part_b"])
+        result["packages"] = packages(result["stores"], result["part_b"], rows)
     result["contents_and_answers"] = contents_and_answers(rows, result["stores"])
     result["asked_facts"] = asked_facts(rows, result["stores"], args.corpora)
     result["codenames"] = codenames(rows, result["stores"], args.corpora)
-    result["told"] = told(result["stores"]) | {"answers": told_answers(everything)}
+    result["told"] = told(result["stores"]) | {"answers": told_answers(rows + followed)}
     # The same tests with the verdicts of the other judge; an answer that it has not graded keeps the first verdict.
     second = [r | {"correct": r["second"]["correct"] if r["second"] and not r["error"] else r["correct"]} for r in rows]
     result["second_judge"] = {"part_a": part_a(second).get("A1_accuracy_pairs"), "part_b": {k: v for k, v in part_b(second, agents=TESTED).items() if k.startswith("B")}}

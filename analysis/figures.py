@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PAPER = {"ink": "#191919", "soft": "#5f5f5f", "grid": "#e4e4e4", "muted": "#a8a8a8", "card": "#ffffff", "blue": "#1f6fc4", "orange": "#d9591c", "green": "#0a8f72",
-         "yellow": "#b87d00", "lo": "#dbeafb", "hi": "#0e3d7e", "font": "Liberation Sans, Arial, sans-serif"}
+         "yellow": "#b87d00", "lo": "#dbeafb", "hi": "#0e3d7e", "page": "#ffffff", "font": "Liberation Sans, Arial, sans-serif"}
 SITE = {"ink": "var(--ink)", "soft": "var(--ink-2)", "grid": "var(--grid)", "muted": "var(--muted)", "card": "var(--surface-1)", "blue": "var(--series-1)",
         "orange": "var(--series-2)", "green": "var(--series-3)", "yellow": "var(--series-4)", "lo": "var(--seq-lo)", "hi": "var(--seq-hi)", "font": "inherit"}
 
@@ -62,8 +62,9 @@ class Svg:
         self.parts.append(f'<path d="M{x2:.1f},{y2:.1f}L{tips[0][0]:.1f},{tips[0][1]:.1f}L{tips[1][0]:.1f},{tips[1][1]:.1f}Z" fill="{self.c[color]}"/>')
 
     def __str__(self):
+        page = f'<rect width="{self.width}" height="{self.height}" fill="{self.c["page"]}"/>' if "page" in self.c else ""  # print is white in dark viewers too
         return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.width} {self.height}" font-family="{self.c["font"]}" role="img" '
-                f'aria-label="{escape(self.title, quote=True)}">' + "".join(self.parts) + "</svg>\n")
+                f'aria-label="{escape(self.title, quote=True)}">{page}' + "".join(self.parts) + "</svg>\n")
 
 
 def scale(lo, hi, a, b, log=False):
