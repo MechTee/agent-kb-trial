@@ -17,6 +17,7 @@ try:
 
     import analyze
     import stats
+    from kbtrial import questions
 except ImportError:
     analyze = None
 
@@ -55,6 +56,21 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual((early["worlds"], early["unfinished"]), (worlds, []))
         self.assertIn("W2", early["B2_each_vs_raw"])
         self.assertEqual(sorted(early["arms"]["W2"]["by_week"]), [4, 12])
+
+    def test_only_the_planned_sample_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpora = Path(tmp)
+            (corpora / "b2-M").mkdir()
+            asked = [questions.Question(f"Q{i:02d}", TYPES[i % 9], (4, 12)[i % 2], "?", "x") for i in range(72)]
+            (corpora / "b2-M" / "questions.jsonl").write_text("".join(json.dumps(q.__dict__) + "\n" for q in asked))
+            block = {"agent": "luna", "reader": "luna-api", "corpora": ["b2-M"], "arms": ["R0"], "conditions": ["tools"], "checkpoints": [4, 12]}
+            plan = lambda n: {"blocks": [{**block, "questions_per_checkpoint": n}]}  # noqa: E731
+            data = [{"world": "b2-M", "agent": "luna", "condition": "tools", "qid": q.id} for q in asked]
+            small, large = ({r["qid"] for r in analyze.planned(data, plan(n), corpora)} for n in (9, 27))
+            self.assertEqual((len(small), len(large)), (18, 54))
+            self.assertLess(small, large)
+            self.assertEqual({TYPES[int(q[1:]) % 9] for q in small}, set(TYPES))
+            self.assertEqual(analyze.planned([{**data[0], "agent": "haiku"}], plan(27), corpora), [])
 
     def test_a_failed_session_is_a_wrong_answer(self):
         with tempfile.TemporaryDirectory() as tmp:

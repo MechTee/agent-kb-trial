@@ -14,12 +14,18 @@ in it for both agents, so all arms answer exactly the same questions of an agent
 
 import argparse
 import json
+import sys
 from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 
 import stats
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from kbtrial import questions  # noqa: E402
+from kbtrial.matrix import sample  # noqa: E402
 
 CURATED = ["M1", "T1", "W1", "W2", "O1", "I1"]
 PACKAGES = ["R0", "R2", "C1", *CURATED]
@@ -49,6 +55,19 @@ def load(runs: Path) -> list:
                          "tokens": (use.get("input_tokens") or 0) + (use.get("output_tokens") or 0), "calls": use.get("tool_calls") or 0,
                          "run": judged.parent.name, "verdict": j, "second": second.get(a["qid"])})
     return rows
+
+
+def planned(rows: list, plan: dict, corpora: Path) -> list:
+    """Only the questions that the plan gives an agent. A sample was made smaller while it was being asked (eighth amendment)."""
+    wanted = defaultdict(set)
+    for block in plan["blocks"]:
+        for world in block["corpora"]:
+            asked = questions.load(corpora / world / "questions.jsonl")
+            agent = READER.get(block.get("reader", block["agent"]), block.get("reader", block["agent"]))
+            for condition in block.get("conditions", ["tools"]):
+                for week in block["checkpoints"]:
+                    wanted[world, agent, condition].update(q.id for _, q in sample(asked, world, week, block.get("questions_per_checkpoint")))
+    return [r for r in rows if r["qid"] in wanted[r["world"], r["agent"], r["condition"]]]
 
 
 class Table:
@@ -202,17 +221,48 @@ def packages(built: dict, part: dict) -> dict:
     return out
 
 
+def contents_and_answers(rows, built: dict) -> dict:
+    """Exploratory: one point per store, the share of current facts that it states against its accuracy without the documents."""
+    cells = defaultdict(list)
+    for r in rows:
+        if r["condition"] == "curated-only" and r["arm"] in CURATED and r["agent"] in AGENTS and r["world"].startswith("b"):
+            cells[r["world"], r["arm"], r["agent"], r["week"]].append(correct(r))
+    points = []
+    for (world, arm, agent) in sorted({k[:3] for k in cells}):
+        checkpoints = built.get(f"{world}-{arm}-{agent}", {}).get("checkpoints", {})
+        seen = [(len(cells[world, arm, agent, w]), np.mean(cells[world, arm, agent, w]), 100 * checkpoints[f"cp-{w:02d}"]["all"]["stated"])
+                for w in (4, 12, 26) if cells.get((world, arm, agent, w)) and f"cp-{w:02d}" in checkpoints]
+        if len(seen) == 3:
+            n, accuracy, stated = map(np.array, zip(*seen))
+            points.append({"world": world, "arm": arm, "agent": agent, "accuracy": float((n * accuracy).sum() / n.sum()), "stated": float((n * stated).sum() / n.sum())})
+    if len(points) < 12:
+        return {"points": points}
+    y, x = np.array([p["accuracy"] for p in points]), np.array([p["stated"] for p in points])
+
+    def r2(*groups, line=None):  # share of the variance explained by group means and, if given, a line
+        columns = [np.ones(len(y))] + [np.array([p[g] == v for p in points], float) for g in groups for v in sorted({p[g] for p in points})[1:]]
+        fit = np.column_stack(columns + ([line] if line is not None else []))
+        rest = y - fit @ np.linalg.lstsq(fit, y, rcond=None)[0]
+        return float(1 - (rest @ rest) / ((y - y.mean()) @ (y - y.mean())))
+
+    slope, start = np.polyfit(x, y, 1)
+    return {"points": points, "r": float(np.corrcoef(x, y)[0, 1]), "slope": float(slope), "intercept": float(start), "r2_stated": r2(line=x), "r2_package": r2("arm"),
+            "r2_package_and_agent": r2("arm", "agent"), "r2_all": r2("arm", "agent", line=x)}
+
+
 def size_curve(rows) -> dict:
-    """Raw files and search on the same two seeds at three sizes of the document pile."""
-    out = defaultdict(dict)
-    for arm in ("R0", "R2"):
-        for size, worlds in (("S", ("s2-S", "s3-S")), ("M", ("b2-M", "b3-M")), ("L", ("s2-L", "s3-L"))):
-            cells = {(w, g): [r for r in rows if (r["world"], r["arm"], r["agent"], r["condition"]) == (w, arm, g, "tools")] for w in worlds for g in AGENTS}
-            if all(cells.values()):
-                mean = lambda value, agents=AGENTS: float(np.mean([np.mean([value(r) for r in cells[w, g]]) for w in worlds for g in agents]))
-                out[arm][size] = {"accuracy": mean(correct), "cost_per_1000": mean(dollars), "tokens": mean(lambda r: r["tokens"]), "n": sum(map(len, cells.values())),
-                                  "by_agent": {g: {"accuracy": mean(correct, [g]), "cost_per_1000": mean(dollars, [g])} for g in AGENTS}}
-    return {a: s for a, s in out.items() if len(s) == 3}
+    """Raw files and search on the same two seeds at three sizes of the document pile, for the agents that answered all of it."""
+    sizes, arms = {"S": ("s2-S", "s3-S"), "M": ("b2-M", "b3-M"), "L": ("s2-L", "s3-L")}, ("R0", "R2")
+    cells = defaultdict(list)
+    for r in rows:
+        if r["condition"] == "tools":
+            cells[r["world"], r["arm"], r["agent"]].append(r)
+    agents = [g for g in AGENTS if all(cells.get((w, a, g)) for a in arms for worlds in sizes.values() for w in worlds)]
+    if not agents:
+        return {}
+    mean = lambda value, arm, worlds: float(np.mean([np.mean([value(r) for r in cells[w, arm, g]]) for w in worlds for g in agents]))
+    return {"agents": agents, "arms": {a: {s: {"accuracy": mean(correct, a, worlds), "cost_per_1000": mean(dollars, a, worlds), "tokens": mean(lambda r: r["tokens"], a, worlds),
+                                               "n": sum(len(cells[w, a, g]) for w in worlds for g in agents)} for s, worlds in sizes.items()} for a in arms}}
 
 
 def controls(rows) -> dict:
@@ -227,13 +277,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("runs", type=Path)
     ap.add_argument("--out", type=Path, default=Path(__file__).with_name("results.json"))
+    ap.add_argument("--plan", type=Path, default=ROOT / "benchmark" / "plan.json")
+    ap.add_argument("--corpora", type=Path, default=ROOT / "corpus")
     args = ap.parse_args()
-    rows = load(args.runs)
+    rows = planned(load(args.runs), json.loads(args.plan.read_text(encoding="utf-8")), args.corpora)
     result = {"answers": len(rows), "part_a": part_a(rows), "part_b": part_b(rows), "part_b_week_12": None, "controls": controls(rows), "size": size_curve(rows), "judges": judges(rows), "stores": stores(args.runs)}
     if result["part_b"].get("unfinished"):  # fifth amendment: the same tests on weeks 4 and 12, with every arm that got there
         result["part_b_week_12"] = part_b([r for r in rows if r["week"] <= 12])
     if len(result["part_b"]["worlds"]) > 1:
         result["packages"] = packages(result["stores"], result["part_b"])
+    result["contents_and_answers"] = contents_and_answers(rows, result["stores"])
     # The same tests with the verdicts of the other judge; an answer that it has not graded keeps the first verdict.
     second = [r | {"correct": r["second"]["correct"] if r["second"] and not r["error"] else r["correct"]} for r in rows]
     result["second_judge"] = {"part_a": part_a(second).get("A1_accuracy_pairs"), "part_b": {k: v for k, v in part_b(second).items() if k.startswith("B")}}

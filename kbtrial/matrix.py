@@ -40,6 +40,23 @@ def spent(root: Path, agent: str) -> float:
                for f in files for line in (f.read_text().splitlines() if f.suffix == ".jsonl" else [f.read_text()]))
 
 
+def sample(questions, corpus: str, checkpoint: int, size: Optional[int] = None) -> List[tuple]:
+    """(position, question) of a checkpoint in the order of asking; `size` limits it to a subset with the same mix of types.
+
+    The order depends on the world alone, so every arm gets the same questions, and a smaller sample is part of a larger one.
+    """
+    chosen = [x for x in questions if x.checkpoint == checkpoint]
+    random.Random(f"{corpus}:{checkpoint}").shuffle(chosen)
+    ranked = list(enumerate(chosen))
+    if size:
+        by_type = defaultdict(list)
+        for pos, x in ranked:
+            by_type[x.type].append((pos, x))
+        share = size / len(chosen)
+        ranked = sorted((p for rows in by_type.values() for p in rows[:max(1, round(len(rows) * share))]), key=lambda p: p[0])
+    return ranked
+
+
 class Matrix:
     def __init__(self, plan: Dict[str, Any], corpora: Path, root: Path):
         self.plan, self.corpora, self.root = plan, corpora, root
@@ -177,15 +194,7 @@ class Matrix:
             self.askers[key] = runner.Asker(self.dir(q["run"]), self.corpora / q["run"][0] / "questions.jsonl", q["agent"], q["condition"],
                                             timeout=self.plan.get("query_timeout", 900), retries=2, retry_wait=30, patience=20)
         asker = self.askers[key]
-        questions = [x for x in asker.questions if x.checkpoint == q["cp"]]
-        random.Random(f"{q['run'][0]}:{q['cp']}").shuffle(questions)
-        ranked = list(enumerate(questions))
-        if q["per_checkpoint"]:  # a subset that keeps the mix of question types
-            by_type = defaultdict(list)
-            for pos, x in ranked:
-                by_type[x.type].append((pos, x))
-            share = q["per_checkpoint"] / len(questions)
-            ranked = sorted((p for rows in by_type.values() for p in rows[:max(1, round(len(rows) * share))]), key=lambda p: p[0])
+        ranked = sample(asker.questions, q["run"][0], q["cp"], q["per_checkpoint"])
         q["todo"] = [(pos, x) for pos, x in ranked if x.id not in asker.done]
         return bool(q["todo"])
 

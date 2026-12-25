@@ -178,3 +178,10 @@ listed below.
 
 7. The measured pace of W1 and W2 leaves no margin at 06:50. The runs stop at 07:10, or earlier once every build has finished. This is the
    last change of the stop time; what is not complete then falls under rule 5.
+
+**25 December 2026, 01:45.** The first answers of part B had been given and partly graded, but nobody had looked at their accuracy.
+
+8. Luna's provider limits its tokens per minute, which allows about 20 answers a minute with part B's documents. Luna therefore answers 36 instead
+   of 45 questions per checkpoint of part B, 20 instead of 33 where the source documents are removed, and takes no part in the
+   size curve and the runs with all documents in the prompt. The smaller samples are part of the larger ones, keep the mix of types and are the
+   same for every arm. Answers to questions outside the sample that had already been given are not used.
