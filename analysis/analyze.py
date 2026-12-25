@@ -80,7 +80,7 @@ def planned(rows: list, plan: dict, corpora: Path, follow_up: bool = False) -> t
                     for arm in block["arms"]:
                         wanted[world, arm, reader, condition] |= ids
     place = lambda r: (r["world"], r["arm"], r["reader"], r["condition"])
-    kept = [r for r in rows if r["qid"] in wanted.get(place(r), ())]
+    kept = [r | {"planned": wanted[place(r)]} for r in rows if r["qid"] in wanted.get(place(r), ())]
     there = defaultdict(set)
     for r in kept:
         there[place(r)].add(r["qid"])
@@ -100,9 +100,10 @@ class Table:
                     raise ValueError(f"two answers to {r['qid']} in {r['run']}")
                 cell[r["qid"]] = r
         worlds = sorted({w for w, _, _ in cells})
-        asked = {(w, g): set().union(*(cells.get((w, g, a), ()) for a in arms)) for w in worlds for g in agents}
+        # What the plan asks for, so that a question that no arm has answered counts as missing.
+        asked = {(w, g): set().union(*(r.get("planned") or {r["qid"]} for a in arms for r in cells.get((w, g, a), {}).values())) for w in worlds for g in agents}
         done = {(w, a) for w in worlds for a in arms if all(asked[w, g] and set(cells.get((w, g, a), ())) == asked[w, g] for g in agents)}
-        self.arms = [a for a in arms if sum((w, a) in done for w in worlds) >= min(min_worlds, len(worlds))]
+        self.arms = [a for a in arms if sum((w, a) in done for w in worlds) >= min_worlds]
         self.unfinished = [a for a in arms if a not in self.arms]
         self.worlds = [w for w in worlds if self.arms and all((w, a) in done for a in self.arms)]
         self.cells = cells
@@ -207,7 +208,7 @@ def beside(rows) -> dict:
     """Part B for both agents on the same questions in the same worlds, at the checkpoints that both reached. Described, not tested."""
     out = {g: {} for g in AGENTS}
     for week in (4, 12):
-        mine = [r for r in rows if r["week"] == week and r["condition"] == "tools" and r["world"].startswith("b")]
+        mine = [r | {"planned": None} for r in rows if r["week"] == week and r["condition"] == "tools" and r["world"].startswith("b")]
         both = set.intersection(*({(r["world"], r["qid"]) for r in mine if r["agent"] == g and r["arm"] == "R0"} for g in AGENTS))
         for agent in AGENTS:  # Haiku first: it finished fewer worlds, and Luna is shown for those
             t = Table([r for r in mine if (r["world"], r["qid"]) in both], [*PACKAGES, "L1"], "tools", "b", [agent])
@@ -550,7 +551,7 @@ def main():
     followed, missing_follow_up = planned(everything, plan, args.corpora, follow_up=True)
     result = {"answers": len(rows), "answers_by_reader": Counter(r["agent"] for r in rows), "missing": missing | {f"{k} (follow-up)": n for k, n in missing_follow_up.items()}, "follow_up_answers": len(followed), "part_a": part_a(rows), "part_b": part_b(rows, agents=TESTED), "part_b_week_12": None, "both_agents": beside(rows), "third_reader": third_reader(rows), "controls": controls(rows), "size": size_curve(rows), "judges": judges([*rows, *followed, *load(args.knockout), *load(args.knockout.with_name(args.knockout.name + "-history"))]), "stores": stores(args.runs)}
     if result["part_b"].get("unfinished"):  # fifth amendment: the same tests on weeks 4 and 12, with every arm that got there
-        result["part_b_week_12"] = part_b([r for r in rows if r["week"] <= 12], agents=TESTED)
+        result["part_b_week_12"] = part_b([r | {"planned": None} for r in rows if r["week"] <= 12], agents=TESTED)
     if "arms" in result["part_b"]:
         result["packages"] = packages(result["stores"], result["part_b"], rows)
     result["asked_facts"] = asked_facts(rows, result["stores"], args.corpora)

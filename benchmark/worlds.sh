@@ -6,7 +6,9 @@ cd "$(dirname "$0")/.."
 
 world() { # name seed size questions [more options of gen]
   python3 -m kbtrial gen --out "corpus/$1" --seed "$2" --difficulty structural --size "$3" --questions "$4" --rates benchmark/rates.json "${@:5}" > /dev/null
-  echo "$1: $(python3 proof/solve.py "corpus/$1" --out "corpus/$1/proof.jsonl" | tail -1)"
+  local proof
+  proof=$(python3 proof/solve.py "corpus/$1" --out "corpus/$1/proof.jsonl" | tail -1) || { echo "$1: not proven, $proof" >&2; return 1; }
+  echo "$1: $proof"
 }
 
 for s in 21 22 23 24 25 26; do world "f$s-S" "$s" S 150 --projects 48 --clients 24 --people 120; done  # part A

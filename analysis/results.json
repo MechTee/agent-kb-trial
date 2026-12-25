@@ -2827,13 +2827,13 @@
       "loyalty programme"
      ],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.4166666666666667
-      },
       "luna-api-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.4166666666666667
       }
      },
      "decoys": {
@@ -2883,13 +2883,13 @@
       "loyalty programme"
      ],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.5
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.5
       }
      },
      "decoys": {
@@ -2938,13 +2938,13 @@
       "loyalty programme"
      ],
      "read": {
-      "luna-api": {
-       "n": 37,
-       "opened": 0.5405405405405406
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 37,
+       "opened": 0.5405405405405406
       }
      },
      "decoys": {
@@ -3083,13 +3083,13 @@
      "files": 1,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.6666666666666666
-      },
       "luna-api-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.6666666666666666
       }
      },
      "decoys": {
@@ -3126,13 +3126,13 @@
      "files": 1,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.6944444444444444
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.7222222222222222
       }
      },
      "decoys": {
@@ -3169,13 +3169,13 @@
      "files": 1,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 37,
-       "opened": 0.7567567567567568
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 37,
+       "opened": 0.7567567567567568
       }
      },
      "decoys": {
@@ -3365,13 +3365,13 @@
      "files": 23,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 1.0
-      },
       "luna-api-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 1.0
       }
      },
      "decoys": {
@@ -3408,13 +3408,13 @@
      "files": 32,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.9722222222222222
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.9722222222222222
       }
      },
      "decoys": {
@@ -3451,13 +3451,13 @@
      "files": 54,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 37,
-       "opened": 1.0
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 37,
+       "opened": 1.0
       }
      },
      "decoys": {
@@ -3559,7 +3559,7 @@
      "read": {
       "haiku": {
        "n": 48,
-       "opened": 0.3125
+       "opened": 0.3333333333333333
       }
      },
      "decoys": {
@@ -3608,13 +3608,13 @@
      "files": 2,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.9722222222222222
-      },
       "luna-api-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.9722222222222222
       }
      },
      "decoys": {
@@ -3651,13 +3651,13 @@
      "files": 2,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.9166666666666666
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.9166666666666666
       }
      },
      "decoys": {
@@ -3694,13 +3694,13 @@
      "files": 2,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 37,
-       "opened": 1.0
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 37,
+       "opened": 1.0
       }
      },
      "decoys": {
@@ -3851,13 +3851,13 @@
      "files": 163,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.25
-      },
       "luna-api-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.25
       }
      },
      "decoys": {
@@ -3894,13 +3894,13 @@
      "files": 404,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.2222222222222222
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.2222222222222222
       }
      },
      "decoys": {
@@ -3937,13 +3937,13 @@
      "files": 580,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 37,
-       "opened": 0.35135135135135137
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 37,
+       "opened": 0.35135135135135137
       }
      },
      "decoys": {
@@ -4094,13 +4094,13 @@
      "files": 73,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.5833333333333334
-      },
       "luna-api-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.5833333333333334
       }
      },
      "decoys": {
@@ -4137,13 +4137,13 @@
      "files": 180,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.6111111111111112
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.6111111111111112
       }
      },
      "decoys": {
@@ -4182,13 +4182,13 @@
       "mobile app relaunch"
      ],
      "read": {
-      "luna-api": {
-       "n": 37,
-       "opened": 0.7837837837837838
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 37,
+       "opened": 0.7837837837837838
       }
      },
      "decoys": {
@@ -4361,13 +4361,13 @@
      "files": 68,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 35,
-       "opened": 0.4
-      },
       "luna-api-curated-only": {
        "n": 20,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 35,
+       "opened": 0.4
       }
      },
      "decoys": {
@@ -4417,13 +4417,13 @@
       "ERP cutover"
      ],
      "read": {
-      "luna-api": {
-       "n": 35,
-       "opened": 0.6
-      },
       "luna-api-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 35,
+       "opened": 0.6
       }
      },
      "decoys": {
@@ -4473,13 +4473,13 @@
       "ERP cutover"
      ],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.6666666666666666
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.6666666666666666
       }
      },
      "decoys": {
@@ -4618,13 +4618,13 @@
      "files": 1,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 35,
-       "opened": 0.6285714285714286
-      },
       "luna-api-curated-only": {
        "n": 20,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 35,
+       "opened": 0.6285714285714286
       }
      },
      "decoys": {
@@ -4661,13 +4661,13 @@
      "files": 1,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 35,
-       "opened": 0.6857142857142857
-      },
       "luna-api-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 35,
+       "opened": 0.6857142857142857
       }
      },
      "decoys": {
@@ -4704,13 +4704,13 @@
      "files": 1,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.8888888888888888
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.8888888888888888
       }
      },
      "decoys": {
@@ -4939,13 +4939,13 @@
      "files": 15,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 35,
-       "opened": 0.9714285714285714
-      },
       "luna-api-curated-only": {
        "n": 20,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 35,
+       "opened": 0.9714285714285714
       }
      },
      "decoys": {
@@ -4982,13 +4982,13 @@
      "files": 24,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 35,
-       "opened": 1.0
-      },
       "luna-api-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 35,
+       "opened": 1.0
       }
      },
      "decoys": {
@@ -5025,13 +5025,13 @@
      "files": 51,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.9722222222222222
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.9722222222222222
       }
      },
      "decoys": {
@@ -5172,7 +5172,7 @@
      "read": {
       "haiku": {
        "n": 76,
-       "opened": 0.3157894736842105
+       "opened": 0.3026315789473684
       }
      },
      "decoys": {
@@ -5221,13 +5221,13 @@
      "files": 2,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 35,
-       "opened": 0.9142857142857143
-      },
       "luna-api-curated-only": {
        "n": 20,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 35,
+       "opened": 0.9142857142857143
       }
      },
      "decoys": {
@@ -5264,13 +5264,13 @@
      "files": 2,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 35,
-       "opened": 0.9142857142857143
-      },
       "luna-api-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 35,
+       "opened": 0.9142857142857143
       }
      },
      "decoys": {
@@ -5307,13 +5307,13 @@
      "files": 2,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.9444444444444444
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.9444444444444444
       }
      },
      "decoys": {
@@ -5464,13 +5464,13 @@
      "files": 19,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 35,
-       "opened": 0.34285714285714286
-      },
       "luna-api-curated-only": {
        "n": 20,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 35,
+       "opened": 0.34285714285714286
       }
      },
      "decoys": {
@@ -5510,13 +5510,13 @@
       "fraud scoring"
      ],
      "read": {
-      "luna-api": {
-       "n": 35,
-       "opened": 0.22857142857142856
-      },
       "luna-api-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 35,
+       "opened": 0.22857142857142856
       }
      },
      "decoys": {
@@ -5556,13 +5556,13 @@
       "fraud scoring"
      ],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.1388888888888889
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.1388888888888889
       }
      },
      "decoys": {
@@ -5752,13 +5752,13 @@
      "files": 73,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 35,
-       "opened": 0.6857142857142857
-      },
       "luna-api-curated-only": {
        "n": 20,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 35,
+       "opened": 0.6857142857142857
       }
      },
      "decoys": {
@@ -5795,13 +5795,13 @@
      "files": 155,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 35,
-       "opened": 0.6571428571428571
-      },
       "luna-api-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 35,
+       "opened": 0.6571428571428571
       }
      },
      "decoys": {
@@ -5838,13 +5838,13 @@
      "files": 449,
      "split": [],
      "read": {
-      "luna-api": {
-       "n": 36,
-       "opened": 0.8888888888888888
-      },
       "luna-api-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-api": {
+       "n": 36,
+       "opened": 0.8888888888888888
       }
      },
      "decoys": {
@@ -6017,13 +6017,13 @@
      "files": 48,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 38,
-       "opened": 0.2894736842105263
-      },
       "luna-sub-curated-only": {
        "n": 23,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 38,
+       "opened": 0.2894736842105263
       }
      },
      "decoys": {
@@ -6060,13 +6060,13 @@
      "files": 58,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 39,
-       "opened": 0.15384615384615385
-      },
       "luna-sub-curated-only": {
        "n": 20,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 39,
+       "opened": 0.15384615384615385
       }
      },
      "decoys": {
@@ -6107,13 +6107,13 @@
        "n": 22,
        "opened": 0.0
       },
-      "luna-sub": {
-       "n": 36,
-       "opened": 0.16666666666666666
-      },
       "luna-sub-curated-only": {
        "n": 2,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 36,
+       "opened": 0.16666666666666666
       }
      },
      "decoys": {
@@ -6256,13 +6256,13 @@
        "n": 38,
        "opened": 0.6842105263157895
       },
-      "luna-sub": {
-       "n": 38,
-       "opened": 0.6052631578947368
-      },
       "luna-sub-curated-only": {
        "n": 23,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 38,
+       "opened": 0.6052631578947368
       }
      },
      "decoys": {
@@ -6299,13 +6299,13 @@
      "files": 1,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 39,
-       "opened": 0.3076923076923077
-      },
       "luna-sub-curated-only": {
        "n": 20,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 39,
+       "opened": 0.3076923076923077
       }
      },
      "decoys": {
@@ -6342,13 +6342,13 @@
      "files": 1,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 36,
-       "opened": 0.3055555555555556
-      },
       "luna-sub-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 36,
+       "opened": 0.3055555555555556
       }
      },
      "decoys": {
@@ -6542,13 +6542,13 @@
        "n": 38,
        "opened": 0.9210526315789473
       },
-      "luna-sub": {
-       "n": 38,
-       "opened": 0.9473684210526315
-      },
       "luna-sub-curated-only": {
        "n": 23,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 38,
+       "opened": 0.9473684210526315
       }
      },
      "decoys": {
@@ -6585,13 +6585,13 @@
      "files": 37,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 39,
-       "opened": 0.8461538461538461
-      },
       "luna-sub-curated-only": {
        "n": 20,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 39,
+       "opened": 0.8461538461538461
       }
      },
      "decoys": {
@@ -6628,13 +6628,13 @@
      "files": 56,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 36,
-       "opened": 0.9444444444444444
-      },
       "luna-sub-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 36,
+       "opened": 0.9444444444444444
       }
      },
      "decoys": {
@@ -6831,13 +6831,13 @@
        "n": 38,
        "opened": 1.0
       },
-      "luna-sub": {
-       "n": 38,
-       "opened": 0.6842105263157895
-      },
       "luna-sub-curated-only": {
        "n": 23,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 38,
+       "opened": 0.6842105263157895
       }
      },
      "decoys": {
@@ -6874,13 +6874,13 @@
      "files": 2,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 39,
-       "opened": 0.6923076923076923
-      },
       "luna-sub-curated-only": {
        "n": 20,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 39,
+       "opened": 0.6923076923076923
       }
      },
      "decoys": {
@@ -6917,13 +6917,13 @@
      "files": 2,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 36,
-       "opened": 0.75
-      },
       "luna-sub-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 36,
+       "opened": 0.75
       }
      },
      "decoys": {
@@ -7078,13 +7078,13 @@
        "n": 38,
        "opened": 0.21052631578947367
       },
-      "luna-sub": {
-       "n": 38,
-       "opened": 0.21052631578947367
-      },
       "luna-sub-curated-only": {
        "n": 23,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 38,
+       "opened": 0.21052631578947367
       }
      },
      "decoys": {
@@ -7121,13 +7121,13 @@
      "files": 79,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 39,
-       "opened": 0.10256410256410256
-      },
       "luna-sub-curated-only": {
        "n": 20,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 39,
+       "opened": 0.10256410256410256
       }
      },
      "decoys": {
@@ -7164,13 +7164,13 @@
      "files": 107,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 36,
-       "opened": 0.19444444444444445
-      },
       "luna-sub-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 36,
+       "opened": 0.19444444444444445
       }
      },
      "decoys": {
@@ -7364,13 +7364,13 @@
        "n": 38,
        "opened": 0.5263157894736842
       },
-      "luna-sub": {
-       "n": 38,
-       "opened": 0.4473684210526316
-      },
       "luna-sub-curated-only": {
        "n": 23,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 38,
+       "opened": 0.4473684210526316
       }
      },
      "decoys": {
@@ -7407,13 +7407,13 @@
      "files": 199,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 39,
-       "opened": 0.4358974358974359
-      },
       "luna-sub-curated-only": {
        "n": 20,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 39,
+       "opened": 0.4358974358974359
       }
      },
      "decoys": {
@@ -7450,13 +7450,13 @@
      "files": 377,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 36,
-       "opened": 0.5277777777777778
-      },
       "luna-sub-curated-only": {
        "n": 22,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 36,
+       "opened": 0.5277777777777778
       }
      },
      "decoys": {
@@ -7629,13 +7629,13 @@
      "files": 57,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 38,
-       "opened": 0.2631578947368421
-      },
       "luna-sub-curated-only": {
        "n": 23,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 38,
+       "opened": 0.2631578947368421
       }
      },
      "decoys": {
@@ -7685,13 +7685,13 @@
       "field service app"
      ],
      "read": {
-      "luna-sub": {
-       "n": 35,
-       "opened": 0.42857142857142855
-      },
       "luna-sub-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 35,
+       "opened": 0.42857142857142855
       }
      },
      "decoys": {
@@ -7889,13 +7889,13 @@
        "n": 38,
        "opened": 0.7368421052631579
       },
-      "luna-sub": {
-       "n": 38,
-       "opened": 0.34210526315789475
-      },
       "luna-sub-curated-only": {
        "n": 23,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 38,
+       "opened": 0.34210526315789475
       }
      },
      "decoys": {
@@ -7932,13 +7932,13 @@
      "files": 1,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 35,
-       "opened": 0.2857142857142857
-      },
       "luna-sub-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 35,
+       "opened": 0.2857142857142857
       }
      },
      "decoys": {
@@ -7975,13 +7975,13 @@
      "files": 1,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 35,
-       "opened": 0.4
-      },
       "luna-sub-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 35,
+       "opened": 0.4
       }
      },
      "decoys": {
@@ -8175,13 +8175,13 @@
        "n": 38,
        "opened": 1.0
       },
-      "luna-sub": {
-       "n": 38,
-       "opened": 0.868421052631579
-      },
       "luna-sub-curated-only": {
        "n": 23,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 38,
+       "opened": 0.868421052631579
       }
      },
      "decoys": {
@@ -8218,13 +8218,13 @@
      "files": 94,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 35,
-       "opened": 0.8571428571428571
-      },
       "luna-sub-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 35,
+       "opened": 0.8571428571428571
       }
      },
      "decoys": {
@@ -8261,13 +8261,13 @@
      "files": 205,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 35,
-       "opened": 0.8571428571428571
-      },
       "luna-sub-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 35,
+       "opened": 0.8571428571428571
       }
      },
      "decoys": {
@@ -8461,13 +8461,13 @@
        "n": 38,
        "opened": 0.9736842105263158
       },
-      "luna-sub": {
-       "n": 38,
-       "opened": 0.6842105263157895
-      },
       "luna-sub-curated-only": {
        "n": 23,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 38,
+       "opened": 0.6842105263157895
       }
      },
      "decoys": {
@@ -8504,13 +8504,13 @@
      "files": 2,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 35,
-       "opened": 0.7428571428571429
-      },
       "luna-sub-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 35,
+       "opened": 0.7428571428571429
       }
      },
      "decoys": {
@@ -8547,13 +8547,13 @@
      "files": 2,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 35,
-       "opened": 0.6857142857142857
-      },
       "luna-sub-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 35,
+       "opened": 0.6857142857142857
       }
      },
      "decoys": {
@@ -8708,13 +8708,13 @@
        "n": 38,
        "opened": 0.34210526315789475
       },
-      "luna-sub": {
-       "n": 38,
-       "opened": 0.23684210526315788
-      },
       "luna-sub-curated-only": {
        "n": 23,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 38,
+       "opened": 0.23684210526315788
       }
      },
      "decoys": {
@@ -8751,13 +8751,13 @@
      "files": 36,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 35,
-       "opened": 0.22857142857142856
-      },
       "luna-sub-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 35,
+       "opened": 0.22857142857142856
       }
      },
      "decoys": {
@@ -8794,13 +8794,13 @@
      "files": 50,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 35,
-       "opened": 0.2
-      },
       "luna-sub-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 35,
+       "opened": 0.2
       }
      },
      "decoys": {
@@ -8994,13 +8994,13 @@
        "n": 38,
        "opened": 0.7631578947368421
       },
-      "luna-sub": {
-       "n": 38,
-       "opened": 0.5526315789473685
-      },
       "luna-sub-curated-only": {
        "n": 23,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 38,
+       "opened": 0.5526315789473685
       }
      },
      "decoys": {
@@ -9037,13 +9037,13 @@
      "files": 196,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 35,
-       "opened": 0.5714285714285714
-      },
       "luna-sub-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 35,
+       "opened": 0.5714285714285714
       }
      },
      "decoys": {
@@ -9080,13 +9080,13 @@
      "files": 443,
      "split": [],
      "read": {
-      "luna-sub": {
-       "n": 35,
-       "opened": 0.4
-      },
       "luna-sub-curated-only": {
        "n": 21,
        "opened": 0.0
+      },
+      "luna-sub": {
+       "n": 35,
+       "opened": 0.4
       }
      },
      "decoys": {
@@ -9250,7 +9250,7 @@
       0
      ],
      "stores": 4,
-     "opened": 0.4933913308913309,
+     "opened": 0.5003357753357753,
      "decoys": {
       "properties": 0.24294908238136692,
       "items": 0.3663632715599008
@@ -9305,7 +9305,7 @@
       0
      ],
      "stores": 4,
-     "opened": 0.3867613636363636,
+     "opened": 0.39196969696969697,
      "decoys": {
       "properties": 0.04223256326965588,
       "items": 0.04310344827586207
@@ -9326,7 +9326,7 @@
       0
      ],
      "stores": 3,
-     "opened": 0.3100444773906597,
+     "opened": 0.30565851247837905,
      "decoys": {
       "properties": 0.043379762052812666,
       "items": 0.051948051948051945

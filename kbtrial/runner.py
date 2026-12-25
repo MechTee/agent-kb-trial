@@ -343,13 +343,19 @@ def _build(corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], ar
                 return r
         return None
 
+    def attempts_logged(week: int) -> int:
+        """A resumed build counts on, so that the logs of earlier attempts, and what they cost, are kept."""
+        found = [re.fullmatch(r"(?:ingest|post)-w\d+(?:-s\d+)?(?:-try(\d+))?(?:-part\d+)?", f.stem) for f in logs.glob(f"*-w{week:02d}*.json")]
+        return max((int(m[1] or 0) + 1 for m in found if m), default=0)
+
     for week in range(first, weeks + 1):
-        for n in range(retries + 1):
+        before = attempts_logged(week)
+        for n in range(before, before + retries + 1):
             fail = attempt(week, n)
             if fail is None:
                 break
             _reset_store(store)  # drop the failed week's partial edits and inbox copy
-            if n < retries:
+            if n < before + retries:
                 time.sleep(retry_wait if _limited(fail) else 5)
         else:
             tail = (fail.get("stdout") or "")[-300:] or fail.get("stderr", "")[-300:]
@@ -369,6 +375,13 @@ MAX_TURNS = 12
 _COMPLETE = re.compile(r"STATUS:\W*complete\b", re.I)
 CONTINUE = """The work is not finished. Go on now: read what you have not read in full, and process every remaining file by the rules
 in `AGENTS.md`. End your turn with the status line again."""
+
+
+
+def trace_name(qid: str, attempt: int) -> str:
+    """The file of one session. The row of an answer says how many attempts and waits it took; the last session gave the answer."""
+    return f"{qid}{f'-try{attempt}' if attempt else ''}.jsonl.gz"
+
 
 ANSWER_RE = re.compile(r"\{[^{}]*\"answer\"[^{}]*\}", re.S)
 
@@ -539,7 +552,7 @@ class Asker:
             return agents.chat(self.h, mark + after, before, self.timeout)
         tools = _tools_bin(self.run_dir)
         if self.sandboxed:
-            trace = self.run_dir / "traces" / stem(self.harness, self.condition) / f"{q.id}{f'-try{attempt}' if attempt else ''}.jsonl.gz"
+            trace = self.run_dir / "traces" / stem(self.harness, self.condition) / trace_name(q.id, attempt)
             return agents.work(self.h, prompt, snap, False, tools.parent if tools else None, self.timeout, trace)
         work = self.tmp / f"q-{q.id}"
         try:

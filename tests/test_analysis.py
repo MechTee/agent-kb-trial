@@ -114,6 +114,16 @@ class AnalysisTest(unittest.TestCase):
             loaded = analyze.load(Path(tmp))
         self.assertEqual([(r["agent"], r["correct"]) for r in loaded], [("luna", False), ("luna", True)])
 
+    def test_a_question_that_no_arm_has_answered_is_missing(self):
+        worlds = ["b2-M", "b3-M", "b4-M", "b5-M"]
+        planned = {r["qid"] for r in rows(worlds[:1], ["R0"], lambda w, a: 1.0)}
+        stopped = [r | {"planned": planned} for r in rows(worlds, self.ARMS_B, lambda w, a: 0.8) if r["week"] <= 12]
+        self.assertEqual(analyze.part_b(stopped)["unfinished"], self.ARMS_B)
+        self.assertEqual(analyze.part_b([r | {"planned": None} for r in stopped])["unfinished"], [])
+
+    def test_two_worlds_are_too_few_for_a_test(self):
+        self.assertEqual(analyze.part_b(rows(["b2-M", "b3-M"], self.ARMS_B, lambda w, a: 0.8))["unfinished"], self.ARMS_B)
+
     def test_the_answers_to_one_question_are_no_independent_cases(self):
         cases = [{"question": ("b2-M", q), "with": 100.0 * (q == "Q1"), "without": 0.0} for q in ("Q1", "Q2") for _ in range(50)]
         self.assertEqual(analyze.question_interval(cases, "with", "without", 200), {"estimate": 50.0, "low": 0.0, "high": 100.0})

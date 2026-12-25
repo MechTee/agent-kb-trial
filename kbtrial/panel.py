@@ -12,7 +12,7 @@ import random
 import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from . import agents
 from . import questions as qmod
@@ -37,11 +37,21 @@ def _gold(q: qmod.Question) -> str:
     return q.gold + (f" (also accepted: {', '.join(q.aliases)})" if q.aliases else "")
 
 
+def _files(q: qmod.Question, a: Dict[str, Any]) -> Optional[List[str]]:
+    """The cited files if they count: only if the answer itself names no source, as with the rule judge."""
+    return list(map(str, a.get("citations") or [])) if q.type == "provenance" and not re.search(r"\bS\d{4}\b", str(a.get("answer") or "")) else None
+
+
+def _seen(q: qmod.Question, a: Dict[str, Any]) -> List[Any]:
+    """All that the judge sees of an answer. A verdict is kept as long as this stays the same."""
+    files = _files(q, a)
+    return [a.get("answer"), bool(a.get("abstain"))] + ([files] if files is not None else [])
+
+
 def _item(n: int, q: qmod.Question, a: Dict[str, Any]) -> str:
     said = " ".join((a.get("answer") or "").split())[:1500] or "(empty)"
-    # The files count only if the answer itself names no source, as with the rule judge.
-    ask_files = q.type == "provenance" and not re.search(r"\bS\d{4}\b", said)
-    cites = f"\nCited files: {', '.join(map(str, a.get('citations') or [])) or 'none'}" if ask_files else ""
+    files = _files(q, a)
+    cites = "" if files is None else f"\nCited files: {', '.join(files) or 'none'}"
     return f"### {n}\nQuestion: {q.text}\nGold: {_gold(q)}\nAnswer: {'(abstained) ' if a.get('abstain') else ''}{said}{cites}"
 
 
@@ -54,8 +64,7 @@ def judge(run_dir: Path, qfile: Path, harness: str, judge_harness: str, conditio
     qs = {q.id: q for q in qmod.load(qfile)}
     answers = {a["qid"]: a for a in read_jsonl(run_dir / f"answers-{name}.jsonl") if not a.get("error")}
     out = run_dir / f"panel-{name}-{judge_harness}.jsonl"
-    key = lambda a: [a.get("answer"), bool(a.get("abstain"))]  # noqa: E731
-    kept = [r for r in (read_jsonl(out) if out.exists() else []) if r["qid"] in answers and r["judged"] == key(answers[r["qid"]])]
+    kept = [r for r in (read_jsonl(out) if out.exists() else []) if r["qid"] in answers and r["judged"] == _seen(qs[r["qid"]], answers[r["qid"]])]
     todo = sorted(set(answers) - {r["qid"] for r in kept})
     random.Random(f"{run_dir.name}:{name}").shuffle(todo)  # a batch mixes checkpoints and question types
     template = (ROOT / "prompts" / "judge-batch.md").read_text(encoding="utf-8")
@@ -74,7 +83,7 @@ def judge(run_dir: Path, qfile: Path, harness: str, judge_harness: str, conditio
             if set(verdicts) == set(range(1, len(qids) + 1)) and all(isinstance(v.get("correct"), bool) for v in verdicts.values()):
                 cost = (r["usage"]["cost_usd"] or 0) / len(qids)
                 return [{"qid": q, "judge": judge_harness, "correct": verdicts[i]["correct"], "reason": str(verdicts[i].get("reason", ""))[:300],
-                         "judged": key(answers[q]), "cost_usd": cost} for i, q in enumerate(qids, 1)]
+                         "judged": _seen(qs[q], answers[q]), "cost_usd": cost} for i, q in enumerate(qids, 1)]
         return []  # no usable reply; a rerun asks again
 
     batches = [todo[i:i + BATCH] for i in range(0, len(todo), BATCH)]

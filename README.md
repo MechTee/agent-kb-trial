@@ -65,7 +65,8 @@ bash benchmark/worlds.sh                                            # all 14 wor
 python3 -m kbtrial matrix --plan benchmark/plan.json --runs runs/main   # resumes where it stopped
 python3 -m kbtrial.grade runs/main                                  # rule judge, second judge, store contents
 python3 -m kbtrial.knockout runs/main runs/knockout b{2,3}-M-{M1,T1,W1,W2,O1,I1}-luna   # facts taken out
-python3 -m kbtrial.grade runs/knockout --no-panel
+python3 -m kbtrial.knockout runs/main runs/knockout-history b{2,3}-M-{M1,T1,W1,W2,O1,I1}-luna --history   # outdated values, too
+for d in runs/knockout runs/knockout-history; do python3 -m kbtrial.grade $d; done
 uv run analysis/analyze.py runs/main --out analysis/results.json
 python3 analysis/figures.py                                         # figures for the paper and the site
 typst compile --root . paper/paper.typ site/public/form-or-facts.pdf

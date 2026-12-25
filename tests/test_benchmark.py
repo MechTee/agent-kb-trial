@@ -13,7 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from kbtrial import agents, contextual, coverage, judge, layouts, matrix, panel, questions, runner, sandbox  # noqa: E402
+from kbtrial import agents, contextual, coverage, grade, judge, layouts, matrix, panel, questions, runner, sandbox  # noqa: E402
 
 RATES = ROOT / "benchmark" / "rates.json"
 
@@ -265,6 +265,23 @@ class JudgeTest(unittest.TestCase):
     def test_a_judge_does_not_grade_its_own_family(self):
         with self.assertRaises(SystemExit):
             panel.judge(Path("."), Path("q"), "haiku", "haiku")
+
+    def test_a_verdict_lasts_as_long_as_the_judge_sees_the_same(self):
+        source = questions.Question(id="Q1", text="Which document says so?", gold="S0001", type="provenance", checkpoint=4, gold_sources=["S0001"])
+        cited = lambda answer, files: panel._seen(source, {"answer": answer, "abstain": False, "citations": files})
+        self.assertNotEqual(cited("the charter", ["S0002.md"]), cited("the charter", ["S0001.md"]))
+        self.assertEqual(cited("S0001", ["a.md"]), cited("S0001", ["b.md"]))  # the answer names its source, so the judge sees no files
+
+    def test_the_accepted_session_is_measured_not_the_failed_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            (run / "traces" / "luna-api").mkdir(parents=True)
+            for name in ("Q0001.jsonl.gz", "Q0001-try1.jsonl.gz", "Q0001-try2.jsonl.gz", "Q0002.jsonl.gz"):
+                (run / "traces" / "luna-api" / name).touch()
+            rows = [{"qid": "Q0001", "checkpoint": 4, "attempts": 1, "waits": 2}, {"qid": "Q0002", "checkpoint": 4, "attempts": 1, "waits": 0}, {"qid": "Q0003", "checkpoint": 12, "attempts": 1}]
+            (run / "answers-luna-api.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            self.assertEqual({q: t.name for q, t in grade.sessions(run, 4)["luna-api"].items()}, {"Q0001": "Q0001-try2.jsonl.gz", "Q0002": "Q0002.jsonl.gz"})
+            self.assertEqual(grade.sessions(run, 12), {})
 
 
 class AgentOutputTest(unittest.TestCase):
