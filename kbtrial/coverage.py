@@ -39,10 +39,10 @@ def curated_files(store: Path, arm: Dict) -> List[Path]:
             and not (rel := p.relative_to(store).as_posix()).startswith(skip + (".",)) and "/." not in rel]
 
 
-def _facts(store: Path) -> List[Dict]:
-    """The rows of a fact store that hold now."""
+def _facts(store: Path, history: bool = False) -> List[Dict]:
+    """The rows of a fact store that hold now, or all of them."""
     out = subprocess.run([sys.executable, "_tools/facts.py", "export"], cwd=store, capture_output=True, text=True).stdout
-    return [row for row in map(json.loads, out.splitlines()) if not row["invalid_at"]]
+    return [row for row in map(json.loads, out.splitlines()) if history or not row["invalid_at"]]
 
 
 def _sentence(row: Dict) -> str:
@@ -84,13 +84,15 @@ def _states(page: Tuple[str, str], what: str, value: str, known: layouts.Known) 
                                   and (not words or any(w in line or w in context for w in words)))
 
 
-def cut(store: Path, arm: Dict, facts: Iterable[Tuple], known: layouts.Known) -> int:
-    """Delete every line of the curated files that states one of these facts (page, what, value). Returns how many lines went."""
+def cut(store: Path, arm: Dict, facts: Iterable[Tuple], known: layouts.Known, history: bool = False) -> int:
+    """Delete every line of the curated files that states one of these facts (page, what, value). Returns how many lines went.
+
+    A fact store also has rows that no longer hold; they go only with `history`."""
     tests, n = [_states(*fact, known) for fact in facts], 0
     hit = lambda context, line: any(states(context, line.lower()) for states in tests)
     for p in curated_files(store, arm):
         if p.suffix == ".db":
-            gone = [(row["id"],) for row in _facts(store) if hit("", _sentence(row))]
+            gone = [(row["id"],) for row in _facts(store, history) if hit("", _sentence(row))]
             with closing(sqlite3.connect(p)) as db, db:
                 db.executemany("DELETE FROM facts WHERE id = ?", gone)
                 db.execute("INSERT INTO words(words) VALUES ('rebuild')")

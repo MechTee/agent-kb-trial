@@ -252,3 +252,11 @@ the data and listed 18 points. The planned tests stay as they are; what follows 
     the questions, so it describes these stores. The raw files on the same questions and each package are shown beside it, without tests.
 31. Correction to item 26: the 66 contradictions between rule and second judge belong to the whole study, not to part B alone.
 32. Codename questions (item 28) are now sorted by project and not by store, because in two of the six stores one of the twelve projects had no second record.
+
+**25 December 2026, 06:30.** The result of item 30 was known: 87% right with the unchanged stores, 58% with the changed ones, 84% with the raw files. No answer to item 33 existed.
+
+33. Of the 97 wrong answers with the changed stores 65 name a value that had held earlier. Item 30 left earlier values in the stores, and the same model, asked for a fourth review, noted that
+    this does not prove that they caused the errors. So the same stores are changed once more: the lines that state an earlier value of the same facts go as well (`--history`). Only questions
+    about a value that has changed before are asked. Outcome: right answers without both values minus right answers without the current value only, on the same questions, with an
+    interval from resampling the questions. If the earlier value misleads, this difference is positive.
+34. Also not planned: the interval for the changed stores against the raw files in item 30, and what the wrong answers name instead.

@@ -3,6 +3,9 @@
 For every question about one current value that the store states, each line that states it is deleted from the curated files. All else
 stays, the documents too. The question then goes to the changed store, so every answer has a twin from the unchanged store of the main
 run. The changed stores live in a directory of their own and enter no other result.
+
+Values that held earlier stay in the store. With --history the lines that state them are deleted as well, and only questions about a value
+that has changed are asked. The difference between the two shows what an outdated note does.
 """
 from __future__ import annotations
 
@@ -10,6 +13,7 @@ import argparse
 import json
 import shutil
 import zlib
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import List
@@ -18,7 +22,7 @@ from . import coverage, layouts, questions
 from .runner import Asker, _git, load_arm, snapshot, stem
 
 
-def prepare(run: Path, out: Path, corpus: Path, reader: str) -> None:
+def prepare(run: Path, out: Path, corpus: Path, reader: str, history: bool = False) -> None:
     """A copy of the store at every checkpoint, without the values that the main run was asked for."""
     meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
     arm, built = load_arm(meta["arm"]), json.loads((run / "stores.json").read_text(encoding="utf-8"))
@@ -28,15 +32,20 @@ def prepare(run: Path, out: Path, corpus: Path, reader: str) -> None:
     _git(store, "init", "-q", "-b", "main")
     for week in meta["checkpoints"]:
         tag, known = f"cp-{week:02d}", layouts.Known(corpus, week)
-        facts = {coverage._label(page, what): (page, what, coverage._value(value)) for page, what, value, *_ in known.rows}  # the last value holds
+        held = defaultdict(list)
+        for page, what, value, *_ in known.rows:  # the last value holds
+            held[coverage._label(page, what)].append((page, what, coverage._value(value)))
         asked = {q.id: coverage.asked(q, known) for q in questions.load(corpus / "questions.jsonl") if q.checkpoint == week and q.id in answered}
         asked = {qid: fact for qid, fact in asked.items() if fact and built[tag]["statements"][fact] == "stated"}
+        facts = {fact for name in asked.values() for fact in (held[name] if history else held[name][-1:])}
+        if history:
+            asked = {qid: fact for qid, fact in asked.items() if set(held[fact]) - {held[fact][-1]}}
         for p in store.iterdir():
             if p.name != ".git":
                 shutil.rmtree(p) if p.is_dir() else p.unlink()
         snapshot(run / "store", tag, store)
-        gone = coverage.cut(store, arm, [facts[f] for f in set(asked.values())], known)
-        left = [f for f in set(asked.values()) if any(coverage._states(*facts[f], known)(*said) for said in coverage.lines(store, arm))]
+        gone = coverage.cut(store, arm, facts, known, history)
+        left = [f for f in facts if any(coverage._states(*f, known)(*said) for said in coverage.lines(store, arm))]
         if left:
             raise RuntimeError(f"{run.name} {tag} still states {left}")
         _git(store, "add", "-A", "-f")
@@ -55,13 +64,14 @@ def main() -> None:
     ap.add_argument("--corpora", type=Path, default=Path("corpus"))
     ap.add_argument("--reader", default="luna-api")
     ap.add_argument("--jobs", type=int, default=12)
+    ap.add_argument("--history", action="store_true", help="delete earlier values too")
     args = ap.parse_args()
     todo: List = []
     for name in args.names:
         out, corpus = args.out / name, args.corpora / "-".join(name.split("-")[:2])
         if not (out / "knockout.json").exists():
             shutil.rmtree(out, ignore_errors=True)
-            prepare(args.runs / name, out, corpus, args.reader)
+            prepare(args.runs / name, out, corpus, args.reader, args.history)
         chosen = {qid for c in json.loads((out / "knockout.json").read_text(encoding="utf-8")).values() for qid in c["questions"]}
         asker = Asker(out, corpus / "questions.jsonl", args.reader, retries=2, retry_wait=30, patience=20)
         todo += [(asker, q) for q in asker.questions if q.id in chosen - asker.done]

@@ -419,7 +419,7 @@ def deleted(R, theme):
     s = Svg(theme, 760, bottom + 46, "Right answers before and after the facts were deleted from the stores")
     x = scale(0, 100, left, right)
     grid_x(s, x, [0, 25, 50, 75, 100], top, bottom, "Correct answers (%)")
-    s.text(right + 58, 32, "questions", 11.5, "soft", "end")
+    s.text(right + 58, 32, "answers", 11.5, "soft", "end")
     for i, (name, v) in enumerate(rows):
         y = top + 24 + 30 * i
         s.text(176, y + 4.5, name, 13, "ink", "end", 600)
