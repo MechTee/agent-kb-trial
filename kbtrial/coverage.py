@@ -180,13 +180,19 @@ def coverage(store: Path, arm: Dict, corpus: Path, week: int) -> Dict:
 def _decoys(by_statement: Dict, stated) -> Dict:
     """How often the search "finds" a value that the subject never had. This is the share of missing facts that may pass as stated."""
     kind = lambda what: re.sub(r" of the .*", "", what)
-    held = {k: set(v) for k, v in by_statement.items() if not k[1].startswith(("Action item", "Commitment"))}
+    item = lambda what: what.startswith(("Action item", "Commitment"))
     every = defaultdict(set)
-    for (_, what), values in held.items():
-        every[kind(what)] |= values
-    tried = [(k, sorted(every[kind(k[1])] - values)) for k, values in held.items()]
-    found = [stated(*k, others[zlib.crc32(_label(*k).encode()) % len(others)]) for k, others in tried if others]
-    return {"n": len(found), "found": sum(found)}
+    for (_, what), values in by_statement.items():
+        every[kind(what)] |= set(values)
+    out = {"properties": [], "items": []}
+    for (page, what), values in by_statement.items():
+        if item(what):  # every item was open at some time, so only the ways to end can be wrong
+            others = [s for s in ("done", "withdrawn") if _STATE[s] not in [_STATE[v] for v in values]]
+        else:
+            others = sorted(every[kind(what)] - set(values))
+        if others:
+            out["items" if item(what) else "properties"].append(stated(page, what, others[zlib.crc32(_label(page, what).encode()) % len(others)]))
+    return {k: {"n": len(found), "found": sum(found)} for k, found in out.items()}
 
 
 def layers(trace: Path, store: Path, arm: Dict) -> Tuple[bool, bool]:

@@ -249,6 +249,15 @@ def stores(runs: Path) -> dict:
     return out
 
 
+def corrected(c: dict) -> float:
+    """The share of facts that a store states, if the text search errs with missing facts as often as with values that a subject never had."""
+    total = 0.0
+    for kind, d in c["decoys"].items():
+        wrong = d["found"] / d["n"]
+        total += c[kind]["n"] * (c[kind]["stated"] - wrong) / (1 - wrong)
+    return total / c["all"]["n"]
+
+
 def packages(built: dict, part: dict, rows: list) -> dict:
     """Per curated package and agent: what its stores state, what a week costs and, for finished builds, when they have paid for themselves."""
     asked = defaultdict(set)
@@ -269,9 +278,10 @@ def packages(built: dict, part: dict, rows: list) -> dict:
                 opened = [len(ids & set(v["originals"])) / len(ids) for n in names for reader, v in built[n]["checkpoints"].get(tag, {"read": {}})["read"].items()
                           for ids in [asked.get((n, reader, tag))] if ids]
                 if len(there) >= 3:
-                    states[tag] = {k: float(np.mean([c["all"][k] for c in there])) for k in ("stated", "stale", "missing")} \
+                    states[tag] = {k: float(np.mean([c["all"][k] for c in there])) for k in ("stated", "stale", "missing")} | {f"{kind}_stated": float(np.mean([c[kind]["stated"] for c in there])) for kind in ("properties", "items")} \
                         | {k: float(np.mean([c[k] for c in there])) for k in ("words", "files")} | {"split": [len(c["split"]) for c in there], "stores": len(there), "opened": float(np.mean(opened)) if opened else None,
-                                                                                                 "decoys": float(np.mean([c["decoys"]["found"] / c["decoys"]["n"] for c in there]))}
+                                                                                                 "decoys": {k: float(np.mean([c["decoys"][k]["found"] / c["decoys"][k]["n"] for c in there])) for k in ("properties", "items")},
+                                                                                                 "corrected": float(np.mean([corrected(c) for c in there]))}
             row = out[f"{arm} {agent}"] = {"weeks": weeks, "cost_per_week": sum(s["cost"] for s in mine) / weeks, "turns": sum(s["turns"] for s in mine) / weeks,
                                            "unfinished_weeks": sum(s["unfinished_weeks"] for s in mine), "states": states}
             if arm in part["arms"] and agent in part["arms"][arm]["by_agent"] and all(s["weeks"] == 26 for s in mine):
@@ -402,6 +412,26 @@ def asked_facts(rows, built: dict, corpora: Path) -> dict:
             "gain_by_world": y.tolist(), "difference": stats.contrast(y, [-1, 1])}
 
 
+def again(r) -> float:
+    """The verdict of the second judge, or the first one if it has not graded this answer."""
+    return 100.0 * r["second"]["correct"] if r["second"] and not r["error"] else correct(r)
+
+
+def question_interval(cases: list, plus: str, minus: str, draws: int) -> dict:
+    """Mean difference over the answers. The interval resamples questions inside each world and keeps all answers to a question together."""
+    names = sorted({c["question"] for c in cases})
+    place = {q: i for i, q in enumerate(names)}
+    total, n = np.zeros(len(names)), np.zeros(len(names))
+    for c in cases:
+        total[place[c["question"]]] += c[plus] - c[minus]
+        n[place[c["question"]]] += 1
+    rng = np.random.default_rng(1)
+    strata = [np.array([i for i, q in enumerate(names) if q[0] == w]) for w in sorted({q[0] for q in names})]
+    picks = [np.concatenate([rng.choice(s, len(s)) for s in strata]) for _ in range(draws)]
+    low, high = np.percentile([total[i].sum() / n[i].sum() for i in picks], [2.5, 97.5])
+    return {"estimate": float(total.sum() / n.sum()), "low": float(low), "high": float(high)}
+
+
 def taken_out(rows, built: dict, corpora: Path, root: Path, draws: int = 4000) -> dict:
     """The same questions to the same stores, once as they were and once without the facts that are asked for (item 30). The interval resamples questions.
 
@@ -413,12 +443,14 @@ def taken_out(rows, built: dict, corpora: Path, root: Path, draws: int = 4000) -
     wanted = {(f.parent.name, qid) for f in root.glob("*/knockout.json") for c in json.loads(f.read_text(encoding="utf-8")).values() for qid in c["questions"]}
     if not changed:
         return {}
-    cases, wrong, earlier = [], Counter(), {}
+    cases, wrong, earlier, asked = [], Counter(), {}, defaultdict(set)
     for world in {r["world"] for r in changed.values()}:
         for q in questions.load(corpora / world / "questions.jsonl"):
             if any(k[2] == q.id and r["world"] == world for k, r in changed.items()):
                 known = layouts.Known(corpora / world, q.checkpoint)
-                held = [coverage._value(v) for page, what, v, *_ in known.rows if coverage._label(page, what) == coverage.asked(q, known)]
+                fact = coverage.asked(q, known)
+                held = [coverage._value(v) for page, what, v, *_ in known.rows if coverage._label(page, what) == fact]
+                asked[world, f"cp-{q.checkpoint:02d}"].add(fact)
                 earlier[world, q.id] = {form.lower() for v in set(held) - {held[-1]} for form in (v, *lexicon.aliases(v))}
     for (run, reader, qid), r in changed.items():
         old = earlier[r["world"], qid]
@@ -427,24 +459,37 @@ def taken_out(rows, built: dict, corpora: Path, root: Path, draws: int = 4000) -
         tag, stores = f"cp-{r['week']:02d}", json.loads((root / run / "stores.json").read_text(encoding="utf-8"))
         cases.append({"arm": r["arm"], "question": (r["world"], qid), "changed": bool(old), "stated": correct(main[run, reader, qid]), "deleted": correct(r), "raw": correct(raw[r["world"], reader, qid]),
                       "opened_stated": 100.0 * (qid in built[run]["checkpoints"][tag]["read"][reader]["originals"]), "opened_deleted": 100.0 * (qid in stores[tag]["read"][reader]["originals"]),
-                      "silent_stated": 100.0 * main[run, reader, qid]["verdict"]["false_abstain"], "silent_deleted": 100.0 * r["verdict"]["false_abstain"]})
+                      "silent_stated": 100.0 * main[run, reader, qid]["verdict"]["false_abstain"], "silent_deleted": 100.0 * r["verdict"]["false_abstain"],
+                      "second_stated": again(main[run, reader, qid]), "second_deleted": again(r)})
     share = lambda some: {"n": len(some)} | {k: float(np.mean([c[k] for c in some])) for k in ("stated", "deleted", "raw", "opened_stated", "opened_deleted", "silent_stated", "silent_deleted")}
-    names = sorted({c["question"] for c in cases})
-    rng = np.random.default_rng(1)
-    strata = [np.array([i for i, q in enumerate(names) if q[0] == w]) for w in sorted({q[0] for q in names})]
-    picks = [np.concatenate([rng.choice(s, len(s)) for s in strata]) for _ in range(draws)]
-
-    def difference(plus, minus):
-        total, n = np.zeros(len(names)), np.zeros(len(names))
-        for c in cases:
-            total[names.index(c["question"])] += c[plus] - c[minus]
-            n[names.index(c["question"])] += 1
-        low, high = np.percentile([total[i].sum() / n[i].sum() for i in picks], [2.5, 97.5])
-        return {"estimate": float(total.sum() / n.sum()), "low": float(low), "high": float(high)}
-
-    return {"questions": len(names), "worlds": len(strata), "missing": len(wanted) - len(cases), **share(cases), "wrong": wrong, "changed_before": share([c for c in cases if c["changed"]]),
+    others = Counter()  # what went with the facts: other statements on the same lines
+    for f in root.glob("*/stores.json"):
+        for tag, after in json.loads(f.read_text(encoding="utf-8")).items():
+            store = built[f.parent.name]
+            others.update("lost" if after["statements"][k] != "stated" else "kept" for k, v in store["checkpoints"][tag]["statements"].items()
+                          if v == "stated" and k not in asked[store["world"], tag])
+    difference = lambda plus, minus: question_interval(cases, plus, minus, draws)
+    return {"questions": len({c["question"] for c in cases}), "worlds": len({c["question"][0] for c in cases}), "raw_per_question": float(np.mean(list({c["question"]: c["raw"] for c in cases}.values()))),
+            "missing": len(wanted) - len(cases), **share(cases), "other_facts": others,
+            "second_judge": {"n": sum(bool(r["second"]) for r in changed.values()), "agree": float(np.mean([100.0 * (again(r) == correct(r)) for r in changed.values()])),
+                             "loss": difference("second_stated", "second_deleted")}, "wrong": wrong, "opened": share([c for c in cases if c["opened_deleted"]]), "not_opened": share([c for c in cases if not c["opened_deleted"]]), "changed_before": share([c for c in cases if c["changed"]]),
             "first_value": share([c for c in cases if not c["changed"]]), "loss": difference("stated", "deleted"), "deleted_vs_raw": difference("deleted", "raw"),
             "arms": {a: share([c for c in cases if c["arm"] == a]) for a in CURATED if any(c["arm"] == a for c in cases)}}
+
+
+def history_taken_out(rows, root: Path, history: Path, draws: int = 4000) -> dict:
+    """The same questions to stores that miss the current value and to stores that miss the earlier ones, too (item 33)."""
+    main = {(r["run"], r["reader"], r["qid"]): r for r in rows if r["condition"] == "tools"}
+    raw = {(r["world"], r["reader"], r["qid"]): r for r in rows if r["condition"] == "tools" and r["arm"] == "R0"}
+    one, both = ({(r["run"], r["reader"], r["qid"]): r for r in load(p)} for p in (root, history))
+    wanted = sum(len(c["questions"]) for f in history.glob("*/knockout.json") for c in json.loads(f.read_text(encoding="utf-8")).values())
+    if not both:
+        return {}
+    cases = [{"arm": r["arm"], "question": (r["world"], k[2]), "stated": correct(main[k]), "outdated": correct(one[k]), "neither": correct(r), "raw": correct(raw[r["world"], k[1], k[2]]),
+              "silent": 100.0 * r["verdict"]["false_abstain"]} for k, r in both.items()]
+    share = lambda some: {"n": len(some)} | {k: float(np.mean([c[k] for c in some])) for k in ("stated", "outdated", "neither", "raw", "silent")}
+    return {"missing": wanted - len(cases), "questions": len({c["question"] for c in cases}), **share(cases), "gain": question_interval(cases, "neither", "outdated", draws),
+            "neither_vs_raw": question_interval(cases, "neither", "raw", draws), "arms": {a: share([c for c in cases if c["arm"] == a]) for a in CURATED if any(c["arm"] == a for c in cases)}}
 
 
 def codenames(rows, built: dict, corpora: Path) -> dict:
@@ -508,10 +553,11 @@ def main():
         result["packages"] = packages(result["stores"], result["part_b"], rows)
     result["asked_facts"] = asked_facts(rows, result["stores"], args.corpora)
     result["taken_out"] = taken_out(rows, result["stores"], args.corpora, args.knockout)
+    result["history_taken_out"] = history_taken_out(rows, args.knockout, args.knockout.with_name(args.knockout.name + "-history"))
     result["codenames"] = codenames(rows, result["stores"], args.corpora)
     result["told"] = told(result["stores"]) | {"answers": told_answers(rows + followed)}
     # The same tests with the verdicts of the other judge; an answer that it has not graded keeps the first verdict.
-    second = [r | {"correct": r["second"]["correct"] if r["second"] and not r["error"] else r["correct"]} for r in rows]
+    second = [r | {"correct": again(r) > 0} for r in rows]
     result["second_judge"] = {"part_a": part_a(second).get("A1_accuracy_pairs"), "part_b": {k: v for k, v in part_b(second, agents=TESTED).items() if k.startswith("B")}}
     for store in result["stores"].values():  # the lists behind the shares stay in runs/
         for c in store["checkpoints"].values():

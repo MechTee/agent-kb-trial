@@ -181,7 +181,7 @@ a single arm are found in 10 to 19%. A single arm without a clear difference is 
 
 == What changed after the start <sec-changes>
 
-The plan was fixed before the main runs, and every later change is dated in the preregistration. Items 1 to 18 were made before anybody had looked at the accuracy of part B. Items 19 to 21 concern the follow-up of @sec-told, and the later ones came with three reviews of the draft (@sec-disclosure); what they add is marked as not planned. Three early ones matter here.
+The plan was fixed before the main runs, and every later change is dated in the preregistration. Items 1 to 18 were made before anybody had looked at the accuracy of part B. Items 19 to 21 concern the follow-up of @sec-told, and the later ones came with four reviews of the draft (@sec-disclosure); what they add is marked as not planned. Three early ones matter here.
 
 - *The credit ran out.* Haiku costs five times as much per token in requests of more than 100,000 tokens. Our price table did not know that, and the budget guard saw a quarter of what the builds really cost. They ended after six
   to 26 weeks, depending on the arm. Two parts of the plan were dropped or cut with them: the runs with every document in the prompt, and most of the size curve.
@@ -226,8 +226,8 @@ The checks changed the study more than once, and some of the lessons apply to ot
 *Facts before form.* Five layouts with the same correct facts were equivalent within five points. Six packages with facts that an agent had filed spread over #n0(calc.max(..six.map(a => B.arms.at(a).accuracy)) - calc.min(..six.map(a => B.arms.at(a).accuracy))) points. Part B alone cannot say what causes such a spread, because packages differ in many ways
 at once. But the contents mattered: when we deleted the facts that were asked for, accuracy fell by #n0(R.taken_out.loss.estimate) points. A comparison of knowledge bases that does not measure what the stores contain cannot tell a bad layout from a gap in the facts.
 
-*A gap is worse than no store.* When the current value was missing, Luna mostly repeated an older one from the store, although the documents lay beside it. Only with the two packages whose readers opened an original almost every time did it keep up with the raw files. And without the documents every package answered worse (@tab-alone). For the reader, a store should be an index to its sources and
-not their replacement.
+*A gap can be worse than no store.* When the current value was missing, Luna mostly repeated an older one from the store, although the documents lay beside it. It did better when the older value was gone, too, but it still stayed behind the raw files. It seems to take a store for complete. Without the documents, in turn, every package answered worse (@tab-alone). For the reader, a store should be an index to
+its sources and not their replacement.
 
 *Instructions should name the content.* The recipes that people share describe folders, page types and links. In our follow-up one sentence about the content changed what the stores held. What it does to the answers is open, but it costs nothing to try.
 
@@ -250,7 +250,7 @@ not their replacement.
 
 An AI agent (Claude Opus 5.6) wrote the generator, the arms, the analysis and this text, ran the study and checked the thirty answers by reading. A person set the question, the budget and the constraints. No person has yet checked the answer key or the grading.
 Haiku belongs to the same model family as that agent; Luna and the review model come from another vendor. The two contestants also grade each other's answers, but the rule decides.
-The review model also read the finished draft together with the data, three times. Its 18, 14 and 10 points led to the analyses that we mark as not planned, to the repair of the rule, to the experiment that takes facts out and to more careful wording.
+The review model also read the finished draft together with the data, four times. Its 18, 14, 10 and 7 points led to the analyses that we mark as not planned, to the repair of the rule, to the experiments that take facts out and to more careful wording.
 
 The repository contains the generator with all seeds, the solver, the arms with pinned versions, the preregistration with its amendments, the checks and the analysis, but not the single answers and the session logs. Every number in the results is read from one file that the analysis writes. Prices are list prices of December 2026.
 

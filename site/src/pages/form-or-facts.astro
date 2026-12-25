@@ -24,6 +24,7 @@ const n0 = (x) => x.toFixed(0), mean = (xs) => xs.reduce((s, x) => s + x, 0) / x
 const CURATED = ["M1", "T1", "W1", "W2", "O1", "I1"];
 const last = (a) => P[`${a} luna`].states["cp-26"];
 const stated = (a) => n0(100 * last(a).stated);
+const sure = (a) => n0(100 * last(a).corrected);
 const opened = (a) => n0(100 * last(a).opened);
 const builds = CURATED.map((a) => P[`${a} luna`].build_cost), weekly = CURATED.map((a) => P[`${a} haiku`].cost_per_week);
 const added = Object.entries(T.items.arms).filter(([a]) => a !== "M1").map(([, v]) => v);
@@ -31,7 +32,7 @@ const span = (xs) => { const s = xs.map(Math.abs).sort((a, b) => a - b); return 
 const worlds = (a) => S.each_vs_raw_own_scatter[a].by_world;
 const haiku = (week) => CURATED.map((a) => R.both_agents.haiku[week].arms[a]?.vs_raw).filter((x) => x !== undefined);
 const filed = (g) => span(CURATED.map((a) => 100 * P[`${a} ${g}`].states["cp-04"].stated));
-const K = R.taken_out, wrongs = K.wrong.earlier_value + K.wrong.not_recorded + K.wrong.other;
+const H = R.history_taken_out, K = R.taken_out, wrongs = K.wrong.earlier_value + K.wrong.not_recorded + K.wrong.other;
 const gaps = ["M1", "T1", "W1", "I1"].map((a) => K.arms[a].raw - K.arms[a].deleted);
 const told4 = (k) => mean(Object.entries(R.told.answers.arms).filter(([a]) => a !== "M1").map(([, v]) => v[k]));
 const lost = Object.values(B.curated_only.arms).map((v) => v.store_and_raw - v.store_only);
@@ -51,7 +52,7 @@ const ci = (c) => `${c.estimate > 0 ? "+" : c.estimate < 0 ? "−" : ""}${n1(Mat
         <li><strong>The form hardly matters.</strong> The same correct facts as pages, notes, a journal, a table or a database: {n0(Math.min(...scoresA))} to {n0(Math.max(...scoresA))}% of the answers were right.</li>
         <li><strong>A knowledge base is no sure win.</strong> Together, six packages were not measurably better than the raw files. The one with the highest score, a plain file of notes, was {n0(B.B2_each_vs_raw.M1.estimate)} points ahead, the one with the lowest {n0(-B.B2_each_vs_raw.W1.estimate)} behind. One
           without mistakes would have been {n0(B.arms.L1.accuracy - B.arms.R0.accuracy)} ahead.</li>
-        <li><strong>An outdated note is worse than none.</strong> Where the store had the fact, {n0(K.stated)}% of the answers were right. We deleted these facts and asked again: {n0(K.deleted)}%. With nothing but the raw files it was {n0(K.raw)}%. Most of the wrong answers repeated an older value that was still in the store.</li>
+        <li><strong>An outdated note is worse than none.</strong> We deleted facts from finished stores and asked again. The share of right answers fell from {n0(K.stated)} to {n0(K.deleted)}%, below the {n0(K.raw)}% of the raw files. Where an old value was left, the agent often took it. Without the old value it did better.</li>
         <li><strong>Keep the originals.</strong> Without them every package got worse, by {n0(Math.min(...lost))} to {n0(Math.max(...lost))} points. One sentence that says what to record made the stores fuller, but after four weeks we saw no gain in the answers.</li>
       </ul>
     </div>
@@ -140,18 +141,19 @@ const ci = (c) => `${c.estimate > 0 ? "+" : c.estimate < 0 ? "−" : ""}${n1(Mat
     <Figure svg={asked} title="When the store has the fact, and when it does not" caption="Luna, with all documents at hand. The right column counts the answers." />
     <p>Where the store states the fact, the agent does better than with the raw files alone, with every package. Where it does not, the packages together fall behind, above all obsidian-wiki and the fact store. The OKF bundle, for one, stays ahead even there; its agent nearly always opens the originals.</p>
     <p>Is that cause or coincidence? Perhaps the easy facts are both easy to file and easy to find. So we tried it out. From the stores of two companies we deleted every line that states a fact we had asked for, left the original documents in place, and asked the same questions again. Before, {n0(K.stated)}% of the answers had been right. Now {n0(K.deleted)}% were.
-      With nothing but the raw files it was {n0(K.raw)}%. A knowledge base with a gap is worse than none, although the missing fact lies in the folder next to it.</p>
+      With nothing but the raw files it was {n0(K.raw)}%. So these stores with gaps did worse than no store at all, although the missing facts lay in the folder next to them.</p>
     <Figure svg={deleted} title="The same questions before and after the facts were deleted" caption={`Luna, ${K.worlds === 2 ? "two" : K.worlds} companies, with all documents at hand. ${K.questions} questions, each to every package that had stated the fact.`} />
-    <p>The reason is what stays behind. We deleted the current value and left the older ones, just as if the agent had missed an update. Of the {wrongs} wrong answers {K.wrong.earlier_value} repeated such an old value, and {K.wrong.not_recorded} said that the fact is not recorded. Where a fact had changed before, the share of right answers fell from {n0(K.changed_before.stated)} to {n0(K.changed_before.deleted)}%.
-      Two packages got away with it, the agent-first wiki and the OKF bundle. With them the agent now opened an original for nearly every question, and it ended up level with the raw files. With the other four it ended {n0(Math.min(...gaps))} to {n0(Math.max(...gaps))} points below them.</p>
+    <p>Why so bad? Of the {wrongs} wrong answers {K.wrong.earlier_value} named an old value. We had deleted the current value and left the older ones, just as if the agent had missed an update. So we tried a third version, without the old values. Where a fact had changed before, {n0(H.stated)}% of the answers were right with the complete store, {n0(H.outdated)}% with only the old value left, and {n0(H.neither)}% with neither.
+      An outdated note was worse than none. The raw files alone reached {n0(H.raw)}% on these questions.</p>
+    <p>Two packages got away with it, the agent-first wiki and the OKF bundle. With them the agent now opened an original for nearly every question, and it was right about as often as with the raw files. With the other four it ended {n0(Math.min(...gaps))} to {n0(Math.max(...gaps))} points below them.</p>
     <p>So how does a fact get lost when nobody deletes it? We saw three ways.</p>
-    <p><strong>The fact never gets in.</strong> After half a year the notes file states {stated("M1")}% of all current facts. The OKF bundle states {stated("O1")}% and obsidian-wiki {stated("W1")}%. What is missing most often are tasks and promises,
+    <p><strong>The fact never gets in.</strong> After half a year our text search finds {stated("M1")}% of all current facts in the notes file, {stated("O1")}% in the OKF bundle and {stated("W1")}% in obsidian-wiki. It finds a little too much, most of all in the notes file; corrected for that it is {sure("M1")}, {sure("O1")} and {sure("W1")}%. What is missing most often are tasks and promises,
       the small things that do not look like knowledge.</p>
     <p><strong>The fact is filed under another name.</strong> Every project has a codename. Swift, for example, is the analytics lakehouse. In three of the four companies Luna's ICM workspace held a second record for nearly all of the twelve
       projects, under the codename and without a hint at the first. Asked who owns Swift, the agent usually opens the wrong one. For projects with two records {n0(R.codenames.second_record_codename.right)}% of the questions that use the codename were answered right, and {n0(R.codenames.second_record_name.right)}% of those with the project's name. In the {R.codenames.opened.the_right_one.n === 9 ? "nine" : R.codenames.opened.the_right_one.n} cases in which it opened the right record, {R.codenames.opened.the_right_one.right === 100 ? "every answer was right" : `${n0(R.codenames.opened.the_right_one.right)}% of the answers were right`}. In the fourth company every project
       had a single record, and codenames did no harm.</p>
     <p><strong>Nobody looks at the originals any more.</strong> Every store keeps the source documents. But the query skill that comes with obsidian-wiki says: "You are answering questions against a compiled Obsidian wiki, not raw source documents." With it, Luna opened an original for only {opened("W1")}% of the
-      questions after 26 weeks, against {opened("O1")}% with the OKF bundle. If the wiki lacked a fact, every third answer said that the knowledge base does not say, although the fact lay one folder away. The originals matter for every package: when we took them away, all of them got worse, by {n0(Math.min(...lost))} to {n0(Math.max(...lost))} points.</p>
+      questions after 26 weeks, against {opened("O1")}% with the OKF bundle. If the wiki lacked a fact, every third answer said that the knowledge base does not say, although the fact lay one folder away. The originals matter for every package: when we took them away, all of them got worse, by {n0(Math.min(...lost))} to {n0(Math.max(...lost))} points. For obsidian-wiki it was {n0(B.curated_only.arms.W1.store_and_raw)}% with them and {n0(B.curated_only.arms.W1.store_only)}% without. But the raw files alone reached {n0(B.curated_only.arms.W1.raw_only)}% on these questions.</p>
 
     <h2>One more sentence</h2>
     <p>Two stores kept almost all tasks and promises: the notes file and the ICM workspace. We wrote the instructions of both, and only these two name what belongs into the store. The other four explain how to file, not what. One can hold
@@ -178,8 +180,8 @@ const ci = (c) => `${c.estimate > 0 ? "+" : c.estimate < 0 ? "−" : ""}${n1(Mat
 
     <h2>What we would do</h2>
     <ol>
-      <li><strong>Keep the originals, and have the agent check them.</strong> Without them every package answered worse. And when a fact was missing, only the packages whose agents opened the originals kept up with the raw files. This is the advice we are surest of.</li>
-      <li><strong>Check the facts that change.</strong> Owners, dates and states cost the most when the store misses an update, because the agent takes the old value. If you have time to check only a few notes, check these.</li>
+      <li><strong>Keep the originals within reach.</strong> Without them every package answered worse. This is the advice we are surest of. We would also tell the agent to check them. The two packages whose agents did so almost every time coped with the missing facts, but we did not test the instruction itself.</li>
+      <li><strong>Check the facts that change.</strong> A missed update did the most damage, because the agent took the old value. If you have time to check only a few notes, check owners, dates and states.</li>
       <li><strong>Start with one file of notes.</strong> We have not shown that it is the best, only that nothing more elaborate did measurably better. But it needs no special tools, and it kept far more of the facts than the wikis. When it gets too long, split it up. In our first experiment pages, notes per subject and a table did equally well.</li>
       <li><strong>Say what to record, not only where.</strong> Name the kinds of facts that somebody will ask for. Tasks and promises are the first to go missing. We have seen fuller stores from it, not yet better answers, but it costs one sentence.</li>
       <li><strong>One record per thing, with all its names.</strong> Codenames, abbreviations and first names belong at the top of the record.</li>
@@ -200,8 +202,8 @@ const ci = (c) => `${c.estimate > 0 ? "+" : c.estimate < 0 ? "−" : ""}${n1(Mat
         when the main runs were already under way.</li>
       <li><strong>The price list has a cliff.</strong> Haiku costs five times as much per token as soon as a request exceeds 100,000 tokens, and an agent that files documents all week gets there easily. Our price table did not know
         that. By our own count we had spent about 70 dollars when it was really 176, and at half past two at night the credit was gone. This is why Haiku's half of the second experiment ends early.</li>
-      <li><strong>The first version of this article claimed too much.</strong> We gave the finished draft and the data to a model from the other vendor and asked what was wrong. It listed 18 points, then 14, then ten more. Our two clearest results depended on a statistical choice,
-        we had not mentioned the handicap of obsidian-wiki, we had left five known errors in the grading, and we had named causes where we had only seen a pattern. The comparison of stated and missing facts came out of the first round, the test with deleted facts out of the last. You are reading the corrected version.</li>
+      <li><strong>The first version of this article claimed too much.</strong> We gave the finished draft and the data to a model from the other vendor and asked what was wrong. It listed 18 points, then 14, ten and seven more. Our two clearest results depended on a statistical choice,
+        we had not mentioned the handicap of obsidian-wiki, we had left five known errors in the grading, and we had named causes where we had only seen a pattern. The comparison of stated and missing facts came out of the first round, the tests with deleted facts out of the last two. You are reading the corrected version.</li>
     </ul>
 
     <h2>What this does not show</h2>
