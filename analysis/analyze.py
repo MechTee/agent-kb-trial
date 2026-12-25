@@ -133,7 +133,8 @@ def part_b(rows, prefix="b") -> dict:
                                        "high": float(np.exp(cheaper["high"])), "p_cost": p_cost, "p_not_worse": p_not_worse, "p": max(p_cost, p_not_worse)}
     out["B5_perfect_vs_curated"] = test(accuracy, ["L1"], CURATED)
     steady = lambda week: np.mean([t.mean(correct, lambda r, k=k: r["week"] == week and r["type"] == k) for k in STEADY], axis=0)
-    out["B6_erosion"] = test(steady(26) - steady(4), CURATED, ["R0"])
+    last = max(r["week"] for w in t.worlds for g in t.agents for r in t.cells[w, g, "R0"].values())
+    out["B6_erosion"] = test(steady(last) - steady(4), CURATED, ["R0"])
     out["B7_combining_vs_lookup"] = test(t.mean(correct, lambda r: r["type"] not in LOOKUP) - t.mean(correct, lambda r: r["type"] in LOOKUP), CURATED, ["R0"])
     secondary = ["B4_cheaper_and_not_worse", "B5_perfect_vs_curated", "B6_erosion", "B7_combining_vs_lookup"]
     for name, p in zip(secondary, stats.holm([out[k]["p"] for k in secondary])):
@@ -201,6 +202,19 @@ def packages(built: dict, part: dict) -> dict:
     return out
 
 
+def size_curve(rows) -> dict:
+    """Raw files and search on the same two seeds at three sizes of the document pile."""
+    out = defaultdict(dict)
+    for arm in ("R0", "R2"):
+        for size, worlds in (("S", ("s2-S", "s3-S")), ("M", ("b2-M", "b3-M")), ("L", ("s2-L", "s3-L"))):
+            cells = {(w, g): [r for r in rows if (r["world"], r["arm"], r["agent"], r["condition"]) == (w, arm, g, "tools")] for w in worlds for g in AGENTS}
+            if all(cells.values()):
+                mean = lambda value, agents=AGENTS: float(np.mean([np.mean([value(r) for r in cells[w, g]]) for w in worlds for g in agents]))
+                out[arm][size] = {"accuracy": mean(correct), "cost_per_1000": mean(dollars), "tokens": mean(lambda r: r["tokens"]), "n": sum(map(len, cells.values())),
+                                  "by_agent": {g: {"accuracy": mean(correct, [g]), "cost_per_1000": mean(dollars, [g])} for g in AGENTS}}
+    return {a: s for a, s in out.items() if len(s) == 3}
+
+
 def controls(rows) -> dict:
     out = defaultdict(dict)
     for r in rows:
@@ -215,7 +229,9 @@ def main():
     ap.add_argument("--out", type=Path, default=Path(__file__).with_name("results.json"))
     args = ap.parse_args()
     rows = load(args.runs)
-    result = {"answers": len(rows), "part_a": part_a(rows), "part_b": part_b(rows), "controls": controls(rows), "judges": judges(rows), "stores": stores(args.runs)}
+    result = {"answers": len(rows), "part_a": part_a(rows), "part_b": part_b(rows), "part_b_week_12": None, "controls": controls(rows), "size": size_curve(rows), "judges": judges(rows), "stores": stores(args.runs)}
+    if result["part_b"].get("unfinished"):  # fifth amendment: the same tests on weeks 4 and 12, with every arm that got there
+        result["part_b_week_12"] = part_b([r for r in rows if r["week"] <= 12])
     if len(result["part_b"]["worlds"]) > 1:
         result["packages"] = packages(result["stores"], result["part_b"])
     # The same tests with the verdicts of the other judge; an answer that it has not graded keeps the first verdict.

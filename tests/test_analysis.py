@@ -48,6 +48,13 @@ class AnalysisTest(unittest.TestCase):
         late = without("b4-M", "b5-M")
         self.assertEqual((late["worlds"], late["unfinished"]), (worlds, ["W2"]))
         self.assertNotIn("W2", late["B2_each_vs_raw"])
+        # An arm that never reached week 26 leaves the main tests and is back in those on weeks 4 and 12.
+        gap = [r for r in data if (r["arm"], r["week"]) != ("W2", 26)]
+        self.assertEqual(analyze.part_b(gap)["unfinished"], ["W2"])
+        early = analyze.part_b([r for r in gap if r["week"] <= 12])
+        self.assertEqual((early["worlds"], early["unfinished"]), (worlds, []))
+        self.assertIn("W2", early["B2_each_vs_raw"])
+        self.assertEqual(sorted(early["arms"]["W2"]["by_week"]), [4, 12])
 
     def test_a_failed_session_is_a_wrong_answer(self):
         with tempfile.TemporaryDirectory() as tmp:
