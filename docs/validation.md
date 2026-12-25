@@ -57,7 +57,7 @@ The main runs brought up faults that no gate had caught.
 - **A systematic error of the rule judge.** It marked "supply-forecast" wrong where the gold was "supply forecast". 29 of 7,899 answers were
   affected, all of them right and 28 of them from the same layout (L2). The second judge contradicted the rule there; since then the rule ignores hyphens in
   names. The calibration answers of G7 had contained no such case. A judge of another kind is worth its cost during the main runs too.
-- **Two smaller errors of the rule judge.** Of the 66 contradictions of part B, read one by one, five were the rule's fault. It accepted four answers that listed a wrong
+- **Two smaller errors of the rule judge.** Of the 66 contradictions of the whole study, read one by one, five were the rule's fault. It accepted four answers that listed a wrong
   client beside the right one, and it rejected one that said in other words that no day had been agreed. Both are repaired, all answers were graded again, and exactly these
   five verdicts changed (item 26).
 - **Rate limits.** The pilots ran few sessions at a time. In the main runs Luna's provider limited the tokens per minute, and Anthropic the
@@ -79,7 +79,7 @@ The main runs brought up faults that no gate had caught.
 - **A draft that claimed too much.** A model of another vendor read the finished paper, the article and the data and listed 18 points. The
   most important: two single results depended on the pooled error, the handicap of W1 was missing in both texts, and causes were named
   where the design only shows a pattern. Items 22 to 24 list the analyses that came out of it. A second round on the
-  corrected draft brought 14 more points and items 26 to 29.
+  corrected draft brought 14 more points and items 26 to 29, a third ten points and items 30 to 32.
 - **A text search that finds too much.** Whether a store states a fact is decided by a text search. Tried with values that the subject never had, it finds 7 to 38% of them in
-  Luna's stores of week 26, most in the memory file, whose long lines hold many facts. Corrected for that, the memory file states 90% of the facts instead of 94 and
-  obsidian-wiki 43 instead of 54. In the other direction we read 26 of the 175 answers for which the search had not found the value; it was missing every time.
+  Luna's stores of week 26, most in the memory file, whose long lines hold many facts. If it erred as often with missing facts, the memory file would state 90% of the facts instead
+  of 94, the ICM workspace 91 instead of 94 and obsidian-wiki 43 instead of 54. In the other direction we read 26 of the 175 answers for which the search had not found the value; it was missing every time.

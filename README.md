@@ -41,6 +41,7 @@ kbtrial/agents.py     agent command lines, token counts and prices; sandbox.py w
 kbtrial/matrix.py     a whole plan in parallel, within budgets and quotas
 kbtrial/judge.py      rule judge; panel.py a judge of the other model family; grade.py both for a whole directory
 kbtrial/coverage.py   what a curated store states: current, outdated or missing
+kbtrial/knockout.py   deletes facts from finished stores and asks the same questions again
 proof/                a solver that derives every gold from the documents, and 30 golds checked by reading
 analysis/             tests, simulations, gates and figures (numpy and scipy, through uv)
 benchmark/            feature rates, the run plan, the gate plan
@@ -63,6 +64,8 @@ Two agents need logins or keys (`harnesses.json` says where they are read), and 
 bash benchmark/worlds.sh                                            # all 14 worlds, each gold proven from the documents
 python3 -m kbtrial matrix --plan benchmark/plan.json --runs runs/main   # resumes where it stopped
 python3 -m kbtrial.grade runs/main                                  # rule judge, second judge, store contents
+python3 -m kbtrial.knockout runs/main runs/knockout b{2,3}-M-{M1,T1,W1,W2,O1,I1}-luna   # facts taken out
+python3 -m kbtrial.grade runs/knockout --no-panel
 uv run analysis/analyze.py runs/main --out analysis/results.json
 python3 analysis/figures.py                                         # figures for the paper and the site
 typst compile --root . paper/paper.typ site/public/form-or-facts.pdf

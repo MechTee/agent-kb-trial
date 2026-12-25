@@ -25,7 +25,7 @@ import stats
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from kbtrial import coverage, layouts, questions  # noqa: E402
+from kbtrial import coverage, layouts, lexicon, questions  # noqa: E402
 from kbtrial.matrix import sample  # noqa: E402
 from kbtrial.runner import NOT_IN_ORACLE  # noqa: E402
 
@@ -56,7 +56,7 @@ def load(runs: Path) -> list:
             a = answers[qid]
             use = a.get("usage") or {}
             rows.append({"world": Path(meta["corpus"]).name, "arm": meta["arm"], "agent": READER.get(a["harness"], a["harness"]), "reader": a["harness"], "builder": meta["harness"],
-                         "condition": a["condition"], "qid": a["qid"], "type": a["type"], "week": a["checkpoint"],
+                         "condition": a["condition"], "qid": a["qid"], "type": a["type"], "answer": str(a["answer"]), "week": a["checkpoint"],
                          "correct": bool(j["correct"]) and not a["error"], "error": a["error"], "cost": use.get("cost_usd") or 0.0,
                          "tokens": (use.get("input_tokens") or 0) + (use.get("output_tokens") or 0), "calls": use.get("tool_calls") or 0,
                          "run": judged.parent.name, "verdict": j, "second": second.get(a["qid"])})
@@ -191,7 +191,7 @@ def part_b(rows, prefix="b", agents=AGENTS) -> dict:
     out["question_bootstrap"] = {a: stats.question_bootstrap(
         [[correct(t.cells[w, g, a][q]) - correct(t.cells[w, g, "R0"][q]) for g in t.agents for q in sorted(t.cells[w, g, a])] for w in t.worlds])
         for a in t.arms if a != "R0"}
-    alone = Table(rows, CURATED, "curated-only", prefix, agents)
+    alone = Table(rows, CURATED, "curated-only", prefix, agents, min_worlds=2)
     if alone.worlds:
         same = [w for w in alone.worlds if w in t.worlds]
         out["curated_only"] = {"worlds": same, "arms": {}}
@@ -402,20 +402,33 @@ def asked_facts(rows, built: dict, corpora: Path) -> dict:
             "gain_by_world": y.tolist(), "difference": stats.contrast(y, [-1, 1])}
 
 
-def taken_out(rows, built: dict, root: Path, draws: int = 4000) -> dict:
-    """The same questions to the same stores, once as they were and once without the facts that are asked for (item 30). The interval resamples questions."""
+def taken_out(rows, built: dict, corpora: Path, root: Path, draws: int = 4000) -> dict:
+    """The same questions to the same stores, once as they were and once without the facts that are asked for (item 30). The interval resamples questions.
+
+    `wrong` says what the wrong answers after the cut give instead. Values that held earlier stay in the stores.
+    """
     main = {(r["run"], r["reader"], r["qid"]): r for r in rows if r["condition"] == "tools"}
     raw = {(r["world"], r["reader"], r["qid"]): r for r in rows if r["condition"] == "tools" and r["arm"] == "R0"}
     changed = {(r["run"], r["reader"], r["qid"]): r for r in load(root)}
     wanted = {(f.parent.name, qid) for f in root.glob("*/knockout.json") for c in json.loads(f.read_text(encoding="utf-8")).values() for qid in c["questions"]}
     if not changed:
         return {}
-    cases = []
+    cases, wrong, earlier = [], Counter(), {}
+    for world in {r["world"] for r in changed.values()}:
+        for q in questions.load(corpora / world / "questions.jsonl"):
+            if any(k[2] == q.id and r["world"] == world for k, r in changed.items()):
+                known = layouts.Known(corpora / world, q.checkpoint)
+                held = [coverage._value(v) for page, what, v, *_ in known.rows if coverage._label(page, what) == coverage.asked(q, known)]
+                earlier[world, q.id] = {form.lower() for v in set(held) - {held[-1]} for form in (v, *lexicon.aliases(v))}
     for (run, reader, qid), r in changed.items():
+        old = earlier[r["world"], qid]
+        if not r["correct"]:
+            wrong["not_recorded" if r["verdict"]["false_abstain"] else "earlier_value" if any(v in r["answer"].lower() for v in old) else "other"] += 1
         tag, stores = f"cp-{r['week']:02d}", json.loads((root / run / "stores.json").read_text(encoding="utf-8"))
-        cases.append({"arm": r["arm"], "question": (r["world"], qid), "stated": correct(main[run, reader, qid]), "deleted": correct(r), "raw": correct(raw[r["world"], reader, qid]),
-                      "opened_stated": 100.0 * (qid in built[run]["checkpoints"][tag]["read"][reader]["originals"]), "opened_deleted": 100.0 * (qid in stores[tag]["read"][reader]["originals"])})
-    share = lambda some: {"n": len(some)} | {k: float(np.mean([c[k] for c in some])) for k in ("stated", "deleted", "raw", "opened_stated", "opened_deleted")}
+        cases.append({"arm": r["arm"], "question": (r["world"], qid), "changed": bool(old), "stated": correct(main[run, reader, qid]), "deleted": correct(r), "raw": correct(raw[r["world"], reader, qid]),
+                      "opened_stated": 100.0 * (qid in built[run]["checkpoints"][tag]["read"][reader]["originals"]), "opened_deleted": 100.0 * (qid in stores[tag]["read"][reader]["originals"]),
+                      "silent_stated": 100.0 * main[run, reader, qid]["verdict"]["false_abstain"], "silent_deleted": 100.0 * r["verdict"]["false_abstain"]})
+    share = lambda some: {"n": len(some)} | {k: float(np.mean([c[k] for c in some])) for k in ("stated", "deleted", "raw", "opened_stated", "opened_deleted", "silent_stated", "silent_deleted")}
     names = sorted({c["question"] for c in cases})
     rng = np.random.default_rng(1)
     strata = [np.array([i for i, q in enumerate(names) if q[0] == w]) for w in sorted({q[0] for q in names})]
@@ -429,7 +442,8 @@ def taken_out(rows, built: dict, root: Path, draws: int = 4000) -> dict:
         low, high = np.percentile([total[i].sum() / n[i].sum() for i in picks], [2.5, 97.5])
         return {"estimate": float(total.sum() / n.sum()), "low": float(low), "high": float(high)}
 
-    return {"questions": len(names), "worlds": len(strata), "missing": len(wanted) - len(cases), **share(cases), "loss": difference("stated", "deleted"), "deleted_vs_raw": difference("deleted", "raw"),
+    return {"questions": len(names), "worlds": len(strata), "missing": len(wanted) - len(cases), **share(cases), "wrong": wrong, "changed_before": share([c for c in cases if c["changed"]]),
+            "first_value": share([c for c in cases if not c["changed"]]), "loss": difference("stated", "deleted"), "deleted_vs_raw": difference("deleted", "raw"),
             "arms": {a: share([c for c in cases if c["arm"] == a]) for a in CURATED if any(c["arm"] == a for c in cases)}}
 
 
@@ -493,7 +507,7 @@ def main():
     if "arms" in result["part_b"]:
         result["packages"] = packages(result["stores"], result["part_b"], rows)
     result["asked_facts"] = asked_facts(rows, result["stores"], args.corpora)
-    result["taken_out"] = taken_out(rows, result["stores"], args.knockout)
+    result["taken_out"] = taken_out(rows, result["stores"], args.corpora, args.knockout)
     result["codenames"] = codenames(rows, result["stores"], args.corpora)
     result["told"] = told(result["stores"]) | {"answers": told_answers(rows + followed)}
     # The same tests with the verdicts of the other judge; an answer that it has not graded keeps the first verdict.

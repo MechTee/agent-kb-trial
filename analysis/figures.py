@@ -411,8 +411,33 @@ def asked(R, theme):
     return s
 
 
+def deleted(R, theme):
+    """The same questions to the same stores, as they were and without the facts that are asked for."""
+    K = R["taken_out"]
+    rows = [("All six packages", K)] + [(NAMES[a], K["arms"][a]) for a in NAMES if a in K["arms"]]
+    left, right, top, bottom = 188, 690, 46, 60 + 30 * len(rows)
+    s = Svg(theme, 760, bottom + 46, "Right answers before and after the facts were deleted from the stores")
+    x = scale(0, 100, left, right)
+    grid_x(s, x, [0, 25, 50, 75, 100], top, bottom, "Correct answers (%)")
+    s.text(right + 58, 32, "questions", 11.5, "soft", "end")
+    for i, (name, v) in enumerate(rows):
+        y = top + 24 + 30 * i
+        s.text(176, y + 4.5, name, 13, "ink", "end", 600)
+        s.line(x(v["deleted"]), y, x(v["stated"]), y, "soft", 2)
+        s.dot(x(v["raw"]), y, 5, "ink", hollow=True)
+        s.dot(x(v["stated"]), y, 5.5, "blue")
+        s.dot(x(v["deleted"]), y, 5.5, "orange")
+        s.text(right + 58, y + 4, str(v["n"]), 11.5, "soft", "end")
+        if not i:
+            s.text(x(v["deleted"]), y - 10, f"{v['deleted']:.0f}", 12, "ink", "middle", 600)
+            s.text(x(v["stated"]), y - 10, f"{v['stated']:.0f}", 12, "ink", "middle", 600)
+            s.line(left, y + 15, right, y + 15, "grid", 1)
+    legend(s, 194, 20, (("store as it was", "blue", False, 5.5), ("facts deleted", "orange", False, 5.5), ("raw files only", "ink", True, 5)))
+    return s
+
+
 FIGURES = {"design": (design, None), "form": (form, "part_a.arms"), "packages": (packages, "part_b.arms"), "agents": (agents, "both_agents.haiku.4"), "weeks": (weeks, "part_b.arms"), "types": (types, "part_b.arms"),
-           "contents": (contents, "packages"), "asked": (asked, "asked_facts.arms"), "sizes": (sizes, "size.arms"), "told": (told, "told.all")}
+           "contents": (contents, "packages"), "asked": (asked, "asked_facts.arms"), "sizes": (sizes, "size.arms"), "told": (told, "told.all"), "deleted": (deleted, "taken_out.arms")}
 
 
 def main():
