@@ -31,7 +31,8 @@ CURATED = ["M1", "T1", "W1", "W2", "O1", "I1"]
 PACKAGES = ["R0", "R2", "C1", *CURATED]
 LAYOUTS = ["L1", "L2", "L3", "L4", "L5"]
 AGENTS = ["haiku", "luna"]
-READER = {"luna-api": "luna"}  # the harness that answers for this agent, see benchmark/plan.json
+READER = {"luna-api": "luna", "luna-sub": "luna"}  # the harnesses that answer for this agent, see benchmark/plan.json
+TESTED = ["luna"]  # part B: Haiku's builds ended early (tenth amendment), its answers are described without tests
 # Question types with at least ten questions at every checkpoint; the others cannot show what changes over time.
 STEADY = ["abstention", "aggregation", "multi_hop", "provenance", "set", "single"]
 LOOKUP = ["single", "provenance", "abstention"]  # one statement (or none) settles it; every other type combines several
@@ -132,8 +133,8 @@ def part_a(rows, prefix="f") -> dict:
             "A2_log_cost_pairs": pairs(np.log(t.mean(dollars)))}
 
 
-def part_b(rows, prefix="b") -> dict:
-    t = Table(rows, [*PACKAGES, "L1"], "tools", prefix)
+def part_b(rows, prefix="b", agents=AGENTS) -> dict:
+    t = Table(rows, [*PACKAGES, "L1"], "tools", prefix, agents)
     if len(t.worlds) < 2:
         return {"worlds": t.worlds}
     accuracy, cost = t.mean(correct), np.log(t.mean(dollars))
@@ -162,14 +163,28 @@ def part_b(rows, prefix="b") -> dict:
     out["question_bootstrap"] = {a: stats.question_bootstrap(
         [[correct(t.cells[w, g, a][q]) - correct(t.cells[w, g, "R0"][q]) for g in t.agents for q in sorted(t.cells[w, g, a])] for w in t.worlds])
         for a in t.arms if a != "R0"}
-    alone = Table(rows, CURATED, "curated-only", prefix)
+    alone = Table(rows, CURATED, "curated-only", prefix, agents)
     if alone.worlds:
         same = [w for w in alone.worlds if w in t.worlds]
         out["curated_only"] = {"worlds": same, "arms": {}}
         for a in alone.arms:
-            pairs = [(correct(r), correct(t.cells[w, g, a][q]), correct(t.cells[w, g, "R0"][q])) for w in same for g in AGENTS
+            pairs = [(correct(r), correct(t.cells[w, g, a][q]), correct(t.cells[w, g, "R0"][q])) for w in same for g in agents
                      for q, r in alone.cells[w, g, a].items() if q in t.cells.get((w, g, a), ())]
             out["curated_only"]["arms"][a] = dict(zip(("store_only", "store_and_raw", "raw_only"), np.mean(pairs, axis=0).tolist())) | {"n": len(pairs)}
+    return out
+
+
+def beside(rows, agent) -> dict:
+    """Part B for one agent at the checkpoints that both agents reached, with the arms that got there. Described, not tested."""
+    out = {}
+    for week in (4, 12):
+        t = Table([r for r in rows if r["week"] == week], [*PACKAGES, "L1"], "tools", "b", [agent])
+        if t.worlds:
+            accuracy = t.mean(correct)
+            raw = accuracy[:, t.arms.index("R0")]
+            out[str(week)] = {"worlds": t.worlds, "arms": {a: {"accuracy": accuracy[:, i].mean(), "vs_raw": (accuracy[:, i] - raw).mean(),
+                                                              "vs_raw_by_world": (accuracy[:, i] - raw).tolist(), "n": sum(len(t.cells[w, agent, a]) for w in t.worlds)}
+                                                          for i, a in enumerate(t.arms)}}
     return out
 
 
@@ -203,21 +218,26 @@ def stores(runs: Path) -> dict:
 
 
 def packages(built: dict, part: dict) -> dict:
-    """Per curated package and agent: build cost, the questions after which it has paid for itself, and what its stores state."""
+    """Per curated package and agent: what its stores state, what a week costs and, for finished builds, when they have paid for themselves."""
     out = {}
     for arm in CURATED + ["C1"]:
         for agent in AGENTS:
-            mine = [s for s in built.values() if s["arm"] == arm and s["agent"] == agent and s["world"] in part["worlds"]]
-            if not mine or arm not in part["arms"]:
+            mine = [s for s in built.values() if s["arm"] == arm and s["agent"] == agent and s["world"].startswith("b")]
+            if not mine:
                 continue
-            cost = float(np.mean([s["cost"] for s in mine]))
-            saved = part["arms"]["R0"]["by_agent"][agent]["cost_per_1000"] - part["arms"][arm]["by_agent"][agent]["cost_per_1000"]
-            states = {tag: {k: float(np.mean([s["checkpoints"][tag]["all"][k] for s in mine])) for k in ("stated", "stale", "missing")}
-                      | {"words": float(np.mean([s["checkpoints"][tag]["words"] for s in mine]))}
-                      for tag in ("cp-04", "cp-12", "cp-26") if all(tag in s["checkpoints"] for s in mine)}
-            out[f"{arm} {agent}"] = {"build_cost": cost, "build_minutes": float(np.mean([s["minutes"] for s in mine])), "turns": float(np.mean([s["turns"] for s in mine])),
-                                     "unfinished_weeks": float(np.mean([s["unfinished_weeks"] for s in mine])), "saved_per_1000": saved,
-                                     "break_even_questions": 1000 * cost / saved if saved > 0 else None, "states": states}
+            weeks = sum(s["weeks"] for s in mine)
+            states = {}
+            for tag in ("cp-04", "cp-12", "cp-26"):
+                there = [s["checkpoints"][tag] for s in mine if tag in s["checkpoints"]]
+                if len(there) >= 3:
+                    states[tag] = {k: float(np.mean([c["all"][k] for c in there])) for k in ("stated", "stale", "missing")} \
+                        | {"words": float(np.mean([c["words"] for c in there])), "stores": len(there)}
+            row = out[f"{arm} {agent}"] = {"weeks": weeks, "cost_per_week": sum(s["cost"] for s in mine) / weeks, "turns": sum(s["turns"] for s in mine) / weeks,
+                                           "unfinished_weeks": sum(s["unfinished_weeks"] for s in mine), "states": states}
+            if arm in part["arms"] and agent in part["arms"][arm]["by_agent"] and all(s["weeks"] == 26 for s in mine):
+                cost = float(np.mean([s["cost"] for s in mine]))
+                saved = part["arms"]["R0"]["by_agent"][agent]["cost_per_1000"] - part["arms"][arm]["by_agent"][agent]["cost_per_1000"]
+                row.update(build_cost=cost, saved_per_1000=saved, break_even_questions=1000 * cost / saved if saved > 0 else None)
     return out
 
 
@@ -246,8 +266,8 @@ def contents_and_answers(rows, built: dict) -> dict:
         return float(1 - (rest @ rest) / ((y - y.mean()) @ (y - y.mean())))
 
     slope, start = np.polyfit(x, y, 1)
-    return {"points": points, "r": float(np.corrcoef(x, y)[0, 1]), "slope": float(slope), "intercept": float(start), "r2_stated": r2(line=x), "r2_package": r2("arm"),
-            "r2_package_and_agent": r2("arm", "agent"), "r2_all": r2("arm", "agent", line=x)}
+    return {"points": points, "r": float(np.corrcoef(x, y)[0, 1]), "slope": float(slope), "intercept": float(start),
+            "r2_stated": r2(line=x), "r2_package": r2("arm"), "r2_both": r2("arm", line=x)}
 
 
 def size_curve(rows) -> dict:
@@ -288,15 +308,15 @@ def main():
     ap.add_argument("--corpora", type=Path, default=ROOT / "corpus")
     args = ap.parse_args()
     rows = planned(load(args.runs), json.loads(args.plan.read_text(encoding="utf-8")), args.corpora)
-    result = {"answers": len(rows), "part_a": part_a(rows), "part_b": part_b(rows), "part_b_week_12": None, "third_reader": third_reader(rows), "controls": controls(rows), "size": size_curve(rows), "judges": judges(rows), "stores": stores(args.runs)}
+    result = {"answers": len(rows), "part_a": part_a(rows), "part_b": part_b(rows, agents=TESTED), "part_b_week_12": None, "both_agents": {g: beside(rows, g) for g in AGENTS}, "third_reader": third_reader(rows), "controls": controls(rows), "size": size_curve(rows), "judges": judges(rows), "stores": stores(args.runs)}
     if result["part_b"].get("unfinished"):  # fifth amendment: the same tests on weeks 4 and 12, with every arm that got there
-        result["part_b_week_12"] = part_b([r for r in rows if r["week"] <= 12])
+        result["part_b_week_12"] = part_b([r for r in rows if r["week"] <= 12], agents=TESTED)
     if len(result["part_b"]["worlds"]) > 1:
         result["packages"] = packages(result["stores"], result["part_b"])
     result["contents_and_answers"] = contents_and_answers(rows, result["stores"])
     # The same tests with the verdicts of the other judge; an answer that it has not graded keeps the first verdict.
     second = [r | {"correct": r["second"]["correct"] if r["second"] and not r["error"] else r["correct"]} for r in rows]
-    result["second_judge"] = {"part_a": part_a(second).get("A1_accuracy_pairs"), "part_b": {k: v for k, v in part_b(second).items() if k.startswith("B")}}
+    result["second_judge"] = {"part_a": part_a(second).get("A1_accuracy_pairs"), "part_b": {k: v for k, v in part_b(second, agents=TESTED).items() if k.startswith("B")}}
     args.out.write_text(json.dumps(result, indent=1, default=float) + "\n", encoding="utf-8")
     for part in ("part_a", "part_b"):
         print(part, "worlds:", result[part]["worlds"], {a: round(v["accuracy"], 1) for a, v in result[part].get("arms", {}).items()})

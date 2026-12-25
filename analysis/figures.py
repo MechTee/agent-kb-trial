@@ -126,11 +126,12 @@ def design(R, theme):
 
 
 def dots(s, x, y, arm, r=5.5):
-    """Mean of the two agents, each agent, and each world as a thin tick."""
+    """The mean, each agent if there are two, and each world as a thin tick."""
     for v in arm["by_world"].values():
         s.line(x(v), y - 7, x(v), y + 7, "muted", 1.5)
-    for agent, (_, color) in AGENTS.items():
-        s.dot(x(arm["by_agent"][agent]["accuracy"]), y, 4.5, color, hollow=True)
+    for agent, v in arm["by_agent"].items():
+        if len(arm["by_agent"]) > 1:
+            s.dot(x(v["accuracy"]), y, 4.5, AGENTS[agent][1], hollow=True)
     s.dot(x(arm["accuracy"]), y, r, "ink")
 
 
@@ -169,7 +170,7 @@ def packages(R, theme):
     rows = [("L1", "Perfect pages")] * ("L1" in B) + [(a, NAMES[a]) for a in order]
     s = Svg(theme, 760, 128 + 30 * len(rows), "Accuracy of every arm and its difference to the raw files")
     top, bottom, left = 52, 60 + 30 * len(rows), 178
-    values = [v for a in B.values() for v in [*a["by_world"].values(), *(g["accuracy"] for g in a["by_agent"].values())]]
+    values = [v for a in B.values() for v in a["by_world"].values()]
     lo = max(0, math.floor((min(values) - 1) / 10) * 10)
     x = scale(lo, 100, left, 440)
     grid_x(s, x, ticks(lo, 100), top, bottom, "Correct answers (%)", number)
@@ -193,11 +194,37 @@ def packages(R, theme):
             s.text(z(0) + 8, y + 4.5, "reference, not tested", 12, "soft", italic=True)
         else:
             s.text(z(0) + 8, y + 4.5, "baseline", 12, "soft", italic=True)
-    legend(s, left, 24, [("mean of both agents", "ink", False, 5.5), ("Haiku", "orange", True, 4.5), ("Luna", "blue", True, 4.5)])
-    s.line(left + 270, 13, left + 270, 27, "muted", 1.5)
-    s.text(left + 278, 24, "one company", 12, "soft")
-    s.dot(548, 20, 5, "blue")
-    s.text(558, 24, "differs from raw files (Holm)", 12, "soft")
+    legend(s, left, 24, [("mean", "ink", False, 5.5)])
+    s.line(left + 62, 13, left + 62, 27, "muted", 1.5)
+    s.text(left + 70, 24, "one company", 12, "soft")
+    legend(s, 460, 24, [("differs from raw files", "blue", False, 5), ("undecided", "blue", True, 5)])
+    return s
+
+
+def agents(R, theme):
+    """Difference to the raw files at the checkpoints that both agents reached."""
+    both = R["both_agents"]
+    shown = [w for w in ("4", "12") if all(w in both[g] for g in AGENTS)]
+    order = [a for a in NAMES if a != "R0" and any(a in both[g][w]["arms"] for g in AGENTS for w in shown)]
+    s = Svg(theme, 760, 112 + 28 * len(order), "Difference to the raw files with both agents after 4 and 12 weeks")
+    top, bottom, left = 52, 58 + 28 * len(order), 178
+    values = [v["vs_raw"] for g in AGENTS for w in shown for a, v in both[g][w]["arms"].items() if a in order] + [0]
+    lo, hi = math.floor((min(values) - 1) / 5) * 5, math.ceil((max(values) + 1) / 5) * 5
+    for j, week in enumerate(shown):
+        x = scale(lo, hi, left + 300 * j, left + 262 + 300 * j)
+        grid_x(s, x, ticks(lo, hi), top, bottom, "Difference to raw files (points)", lambda v: f"{v:+g}" if v else "0")
+        s.line(x(0), top, x(0), bottom, "soft", 1.2, "4 3")
+        s.text(x(lo), 42, f"After {week} weeks", 13, "ink", weight=600)
+        for i, a in enumerate(order):
+            y = top + 17 + 28 * i
+            if j == 0:
+                s.text(left - 12, y + 4.5, NAMES[a], 13, "blue" if a in CURATED else "ink", "end", 600)
+            found = {g: both[g][week]["arms"][a]["vs_raw"] for g in AGENTS if a in both[g][week]["arms"]}
+            if len(found) == 2:
+                s.line(x(found["haiku"]), y, x(found["luna"]), y, "muted", 1.5)
+            for g, v in found.items():
+                s.dot(x(v), y, 5, AGENTS[g][1])
+    legend(s, left, 20, [("Haiku", "orange", False, 5), ("Luna", "blue", False, 5)])
     return s
 
 
@@ -271,7 +298,7 @@ def types(R, theme):
             wrong = (100 - v) / max(100 - lo, 1)
             s.rect(left + w * j + 1, y + 1, w - 2, h - 2, "orange", 3, opacity=round(0.75 * wrong, 3))
             s.text(left + w * j + w / 2, y + h / 2 + 4.5, f"{v:.0f}", 12.5, "ink", "middle")
-    s.text(left, top + h * len(arms) + 18, "Correct answers in %, mean of both agents. The darker a cell, the more answers are wrong.", 12, "soft")
+    s.text(left, top + h * len(arms) + 18, "Correct answers in %, agent Luna. The darker a cell, the more answers are wrong.", 12, "soft")
     return s
 
 
@@ -295,6 +322,7 @@ def contents(R, theme):
                 if j == 0:
                     s.text(left - 8, y + h - 2, f"wk {int(tag[3:])}", 10.5, "soft", "end")
                 if tag not in states:
+                    s.text(x0, y + h - 2, "not reached", 10.5, "soft", italic=True)
                     continue
                 st = states[tag]
                 s.rect(x0, y, w, h, "grid")
@@ -311,31 +339,27 @@ def contents(R, theme):
 
 
 def costs(R, theme):
-    """Accuracy against the cost of a question, and what a build adds."""
+    """What 26 weeks of curation cost, and what every question adds."""
     B, P = R["part_b"]["arms"], R["packages"]
-    s = Svg(theme, 760, 336, "Cost of 26 weeks of curation and of the questions after it")
-    panels = list(AGENTS.items())
-    for j, (agent, (name, _)) in enumerate(panels):
-        left, right, top, bottom = 46 + 382 * j, 262 + 382 * j, 42, 290
-        arms = ["R0", *[a for a in CURATED if a in B]]
-        build = {a: P.get(f"{a} {agent}", {}).get("build_cost", 0.0) for a in arms}
-        ask = {a: B[a]["by_agent"][agent]["cost_per_1000"] / 1000 for a in arms}
-        n_max = 5000
-        x, y_hi = scale(0, n_max, left, right), max(build[a] + n_max * ask[a] for a in arms) * 1.03
-        y = scale(0, y_hi, bottom, top)
-        for v in ticks(0, y_hi):
-            s.line(left, y(v), right, y(v))
-            s.text(left - 8, y(v) + 4, dollars(v), 12, "soft", "end")
-        for v in (0, 1000, 3000, 5000):
-            s.text(x(v), bottom + 18, f"{v:,}", 12, "soft", "middle")
-        s.text((left + right) / 2, bottom + 38, "questions asked", 12, "soft", "middle")
-        s.text(left, 24, f"{name}: total cost", 13, "ink", weight=600)
-        ends = {a: build[a] + n_max * ask[a] for a in arms}
-        places = dict(zip(arms, spread([y(ends[a]) for a in arms], 14)))
-        for a in arms:
-            color = "ink" if a == "R0" else "blue"
-            s.path([(x(0), y(build[a])), (x(n_max), y(ends[a]))], color, 2.6 if a == "R0" else 1.3)
-            s.text(right + 6, places[a] + 4, NAMES[a].replace("Temporal fact store", "Temporal facts"), 11.5, color, weight=600)
+    s = Svg(theme, 760, 360, "Cost of 26 weeks of curation and of the questions after it")
+    left, right, top, bottom, n_max = 56, 590, 20, 310, 5000
+    arms = ["R0", *[a for a in CURATED if P.get(f"{a} luna", {}).get("build_cost") is not None]]
+    build = {a: P[f"{a} luna"]["build_cost"] if a != "R0" else 0.0 for a in arms}
+    ask = {a: B[a]["by_agent"]["luna"]["cost_per_1000"] / 1000 for a in arms}
+    ends = {a: build[a] + n_max * ask[a] for a in arms}
+    x, y_hi = scale(0, n_max, left, right), max(ends.values()) * 1.03
+    y = scale(0, y_hi, bottom, top)
+    for v in ticks(0, y_hi, 7):
+        s.line(left, y(v), right, y(v))
+        s.text(left - 8, y(v) + 4, dollars(v), 12, "soft", "end")
+    for v in (0, 1000, 2000, 3000, 4000, 5000):
+        s.text(x(v), bottom + 18, f"{v:,}", 12, "soft", "middle")
+    s.text((left + right) / 2, bottom + 40, "questions asked after 26 weeks", 12, "soft", "middle")
+    places = dict(zip(arms, spread([y(ends[a]) for a in arms], 16)))
+    for a in arms:
+        color = "ink" if a == "R0" else "blue"
+        s.path([(x(0), y(build[a])), (x(n_max), y(ends[a]))], color, 2.8 if a == "R0" else 1.4)
+        s.text(right + 8, places[a] + 4, NAMES[a], 12.5, color, weight=600)
     return s
 
 
@@ -391,17 +415,14 @@ def facts(R, theme):
         color = AGENTS[p["agent"]][1]
         s.dot(x(p["stated"]), y(p["accuracy"]), 7.5, color)
         s.text(x(p["stated"]), y(p["accuracy"]) + 3.8, marks[p["arm"]], 10.5, "card", "middle", 700)
-    s.dot(right + 34, top + 6, 7.5, "orange")
-    s.text(right + 48, top + 10, "built by Haiku", 12, "soft")
-    s.dot(right + 34, top + 28, 7.5, "blue")
-    s.text(right + 48, top + 32, "built by Luna", 12, "soft")
     for i, (a, mark) in enumerate(marks.items()):
-        s.text(right + 34, top + 66 + 19 * i, mark, 12, "ink", "middle", 700)
-        s.text(right + 48, top + 66 + 19 * i, NAMES[a], 12, "soft")
+        s.dot(right + 34, top + 6 + 22 * i, 7.5, "blue")
+        s.text(right + 34, top + 9.8 + 22 * i, mark, 10.5, "card", "middle", 700)
+        s.text(right + 48, top + 10 + 22 * i, NAMES[a], 12, "soft")
     return s
 
 
-FIGURES = {"design": (design, None), "form": (form, "part_a.arms"), "packages": (packages, "part_b.arms"), "weeks": (weeks, "part_b.arms"), "types": (types, "part_b.arms"),
+FIGURES = {"design": (design, None), "form": (form, "part_a.arms"), "packages": (packages, "part_b.arms"), "agents": (agents, "both_agents.haiku.4"), "weeks": (weeks, "part_b.arms"), "types": (types, "part_b.arms"),
            "contents": (contents, "packages"), "facts": (facts, "contents_and_answers.slope"), "costs": (costs, "packages"), "sizes": (sizes, "size.arms")}
 
 

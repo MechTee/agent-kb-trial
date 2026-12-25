@@ -31,13 +31,13 @@ def study(rng, effects, base, worlds, questions, fit, build, built, agents=2):
     return (rng.random(chance.shape) < chance).mean(axis=2).mean(axis=1)
 
 
-def part_b(sims=1000):
+def part_b(sims=1000, sizes=(3, 4), questions=200, agents=2):
     arms = ["R0", "R2", "C1", "M1", "T1", "W1", "W2", "O1", "I1"]
     built = np.array([a not in ("R0", "R2") for a in arms])
     group = np.array([a in ("M1", "T1", "W1", "W2", "O1", "I1") for a in arms])
-    print("Part B: nine arms against R0, 200 questions per world and agent\n"
+    print(f"Part B: nine arms against R0, {agents} agent(s), {questions} questions per world and agent\n"
           "worlds   fit  build  effect | false alarms  coverage | one arm found  group of six found")
-    for worlds in (3, 4):
+    for worlds in sizes:
         for fit, build in ((0.0, 0.01), (0.01, 0.02), (0.02, 0.03)):
             for effect in (0.0, 0.05, 0.08):
                 rng = np.random.default_rng(7)
@@ -45,11 +45,11 @@ def part_b(sims=1000):
                 for _ in range(sims):
                     one = np.zeros(9)
                     one[5] = effect
-                    result = stats.versus(study(rng, one, 0.72, worlds, 200, fit, build, built), arms, "R0")
+                    result = stats.versus(study(rng, one, 0.72, worlds, questions, fit, build, built, agents), arms, "R0")
                     alarm += any(r["p_holm"] < 0.05 for a, r in result.items() if a != "W1" or not effect)
                     cover += np.mean([r["low"] <= one[arms.index(a)] <= r["high"] for a, r in result.items()])
                     found += result["W1"]["p_holm"] < 0.05
-                    y = study(rng, group * effect, 0.72, worlds, 200, fit, build, built)
+                    y = study(rng, group * effect, 0.72, worlds, questions, fit, build, built, agents)
                     together += stats.contrast(y, group / group.sum() - (np.arange(9) == 0))["p"] < 0.05
                 print(f"{worlds:6d}  {fit:4.2f}  {build:5.2f}  {effect:6.2f} | {alarm / sims:12.3f}  {cover / sims:8.3f} | {found / sims:13.2f}  {together / sims:18.2f}", flush=True)
 
@@ -70,5 +70,6 @@ def part_a(sims=1000):
 
 
 if __name__ == "__main__":
-    part_b()
+    part_b()  # the design that was planned
+    part_b(sizes=(4,), questions=108, agents=1)  # the design that ran, see the tenth amendment
     part_a()
