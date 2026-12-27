@@ -211,6 +211,18 @@ class JudgeTest(unittest.TestCase):
         for answer in ("A046, A047", "A046, A047, A060, A049", "A046, A047, A060 (done)", "none", ""):
             self.assertFalse(self.ids(answer), answer)
 
+    def test_links_and_parentheses_do_not_hide_members(self):
+        for answer in ("[A046](sources/one.md); [A047](sources/two.md); [a060](sources/three.md)", "[A046 (estimate)](x.md), [A047](x.md) and [A060](x.md) are open.",
+                       "- Send the estimate (A046)\n- Prepare the slides (A047)\n- Check the contract (A060)", "His open items (A046, A047 and A060)", "A046 (see A049), A047 (A049), A060",
+                       "[The estimate](actions/A046.md), [the slides](actions/A047.md), [the contract](actions/A060.md)"):
+            self.assertTrue(self.ids(answer), answer)
+        for answer in ("A046; A047; A060; [A049](x.md)", "A046, A047, A060, estimate (A049)", "[A046](x.md), [A047](x.md), [A060](x.md) (done)", "[A046](x.md); [A047](A060.md)"):
+            self.assertFalse(self.ids(answer), answer)
+        q = questions.Question("Q1", "set", 12, "Which?", "ERP; claims portal", gold_set=["ERP", "claims portal"],
+                               set_options={"ERP": ["ERP", "Wren"], "claims portal": ["claims portal", "Bison"], "data platform": ["data platform", "Heron"]})
+        self.assertEqual([judge.set_f1(q, {"answer": a}) for a in ("[Wren](projects/data-platform.md); [claims portal](x.md)", "[one](projects/erp.md), [two](projects/claims-portal.md)",
+                                                                                "ERP; claims portal; [Heron](x.md)")], [1, 1, 0.8])
+
     def test_ids_in_small_letters_are_the_same_ids(self):
         for answer in ("a046; a047; a060", "The open items are a046, a047 and a060.", "a046, a047 and A060 are open. a049 is closed.", "a046 (estimate), a047, a060 (a049 is done)"):
             self.assertTrue(self.ids(answer), answer)

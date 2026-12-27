@@ -185,43 +185,51 @@ _LEFT_OUT = re.compile(
     rf"(?:still|remains?)(?! open)|excluding|except|excluded|not open|no longer|not (?:included|assigned|owned?)|formerly|previously|used to|"
     rf"no others?|(?:has |have |was |were )?(?:since )?(?:moved|corrected|handed over|passed) (?:from|to|away)|"
     rf"(?:is|are|was|were|already|now|all|both|appears?|seems?) {_FINISHED}|{_FINISHED}(?: items?| ones?)?:)", re.I)
-_REMARK = re.compile(r"\(([^()]*)\)|\[([^\[\]]*)\]\(")
+_LINK = re.compile(r"\[([^\[\]]*)\]\(([^()]*)\)")
+_REMARK = re.compile(r"\(([^()]*)\)")
+_IDS = re.compile(r"(?:[\s,;&]|\b(?:and|und)\b|\b[AC]\d{3,}\b)+")
+
+
+def _members(q: qmod.Question, text: str) -> set:
+    """The members that a piece of text names, except those marked <out>."""
+    if q.set_options is None:
+        return set(re.findall(rf"\b{q.gold_set[0][0]}\d{{3,}}\b(?!\s*<out>)", text))
+    found, plain = set(), f" {name(text.replace('<out>', ''))} "
+    # The longest name first, so that a project whose name contains another's is not counted twice.
+    for alias, member in sorted(((name(a), m) for m, names in q.set_options.items() for a in names), key=lambda x: -len(x[0])):
+        if f" {alias} " in plain:
+            found.add(member)
+            plain = plain.replace(f" {alias} ", " | ")
+    return found
 
 
 def named_set(q: qmod.Question, answer: str) -> set:
     """The members of a set question's universe that the answer gives as its answer.
 
     A remark in parentheses explains the member before it: its content names no member, and "(done)" takes that
-    member out. A sentence that says what is *not* in the set ("A049 is closed", "owner and status are unchanged")
-    names no member either.
+    member out. Only where no id stands before it can an id in parentheses be the member itself ("the estimate (A046)").
+    Of a link the label counts, and its target if the label names no member. A sentence that says what is *not* in the
+    set ("A049 is closed", "owner and status are unchanged") names no member either.
     """
     if q.set_options is None:  # "a046" is A046, and may begin a sentence
         answer = re.sub(r"\b[ac]\d{3,}\b", lambda m: m[0].upper(), answer)
 
     def remark(m):
-        said = m[1] or ""
+        said, before = m[1], re.split(r"[;,\n]|\b(?:and|und)\b", m.string[:m.start()])[-1]
+        if _IDS.fullmatch(said) and not re.search(r"\b[AC]\d{3,}\b", before):
+            return f" {said} "
         finished = re.search(rf"\b(?:not open|{_FINISHED})\b", said, re.I) and not re.search(r"\b(?<!not )open\b", said, re.I)
         return " <out> " if finished and not re.search(r"\b[AC]\d{3,}\b", said) else " "
 
-    text = _REMARK.sub(remark, answer.replace("**", "").replace("`", ""))
+    text = _LINK.sub(lambda m: m[1] if _members(q, m[1]) else f"{m[1]} {m[2]}", answer.replace("**", "").replace("`", ""))
+    text = _REMARK.sub(remark, text)
     found = set()
     for sentence in re.split(r"\n|\.\s+(?=[A-Z<])|;\s(?=[^;]*\b(?:unchanged|still(?! open)|remains?(?! open)|not|appears?|seems?)\b)|\b(?:but|whereas|while|although)\b", text):
         out = _LEFT_OUT.search(sentence)
         if out:  # what comes before an exclusion ("A1, A2, excluding A3") still counts unless it is the subject
             head = sentence[:out.start()]
             sentence = head if re.match(r"(?:excluding|except|formerly|previously)", out[0], re.I) else ""
-        if q.set_options is None:
-            prefix = q.gold_set[0][0]
-            for m in re.finditer(rf"\b({prefix}\d{{3,}})\b(\s*<out>)?", sentence):
-                if not m[2]:
-                    found.add(m[1])
-            continue
-        plain = f" {name(sentence.replace('<out>', ''))} "
-        # The longest name first, so that a project whose name contains another's is not counted twice.
-        for alias, member in sorted(((name(a), m) for m, names in q.set_options.items() for a in names), key=lambda x: -len(x[0])):
-            if f" {alias} " in plain:
-                found.add(member)
-                plain = plain.replace(f" {alias} ", " | ")
+        found |= _members(q, sentence)
     return found
 
 
