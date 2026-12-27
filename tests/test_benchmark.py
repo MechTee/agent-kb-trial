@@ -163,6 +163,8 @@ class CorpusTest(unittest.TestCase):
         path = "_raw/_archived/week-01/2026-01-05-S0001-doc.md"
         events = [({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": f"/kb/{path}"}}]}}, True),
                   ({"type": "tool_execution_start", "args": {"path": path}}, True),
+                  ({"type": "item.completed", "item": {"type": "command_execution", "command": f"cat {path}", "aggregated_output": ""}}, True),
+                  ({"type": "item.completed", "item": {"type": "command_execution", "command": "rg Quast", "aggregated_output": path}}, False),
                   ({"type": "tool_execution_end", "result": {"content": [{"type": "text", "text": path}]}}, False),
                   ({"type": "tool_execution_start", "args": {"path": "references/2026-01-05-s0001-doc.md"}}, False),
                   ({"type": "tool_execution_start", "args": {"command": "rg Quast --glob '!_raw/**'"}}, False)]
@@ -252,12 +254,38 @@ class JudgeTest(unittest.TestCase):
 
     def test_changed_attributes(self):
         options = {"go-live date": ["go-live date", "go-live"], "owner": ["owner"], "status": ["status"]}
-        q = questions.Question("Q1", "set", 12, "Compare", "go-live date", gold_set=["go-live date"], set_options=options)
+        q = questions.Question("Q1", "set", 12, "Compare the Otter project on 2026-01-09 with today. Which of these are different now: go-live date, owner, status? Name only those that are different.",
+                               "go-live date", gold_set=["go-live date"], set_options=options)
         for answer in ("go-live date", "Only the go-live date (2026-05-01 before, 2026-06-01 now). Owner and status are unchanged.",
                        "The go-live date changed; owner and status remain the same"):
             self.assertTrue(judge.rule_correct(q, {"answer": answer}), answer)
         self.assertFalse(judge.rule_correct(q, {"answer": "go-live date and owner"}))
         self.assertAlmostEqual(judge.set_f1(q, {"answer": "go-live date and owner"}), 2 / 3)
+
+    def test_what_takes_a_member_out_depends_on_the_question(self):
+        """"Still" speaks for a project that somebody owns and against one whose date has moved."""
+        projects = {"customer portal": ["customer portal", "Otter"], "ERP": ["ERP", "Wren"], "data platform": ["data platform", "Heron"]}
+        fields = {f: [f] for f in ("go-live date", "hosting", "owner", "status")}
+        owned, hosted = "Which projects does Anna Weber own now? Name all of them.", "Which projects have IONOS as their latest agreed hosting? Name all of them."
+        moved = "For which projects was an existing go-live date moved to another day in January 2026? Name all of them."
+        differ = "Compare the Otter project on 2026-01-09 with today. Which of these are different now: go-live date, hosting, owner, status? Name only those that are different."
+
+        def right(text, answer, gold=("customer portal",), options=projects):
+            return judge.rule_correct(questions.Question("Q1", "set", 12, text, "; ".join(gold), gold_set=list(gold), set_options=options), {"answer": answer})
+
+        for text, answer in ((owned, "Anna still owns customer portal."), (owned, "The customer portal remains hers. ERP was handed over to Mara Albers."),
+                             (owned, "The customer portal was handed over from Mara Albers to Anna Weber in March."), (owned, "customer portal; ERP was handed over to Mara Albers"),
+                             (owned, "The customer portal is hers, no others."), (owned, "The customer portal is completed and hers."),
+                             (hosted, "The customer portal has moved from Azure to IONOS."), (hosted, "Otter is still on IONOS. ERP has moved to AWS, and Heron moved away from IONOS."),
+                             (moved, "customer portal moved from January 3 to February 2."), (moved, "Otter was moved to 2 February. The date of ERP is unchanged, and Heron still has its first one.")):
+            self.assertTrue(right(text, answer), answer)
+        for text, answer in ((owned, "Anna still owns customer portal and ERP."), (owned, "The customer portal was handed over to Mara Albers."), (owned, "The customer portal is no longer hers."),
+                             (hosted, "The customer portal has moved from IONOS to Azure."), (moved, "The customer portal still has its first date.")):
+            self.assertFalse(right(text, answer), answer)
+        for answer in ("The hosting moved from Azure to GCP, and the status is now done. Owner and go-live date are unchanged.", "hosting; status; the owner is still Mara"):
+            self.assertTrue(right(differ, answer, ("hosting", "status"), fields), answer)
+        for answer in ("A046, A047 and A060 are still assigned to her.", "A046, A047 and A060 remain with her; A049 remains closed", "Open: A046, A047, A060, closed: A049"):
+            self.assertTrue(self.ids(answer), answer)
 
     def test_a_plain_answer_is_compared_as_a_value(self):
         row = runner.parse_answer('{"answer": ["Heron", "claims portal"], "note": "ERP left in May.", "citations": [], "abstain": false}')
@@ -291,6 +319,8 @@ class JudgeTest(unittest.TestCase):
         cited = lambda answer, files: panel._seen(source, {"answer": answer, "abstain": False, "citations": files})
         self.assertNotEqual(cited("the charter", ["S0002.md"]), cited("the charter", ["S0001.md"]))
         self.assertEqual(cited("S0001", ["a.md"]), cited("S0001", ["b.md"]))  # the answer names its source, so the judge sees no files
+        other = questions.Question(id="Q1", text=source.text, gold="S0002", type="provenance", checkpoint=4, gold_sources=["S0002"])
+        self.assertNotEqual(panel._seen(other, {"answer": "S0001"}), panel._seen(source, {"answer": "S0001"}))  # a corpus made anew has other facts
 
     def test_the_accepted_session_is_measured_not_the_failed_one(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -315,6 +345,18 @@ class AgentOutputTest(unittest.TestCase):
             "usage": {"input_tokens": 1_000_000, "cache_read_input_tokens": 1_000_000, "cache_creation_input_tokens": 0, "output_tokens": 1_000_000}})
         self.assertEqual((text, error, usage["tool_calls"], usage["input_tokens"]), ("A", None, 1, 2_000_000))
         self.assertAlmostEqual(usage["cost_usd"], 0.10 + 0.01 + 0.50)
+
+    def test_what_a_failed_call_has_used_is_counted(self):
+        h = runner.load_harness("haiku")
+        first = self.parse("haiku", {"type": "result", "subtype": "success", "result": "A", "num_turns": 2, "total_cost_usd": 0.30, "usage": {"input_tokens": 1, "output_tokens": 100}})[1]
+        broken = self.parse("haiku")[1]  # the next turn of this session ends without a report
+        self.assertEqual(agents.used_since(h, broken, first)["cost_usd"], 0)  # and takes back nothing of the first one
+        tokens = {"input_tokens": 1_000, "output_tokens": 100}
+        replies = [{"status": "incomplete", "incomplete_details": {"reason": "content_filter"}, "usage": tokens, "output": []},
+                   {"status": "completed", "usage": tokens, "output": [{"type": "message", "content": [{"text": "A"}]}]}]
+        with mock.patch.object(agents, "_post", side_effect=replies), mock.patch.object(Path, "read_text", return_value="key"), mock.patch("time.sleep"):
+            r = agents.chat({**h, "chat": {"api": "openai", "key": "none", "tokens_per_minute": 1_000_000}}, "?")
+        self.assertEqual((r["text"], r["error"], r["usage"]["input_tokens"], r["usage"]["output_tokens"]), ("A", None, 2_000, 200))
 
     def test_claude_code_knows_the_price_of_long_requests(self):
         def turn(cost, output):
@@ -385,6 +427,17 @@ class ArmToolTest(unittest.TestCase):
             self.assertEqual("S0001" in self.run_tool(store, "_tools/search.py", "steering budget"), found)
             self.assertIn("S0001", self.run_tool(store, "_tools/search.py", "ten percent"))
 
+    def test_every_try_to_write_contexts_takes_time(self):
+        store = self.store("C1")
+        week = store / "sources" / "week-01"
+        week.mkdir(parents=True)
+        (week / "2026-01-05-S0001-chat.md").write_text("# Chat\n\nWe will cut it by ten percent.\n")
+        said = lambda text, seconds: {"text": text, "usage": {"cost_usd": 0.5}, "seconds": seconds, "error": None}  # noqa: E731
+        for replies, spent, fails in (([said("no list", 10), said('["The Bison meeting."]', 1)], (11, 1.0), False), ([said("no list", 10)] * 4, (40, 2.0), True)):
+            with mock.patch.object(agents, "chat", side_effect=replies):
+                r = contextual.situate(store, 1, {})
+            self.assertEqual(((r["seconds"], r["usage"]["cost_usd"]), bool(r["error"])), (spent, fails))
+
     @unittest.skipUnless(sandbox.available(), "needs bubblewrap")
     def test_the_command_of_the_wiki_works_without_the_documents(self):
         """Its wrapper has to find the vault in a snapshot that has lost `_raw`, and must not take the root of the disk for one."""
@@ -407,7 +460,7 @@ class ArmToolTest(unittest.TestCase):
 
     def test_a_changed_store_differs_from_the_first_one_only_in_the_facts(self):
         tmp = Path(self.tmp.name)
-        corpus, run, out = gen(tmp / "c", "S", "--questions", 60), tmp / "runs" / "c-L2-fake", tmp / "changed" / "c-L2-fake"
+        corpus, run, out = gen(tmp / "c-S", "S", "--questions", 60), tmp / "runs" / "c-S-L2-fake", tmp / "changed" / "c-S-L2-fake"
         runner.build(corpus, "L2", "fake", run, weeks=4)
         (run / "tools" / "bin").mkdir(parents=True)  # what the setup of an arm has installed beside the store
         (run / "tools" / "bin" / "wiki").write_text("#!/bin/sh\n")
@@ -428,6 +481,10 @@ class ArmToolTest(unittest.TestCase):
         for q in asked:
             if q.id in gone["questions"]:
                 self.assertEqual((before[coverage.asked(q, known)], after[coverage.asked(q, known)] == "stated"), ("stated", False), q.text)
+        with mock.patch.object(sys, "argv", ["knockout", str(run.parent), str(out.parent), run.name, "--corpora", str(tmp), "--reader", "fake"]):
+            knockout.main()
+        self.assertEqual({json.loads(line)["qid"] for line in (out / "answers-fake.jsonl").read_text().splitlines()}, set(gone["questions"]))
+        self.assertEqual(list(out.glob("snapshots-*")), [])  # the copies that the agents read are gone
 
     def test_temporal_facts_keep_history(self):
         store = self.store("T1")
@@ -476,6 +533,61 @@ class MatrixTest(unittest.TestCase):
                 asker = runner.Asker(answers.parent, corpus / "questions.jsonl", "fake")
                 asker.close()
                 self.assertEqual(asker.done, {good.id})
+
+    def test_a_budget_counts_what_every_process_spends(self):
+        """One process builds and another one asks. Both have to stop when the sum of what they paid reaches the limit."""
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp) / "runs"
+            logs = runs / "c-R0-fake" / "logs"
+            logs.mkdir(parents=True)
+            plan = {"agents": {"fake": {"builds": 1, "asks": 1, "max_usd": 5}}, "blocks": [], "min_free_mb": 0}
+            with mock.patch.object(matrix, "FRESH", 0, create=True):
+                asking = matrix.Matrix(plan, Path(tmp), runs)
+                (logs / "ingest-w01.json").write_text(json.dumps({"usage": {"cost_usd": 4.5}}))
+                (logs / "ingest-w02.json").write_text('{"usage": {"cost_')  # the other process is writing this one
+                self.assertTrue(asking.allowed("fake", "asks"))
+                (logs / "ingest-w02.json").write_text(json.dumps({"usage": {"cost_usd": 0.5}}))
+                self.assertFalse(asking.allowed("fake", "asks"))
+                self.assertEqual((asking.agents["fake"]["why"], asking.agents["fake"]["usd"]), ("budget", 5))
+
+    def test_a_store_of_another_corpus_is_not_asked(self):
+        """A corpus that was generated again in place has other facts. Its questions do not fit a store built before."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            corpus, run = gen(tmp / "corpora" / "c", "S", "--questions", 60), tmp / "runs" / "c-R0-fake"
+            runner.build(corpus, "R0", "fake", run, weeks=4)
+            shutil.rmtree(corpus)
+            gen(corpus, "S", "--questions", 60, "--seed", 8)
+            block = {"agent": "fake", "corpora": ["c"], "arms": ["R0"], "checkpoints": [4], "weeks": 4, "questions_per_checkpoint": 9}
+            for builds in (1, 0):  # 0: another process builds, this one only asks
+                plan = {"agents": {"fake": {"builds": builds, "asks": 1}}, "min_free_mb": 0, "blocks": [block]}
+                with mock.patch("time.sleep"):
+                    m = matrix.Matrix(plan, tmp / "corpora", tmp / "runs")
+                    m.run()
+                self.assertNotIn("built", [b["state"] for b in m.builds])
+                self.assertFalse((run / "answers-fake.jsonl").exists())
+            self.assertIn("different corpus", (tmp / "runs" / "matrix.log").read_text())
+
+    def test_a_question_that_cannot_be_put_stops_no_worker(self):
+        """A store that cannot be prepared raises SystemExit, which ends a thread without a word."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            gen(tmp / "corpora" / "c", "S", "--questions", 60)
+            answer, failed = runner.Asker.answer, []
+
+            def once(asker, q):
+                if not failed:
+                    failed.append(q.id)
+                    raise SystemExit("prepare failed")
+                return answer(asker, q)
+
+            block = {"agent": "fake", "corpora": ["c"], "arms": ["R0"], "checkpoints": [4], "weeks": 4, "questions_per_checkpoint": 9}
+            with mock.patch.object(runner.Asker, "answer", once), mock.patch("time.sleep"):
+                matrix.Matrix({"agents": {"fake": {"builds": 1, "asks": 1}}, "min_free_mb": 0, "blocks": [block]}, tmp / "corpora", tmp / "runs").run()
+            asked = [json.loads(line)["qid"] for line in (tmp / "runs" / "c-R0-fake" / "answers-fake.jsonl").read_text().splitlines()]
+            self.assertGreaterEqual(len(asked), 6)
+            self.assertNotIn(failed[0], asked)
+            self.assertIn("prepare failed", (tmp / "runs" / "matrix.log").read_text())
 
     def test_a_packed_checkpoint_is_a_checkpoint(self):
         """`git pack-refs` leaves no file for a tag. The questions must be asked all the same."""

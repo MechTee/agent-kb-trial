@@ -57,9 +57,11 @@ def add_usage(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def used_since(h: Dict[str, Any], total: Dict[str, Any], before: Dict[str, Any]) -> Dict[str, Any]:
-    """What one turn of a resumed session used. Codex counts everything from the start of the session, Claude Code only the cost."""
+    """What one turn of a resumed session used. Codex counts everything from the start of the session, Claude Code only the cost.
+
+    A turn that broke off reports nothing. That takes back nothing of what the turns before it used."""
     counted = {"codex": [k for k in USAGE_KEYS if k not in ("turns", "tool_calls")], "claude": ["cost_usd"]}.get(h["format"], [])
-    return {**total, **{k: total[k] - (before.get(k) or 0) for k in counted if total.get(k) is not None}}
+    return {**total, **{k: max(0, total[k] - (before.get(k) or 0)) for k in counted if total.get(k) is not None}}
 
 
 def _events(stdout: str) -> List[dict]:
@@ -224,19 +226,18 @@ def _anthropic(h, context, prompt, timeout):
     u = r["usage"]
     return ("".join(c.get("text", "") for c in r["content"]),
             _usage(h, u["input_tokens"], u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0),
-                   u["output_tokens"], 1, 0))
+                   u["output_tokens"], 1, 0), None)
 
 
 def _openai(h, context, prompt, timeout):
     r = _post("https://api.openai.com/v1/responses", {"Authorization": "Bearer " + _path(h["chat"]["key"]).read_text().strip()},
               {"model": h["model"], "reasoning": {"effort": h["effort"]}, "store": False, "input": (context or "") + prompt}, timeout)
-    if r.get("status") != "completed":
-        raise ValueError(f"response {r.get('status')}: {r.get('incomplete_details') or r.get('error')}")
-    u = r["usage"]
+    error = None if r.get("status") == "completed" else f"response {r.get('status')}: {r.get('incomplete_details') or r.get('error')}"
+    u = r.get("usage") or {"input_tokens": 0, "output_tokens": 0}
     d = u.get("input_tokens_details") or {}
     cached, written = d.get("cached_tokens", 0), d.get("cache_write_tokens", 0)
-    text = "".join(c.get("text", "") for o in r["output"] if o["type"] == "message" for c in o["content"])
-    return text, _usage(h, u["input_tokens"] - cached - written, cached, written, u["output_tokens"], 1, 0)
+    text = "".join(c.get("text", "") for o in r.get("output") or [] if o["type"] == "message" for c in o["content"])
+    return text, _usage(h, u["input_tokens"] - cached - written, cached, written, u["output_tokens"], 1, 0), error
 
 
 def chat(h: Dict[str, Any], prompt: str, context: str = "", timeout: int = 600, retries: int = 6) -> Dict[str, Any]:
@@ -249,12 +250,14 @@ def chat(h: Dict[str, Any], prompt: str, context: str = "", timeout: int = 600, 
     call = {"anthropic": _anthropic, "openai": _openai}[how["api"]]
     with _paces_lock:
         pace = _paces.setdefault(how["api"], _Pace(how["tokens_per_minute"]))
-    error = None
+    error, usage = None, _usage(h, 0, 0, 0, 0, 0, 0)
     for n in range(retries + 1):
         pace.wait((len(context) + len(prompt)) // 4)
         try:
-            text, usage = call(h, context, prompt, timeout)
-            return {"rc": 0, "seconds": round(time.time() - t0, 2), "text": text, "usage": usage, "error": None, "stderr": ""}
+            text, used, error = call(h, context, prompt, timeout)
+            usage = add_usage(usage, used)  # an incomplete response costs tokens, too
+            if error is None:
+                return {"rc": 0, "seconds": round(time.time() - t0, 2), "text": text, "usage": usage, "error": None, "stderr": ""}
         except urllib.error.HTTPError as e:
             error = f"HTTP {e.code} {e.read()[:300].decode(errors='replace')}"
             if e.code not in (408, 409, 429, 500, 502, 503, 504, 529):
@@ -262,5 +265,4 @@ def chat(h: Dict[str, Any], prompt: str, context: str = "", timeout: int = 600, 
         except (OSError, ValueError, KeyError) as e:
             error = f"{type(e).__name__}: {e}"[:300]
         time.sleep(min(60, 2 ** n))
-    return {"rc": 1, "seconds": round(time.time() - t0, 2), "text": "", "usage": _usage(h, 0, 0, 0, 0, 0, 0), "error": error,
-            "stderr": ""}
+    return {"rc": 1, "seconds": round(time.time() - t0, 2), "text": "", "usage": usage, "error": error, "stderr": ""}

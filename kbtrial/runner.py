@@ -237,6 +237,32 @@ def build(corpus: Path, arm_id: str, harness: str, run_dir: Path, weeks: Optiona
                       timeout, resume, retries, retry_wait, model)
 
 
+def _check_origin(meta: Dict[str, Any], corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], arm_id: str,
+                  harness: str, run_dir: Path, model: Optional[str]) -> None:
+    if (meta["arm"], meta["harness"], meta.get("ingest_model")) != (arm_id, harness, model):
+        raise SystemExit(f"{run_dir} was built with {meta['arm']}/{meta['harness']}/{meta.get('ingest_model')}")
+    same = (meta["corpus_id"] == corpus_id(corpus)) if meta.get("corpus_id") \
+        else Path(meta["corpus"]).resolve() == original_corpus  # runs from before corpus_id was recorded
+    if not same:
+        raise SystemExit(f"{run_dir} was built from a different corpus ({meta['corpus']}); "
+                         f"resume it with the same, unchanged corpus or start a new run directory")
+    if meta.get("corpus_sha256") != corpus_sha256:
+        raise SystemExit(f"{run_dir} was built with a different corpus freeze status or checksum; "
+                         "start a new run directory")
+    if corpus_sha256 is not None and meta.get("snapshot_verified") is not True:
+        raise SystemExit(f"{run_dir} was not built from a verified corpus snapshot; start a new run directory")
+
+
+def check_store(corpus: Path, arm_id: str, harness: str, run_dir: Path, model: Optional[str] = None) -> None:
+    """Stop unless the store of `run_dir` comes from this arm, this harness and the corpus as it is now. Changes nothing."""
+    corpus = corpus.resolve()
+    meta, entry = json.loads((run_dir / "run.json").read_text()), manifest.frozen_entry(corpus)
+    if entry is None:
+        return _check_origin(meta, corpus, corpus, None, arm_id, harness, run_dir, model)
+    with manifest.snapshot(corpus) as inputs:
+        _check_origin(meta, inputs, corpus, manifest.verify(inputs, entry), arm_id, harness, run_dir, model)
+
+
 def _build(corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], arm_id: str, harness: str,
            run_dir: Path, weeks: Optional[int], checkpoints, timeout: int, resume: bool, retries: int,
            retry_wait: int, model: Optional[str]) -> Path:
@@ -247,19 +273,7 @@ def _build(corpus: Path, original_corpus: Path, corpus_sha256: Optional[str], ar
     store = run_dir / "store"
     logs = run_dir / "logs"
     if resume:
-        meta = json.loads((run_dir / "run.json").read_text())
-        if (meta["arm"], meta["harness"], meta.get("ingest_model")) != (arm_id, harness, model):
-            raise SystemExit(f"{run_dir} was built with {meta['arm']}/{meta['harness']}/{meta.get('ingest_model')}")
-        same = (meta["corpus_id"] == corpus_id(corpus)) if meta.get("corpus_id") \
-            else Path(meta["corpus"]).resolve() == original_corpus  # runs from before corpus_id was recorded
-        if not same:
-            raise SystemExit(f"{run_dir} was built from a different corpus ({meta['corpus']}); "
-                             f"resume it with the same, unchanged corpus or start a new run directory")
-        if meta.get("corpus_sha256") != corpus_sha256:
-            raise SystemExit(f"{run_dir} was built with a different corpus freeze status or checksum; "
-                             "start a new run directory")
-        if corpus_sha256 is not None and meta.get("snapshot_verified") is not True:
-            raise SystemExit(f"{run_dir} was not built from a verified corpus snapshot; start a new run directory")
+        _check_origin(json.loads((run_dir / "run.json").read_text()), corpus, original_corpus, corpus_sha256, arm_id, harness, run_dir, model)
         first = _reset_store(store) + 1
     else:
         shutil.copytree(arm["dir"] / "template", store)

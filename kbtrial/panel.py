@@ -43,9 +43,9 @@ def _files(q: qmod.Question, a: Dict[str, Any]) -> Optional[List[str]]:
 
 
 def _seen(q: qmod.Question, a: Dict[str, Any]) -> List[Any]:
-    """All that the judge sees of an answer. A verdict is kept as long as this stays the same."""
+    """All that the judge sees of a question and its answer. A verdict is kept as long as this stays the same."""
     files = _files(q, a)
-    return [a.get("answer"), bool(a.get("abstain"))] + ([files] if files is not None else [])
+    return [q.text, _gold(q), a.get("answer"), bool(a.get("abstain"))] + ([files] if files is not None else [])
 
 
 def _item(n: int, q: qmod.Question, a: Dict[str, Any]) -> str:

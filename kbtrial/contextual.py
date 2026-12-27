@@ -53,17 +53,18 @@ def situate(store: Path, week: int, h: Dict[str, Any], jobs: int = 8) -> Dict[st
         prompt = PROMPT.format(document=path.read_text(encoding="utf-8").strip(), n=len(passages),
                                chunks="\n".join(f"<chunk>\n{text}\n</chunk>" for *_, text in passages))
         usage: Dict[str, Any] = {}
+        seconds = 0.0
         for _ in range(4):
             r = agents.chat(h, prompt)
-            usage = agents.add_usage(usage, r["usage"])
+            usage, seconds = agents.add_usage(usage, r["usage"]), seconds + r["seconds"]
             try:
                 contexts = _contexts(r["text"], len(passages))
             except ValueError as e:
                 error = r["error"] or str(e)
                 continue
             rel = path.relative_to(store).as_posix()
-            return [{"path": rel, "line": first, "context": c} for (first, *_), c in zip(passages, contexts)], usage, r["seconds"], None
-        return [], usage, r["seconds"], f"{path.name}: {error}"
+            return [{"path": rel, "line": first, "context": c} for (first, *_), c in zip(passages, contexts)], usage, seconds, None
+        return [], usage, seconds, f"{path.name}: {error}"
 
     with ThreadPoolExecutor(max_workers=jobs) as ex:
         results = list(ex.map(one, paths))

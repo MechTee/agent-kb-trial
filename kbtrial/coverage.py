@@ -210,6 +210,8 @@ def _calls(trace: Path) -> Iterator[str]:
         for line in f:
             if '"tool_execution_start"' in line:  # Oh My Pi
                 yield json.dumps(json.loads(line).get("args"))
+            elif '"command_execution"' in line and '"item.completed"' in line:  # Codex CLI
+                yield json.dumps(json.loads(line)["item"].get("command"))
             elif '"tool_use"' in line and '"assistant"' in line:  # Claude Code
                 yield from (json.dumps(c.get("input")) for c in json.loads(line)["message"]["content"] if c.get("type") == "tool_use")
 

@@ -180,14 +180,27 @@ def _provenance_correct(gold: str, answer: str, citations: List[str]) -> bool:
 
 
 _FINISHED = r"(?:closed|done|completed?|finished|delivered|withdrawn|dropped|cancelled|erledigt|erfüllt|geliefert|zurückgezogen|gestrichen)"
-_LEFT_OUT = re.compile(
-    rf"\b(?:unchanged|unverändert|the same|identical|no change|not? (?:changed?|different)|did(?: not|n't) change|has(?: not|n't) changed|"
-    rf"(?:still|remains?)(?! open)|excluding|except|excluded|not open|no longer|not (?:included|assigned|owned?)|formerly|previously|used to|"
-    rf"no others?|(?:has |have |was |were )?(?:since )?(?:moved|corrected|handed over|passed) (?:from|to|away)|"
-    rf"(?:is|are|was|were|already|now|all|both|appears?|seems?) {_FINISHED}|{_FINISHED}(?: items?| ones?)?:)", re.I)
 _LINK = re.compile(r"\[([^\[\]]*)\]\(([^()]*)\)")
 _REMARK = re.compile(r"\(([^()]*)\)")
 _IDS = re.compile(r"(?:[\s,;&]|\b(?:and|und)\b|\b[AC]\d{3,}\b)+")
+
+
+def _left_out(q: qmod.Question) -> str:
+    """The words that take the members of a sentence out of the asked set, as a pattern.
+
+    They depend on the question. "Still" speaks for a project that somebody owns and against one whose date has moved,
+    "moved to IONOS" speaks for a project if IONOS was asked about, and only an item or a promise leaves the set when it is done.
+    """
+    if re.search(r"\b(?:different now|moved to another day)\b", q.text):
+        words = (r"unchanged|unverändert|the same|identical|no change|not? (?:changed?|different)|did(?: not|n't) change|"
+                 r"has(?: not|n't) changed|still|remains?")
+    else:
+        asked = "|".join(re.escape(w) for w in re.findall(r"[\w-]+", q.text) if w != w.lower() or "-" in w)
+        words = (r"no longer|not (?:assigned|owned?)|formerly|previously|used to|(?:moved|corrected|handed over|passed) "
+                 rf"(?:away|from (?:{asked})\b|(?:from .+? )?to (?!(?:{asked}|her|him)\b))")
+    if q.set_options is None:
+        words += rf"|not open|(?:is|are|was|were|already|now|all|both|appears?|seems?|remains?|still) {_FINISHED}|{_FINISHED}(?: items?| ones?)?:"
+    return rf"(?i:\b(?:excluding|except|excluded|not included|no others?|{words}))"
 
 
 def _members(q: qmod.Question, text: str) -> set:
@@ -223,12 +236,12 @@ def named_set(q: qmod.Question, answer: str) -> set:
 
     text = _LINK.sub(lambda m: m[1] if _members(q, m[1]) else f"{m[1]} {m[2]}", answer.replace("**", "").replace("`", ""))
     text = _REMARK.sub(remark, text)
-    found = set()
-    for sentence in re.split(r"\n|\.\s+(?=[A-Z<])|;\s(?=[^;]*\b(?:unchanged|still(?! open)|remains?(?! open)|not|appears?|seems?)\b)|\b(?:but|whereas|while|although)\b", text):
-        out = _LEFT_OUT.search(sentence)
+    left_out, found = _left_out(q), set()
+    for sentence in re.split(rf"\n|\.\s+(?=[A-Z<])|;\s(?=[^;]*{left_out})|\b(?:but|whereas|while|although)\b", text):
+        out = re.search(left_out, sentence)
         if out:  # what comes before an exclusion ("A1, A2, excluding A3") still counts unless it is the subject
             head = sentence[:out.start()]
-            sentence = head if re.match(r"(?:excluding|except|formerly|previously)", out[0], re.I) else ""
+            sentence = head if re.match(r"excluding|except|formerly|previously|no others?|.*:$", out[0], re.I) else ""
         found |= _members(q, sentence)
     return found
 

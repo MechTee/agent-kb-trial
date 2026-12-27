@@ -89,6 +89,9 @@ The main runs brought up faults that no gate had caught.
   | Six packages, loss by the deletion in points | 231 | 29.4 [22.5, 36.3] | 32.0 [25.4, 38.6] |
   | Six packages, gain without the earlier values in points | 133 | 15.8 [5.3, 26.2] | 16.5 [5.7, 27.8] |
 
+- **Building time of the contextual search.** When a reply with contexts was malformed, C1 asked again, and only the time of the last try was
+  recorded. The minutes of its stores in `analysis/results.json` lack 48 of 6,951 requests, 47 of them with Haiku. No text uses these
+  minutes, and the costs count every try. New builds record all of the time.
 - **Questions asked twice.** Two processes put the same two questions of part A. The first answer counts (item 25). The analysis now stops
   if one arm has two answers to a question, or reports how many are missing.
 - **A draft that claimed too much.** A model of another vendor read the finished paper, the article and the data and listed 18 points. The

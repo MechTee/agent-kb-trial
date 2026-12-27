@@ -16,7 +16,6 @@ import zlib
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import List
 
 from . import coverage, layouts, questions
 from .runner import Asker, _git, load_arm, snapshot, stem
@@ -68,7 +67,7 @@ def main() -> None:
     ap.add_argument("--jobs", type=int, default=12)
     ap.add_argument("--history", action="store_true", help="delete earlier values too")
     args = ap.parse_args()
-    todo: List = []
+    todo, askers = [], []
     for name in args.names:
         out, corpus = args.out / name, args.corpora / "-".join(name.split("-")[:2])
         if not (out / "knockout.json").exists():
@@ -76,11 +75,14 @@ def main() -> None:
             prepare(args.runs / name, out, corpus, args.reader, args.history)
         chosen = {qid for c in json.loads((out / "knockout.json").read_text(encoding="utf-8")).values() for qid in c["questions"]}
         asker = Asker(out, corpus / "questions.jsonl", args.reader, retries=2, retry_wait=30, patience=20)
+        askers.append(asker)
         todo += [(asker, q) for q in asker.questions if q.id in chosen - asker.done]
     todo.sort(key=lambda job: zlib.crc32(job[1].id.encode()))  # all stores get a question at about the same time
     print(f"{len(todo)} questions", flush=True)
     with ThreadPoolExecutor(args.jobs) as pool:
         failed = sum(row["error"] for row in pool.map(lambda job: job[0].answer(job[1]), todo))
+    for asker in askers:
+        asker.close()
     print(f"done, {failed} without an answer")
 
 
