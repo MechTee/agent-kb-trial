@@ -265,3 +265,14 @@ the data and listed 18 points. The planned tests stay as they are; what follows 
 
 35. So the cases of item 33 are split by whether the store still stated an outdated value after the first cut (same text search as in item 23). This split, the comparison of item 33 with the raw files,
     and the loss of the ICM workspace without documents over one and the same access were not planned.
+
+**27 December 2026, 11:08.** All results were known and stood in a public pull request. An automatic review of its code found four faults, and following up one of them
+showed a fifth. No answer to item 36 existed.
+
+36. The command-line tool of obsidian-wiki (W1) did not run in two places, and both faults were ours. Its wrapper looked for the vault by the folder `_raw`. The condition without the documents
+    takes this folder away, so the tool ended with an error whenever it was called, which was the case for 232 of 258 answers. The changed stores of items 30 and 33 had been made without the
+    directory that holds the tool, so it was missing for all 46 answers. No other arm has such a directory. In the main runs with the documents the tool worked for all 466 answers that called it.
+    Both faults are repaired, the stores stay as they are, and all 304 answers are asked again over the API key, with the version of Oh My Pi that gave the others (19.8.6). The new answers
+    replace the old ones in every result, whatever they show. The old ones are kept, and `docs/validation.md` gives both. In b4 and b5 the answers with the documents came over the
+    subscription, so the loss over one and the same access is given too, as in item 35.
+37. The rule judge now also reads ids in small letters ("a046") within a sentence. None of the 704 answers to questions for a list of ids has one, so no verdict changed.
