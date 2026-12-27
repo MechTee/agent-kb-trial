@@ -74,6 +74,21 @@ The main runs brought up faults that no gate had caught.
   runner keeps every store in git and commits after each week, so some weeks went without that step: Luna reported it for 6 of 104 weeks
   (four in b2, one each in b4 and b5), Haiku never. The step adds links and no facts. It could have worked if the runner had committed
   before the cross-linker ran.
+- **A tool that did not run.** obsidian-wiki (W1) is the only arm with a command outside its store. Where the documents were taken away, the wrapper
+  of this command looked for a folder that was gone, so it failed whenever it was called, for 232 of 258 answers. The changed stores of the two deletion
+  experiments had been made without the command, for all 46 answers. Luna read on without it, so nothing failed visibly, and the pilots had not covered
+  W1 in these conditions. A review of the code in the pull request found the first fault, following it up the second. All 304 answers were asked again
+  (item 36), and the command worked in every session that called it. Tests now run it in a snapshot without the documents and compare a changed store
+  with its original.
+
+  | | Questions | Before | After |
+  | --- | --- | --- | --- |
+  | W1 without the documents, right answers | 258 | 50.4% | 50.0% |
+  | W1 without the current facts, right answers | 29 | 37.9% | 17.2% |
+  | W1 without the earlier values as well, right answers | 17 | 29.4% | 23.5% |
+  | Six packages, loss by the deletion in points | 231 | 29.4 [22.5, 36.3] | 32.0 [25.4, 38.6] |
+  | Six packages, gain without the earlier values in points | 133 | 15.8 [5.3, 26.2] | 16.5 [5.7, 27.8] |
+
 - **Questions asked twice.** Two processes put the same two questions of part A. The first answer counts (item 25). The analysis now stops
   if one arm has two answers to a question, or reports how many are missing.
 - **A draft that claimed too much.** A model of another vendor read the finished paper, the article and the data and listed 18 points. The

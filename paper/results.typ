@@ -53,7 +53,7 @@ Two facts belong next to these numbers. The memory file and the agent-first wiki
 The perfect pages show what is possible. They are #ci(B.B5_perfect_vs_curated) points better than the mean of the packages (Holm $p #pv(B.B5_perfect_vs_curated.p_holm)$), and they stay at #n0(B.arms.L1.by_week.at("26"))% after 26 weeks.
 
 #if "4" in R.both_agents.haiku [
-  #figure(image("figures/agents.svg", width: 84%), caption: [Both agents on the same questions at the checkpoints that both reached: difference to the raw files. Four worlds at week 4 and three at week 12.]) <fig-agents>
+  #figure(image("figures/agents.svg", width: 76%), caption: [Both agents on the same questions at the checkpoints that both reached: difference to the raw files. Four worlds at week 4 and three at week 12.]) <fig-agents>
 ]
 
 #let H = R.both_agents.haiku

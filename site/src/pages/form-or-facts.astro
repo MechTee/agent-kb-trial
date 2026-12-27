@@ -41,7 +41,7 @@ const ci = (c) => `${c.estimate > 0 ? "+" : c.estimate < 0 ? "−" : ""}${n1(Mat
 <Base title="Form or facts?" pilot={false} description="We gave two AI agents the same made-up companies in fifteen set-ups. What helped them answer, what it cost, and what we got wrong on the way.">
   <article>
     <h1>Form or facts? What a knowledge base does for the agent that reads it</h1>
-    <p class="byline">anonymous, independent researcher · 25 December 2026 · <a href={`${base}/form-or-facts.pdf`}>whitepaper (PDF)</a> · <a href="https://github.com/MechTee/agent-kb-trial">code and data</a></p>
+    <p class="byline">anonymous, independent researcher · 27 December 2026 · <a href={`${base}/form-or-facts.pdf`}>whitepaper (PDF)</a> · <a href="https://github.com/MechTee/agent-kb-trial">code and data</a></p>
 
     <p class="lede">Let an agent work on a growing pile of minutes, mails and chats, and sooner or later you build it a knowledge base: a memory file, a wiki, a small
       database. There are many recipes for this and few measurements. We gave two agents the same made-up companies in fifteen set-ups, asked
@@ -202,6 +202,8 @@ const ci = (c) => `${c.estimate > 0 ? "+" : c.estimate < 0 ? "−" : ""}${n1(Mat
         when the main runs were already under way.</li>
       <li><strong>The price list has a cliff.</strong> Haiku costs five times as much per token as soon as a request exceeds 100,000 tokens, and an agent that files documents all week gets there easily. Our price table did not know
         that. By our own count we had spent about 70 dollars when it was really 176, and at half past two at night the credit was gone. This is why Haiku's half of the second experiment ends early.</li>
+      <li><strong>A tool was missing, and we did not notice.</strong> obsidian-wiki brings its own search command. In two of the tests it did not run, through a mistake in our scripts: when the originals were gone, and in the stores with deleted facts. The agent simply read on without it. A review of the code found the
+        first case when a draft of this article was already public, and looking further we found the second. We asked those {B.curated_only.arms.W1.n + K.arms.W1.n + H.left.arms.W1.n + H.none_left.arms.W1.n} questions again. Without the originals nothing changed. With deleted facts obsidian-wiki got {n0(K.arms.W1.deleted)}% right instead of 38%. The numbers above are the new ones.</li>
       <li><strong>The first version of this article claimed too much.</strong> We gave the finished draft and the data to a model from the other vendor and asked what was wrong. It listed 18 points, then 14, ten, seven and six more. Our two clearest results depended on a statistical choice,
         we had not mentioned the handicap of obsidian-wiki, we had left five known errors in the grading, and we had named causes where we had only seen a pattern. The comparison of stated and missing facts came out of the first round, the tests with deleted facts out of the later ones. You are reading the corrected version.</li>
     </ul>

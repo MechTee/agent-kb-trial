@@ -1,7 +1,8 @@
 // Build: typst compile --root . paper/paper.typ site/public/form-or-facts.pdf   (typst 0.15.1)
 // Every number in the results comes from analysis/results.json.
 #import "lib.typ": *
-#let alone-icm = R.part_b.curated_only.arms.I1
+#let (I1: alone-icm, W1: alone-wiki) = R.part_b.curated_only.arms
+#let loss(v) = n1(v.store_and_raw - v.store_only)
 
 #set document(title: "Form or facts? What a knowledge base does for the agent that reads it", author: "anonymous")
 #set page(paper: "a4", margin: (x: 2.3cm, top: 2.1cm, bottom: 2.2cm), numbering: "1")
@@ -20,7 +21,7 @@
   #v(0.5em)
   anonymous \
   #small[Independent researcher] \
-  #small[25 December 2026 · preprint, not peer reviewed]
+  #small[27 December 2026 · preprint, not peer reviewed]
 ]
 #v(0.6em)
 
@@ -187,8 +188,10 @@ The plan was fixed before the main runs, and every later change is dated in the 
 - *The credit ran out.* Haiku costs five times as much per token in requests of more than 100,000 tokens. Our price table did not know that, and the budget guard saw a quarter of what the builds really cost. They ended after six
   to 26 weeks, depending on the arm. Two parts of the plan were dropped or cut with them: the runs with every document in the prompt, and most of the size curve.
 - *Rate limits.* Luna's provider allows two million tokens a minute, about 18 answers of part B. Its sample shrank from 45 to 36 questions per checkpoint, the same ones for every arm. Two of the four worlds were read
-  over a subscription instead of the API; as arms are compared inside worlds, this touches no comparison between arms. Only in @tab-alone do #(alone-icm.n - alone-icm.same_access.n) answers for the ICM workspace come over the API while their twins with documents came over the subscription; without them its loss is #n1(alone-icm.same_access.store_and_raw - alone-icm.same_access.store_only) instead of #n1(alone-icm.store_and_raw - alone-icm.store_only) points.
+  over a subscription instead of the API; as arms are compared inside worlds, this touches no comparison between arms. Only in @tab-alone do #(alone-icm.n - alone-icm.same_access.n) answers for the ICM workspace and #(alone-wiki.n - alone-wiki.same_access.n) for obsidian-wiki come over the API while their twins with documents came over the subscription; without them the losses are #loss(alone-icm.same_access) instead of #loss(alone-icm) and #loss(alone-wiki.same_access) instead of #loss(alone-wiki) points.
 - *An error of the rule.* It counted "supply-forecast" wrong where "supply forecast" was expected. The second judge exposed it, and 29 answers of part A became right.
+- *A tool that did not run.* After the first posting a review of the code found that the command-line tool of obsidian-wiki had failed, through our fault, wherever the documents were taken away (@tab-alone). We then saw that the stores without the facts asked for (@sec-contents) lacked it, too. All
+  #(alone-wiki.n + R.taken_out.arms.W1.n + R.taken_out.history.left.arms.W1.n + R.taken_out.history.none_left.arms.W1.n) answers were registered and asked again. Without the documents #n1(alone-wiki.store_only)% are right (before: 50.4%), without the facts #n1(R.taken_out.arms.W1.deleted)% (before: 37.9%). The loss by deletion over all six packages is #n1(R.taken_out.loss.estimate) points (before: 29.4). No conclusion changed.
 
 = Testing the benchmark first <sec-gates>
 
