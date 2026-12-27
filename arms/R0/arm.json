@@ -4,5 +4,8 @@
   "ingest": "copy",
   "curated_exclude": [],
   "required_frontmatter": [],
-  "type_folders": {}
+  "type_folders": {},
+  "raw": [
+    "sources"
+  ]
 }

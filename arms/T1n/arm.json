@@ -1,0 +1,5 @@
+{
+  "name": "T1 Temporal fact store, told what to record",
+  "variant_of": "T1",
+  "ingest_instruction": "Record what a reader will ask for later: decisions, who is responsible for what, dates, tasks and promises with their state, facts about projects, clients and people."
+}

@@ -1,0 +1,16 @@
+{
+  "name": "X0 Outdated pages (control)",
+  "ingest": "ledger",
+  "layout": "pages",
+  "stops_after": 4,
+  "inbox": "sources",
+  "raw": [
+    "sources"
+  ],
+  "curated_exclude": [
+    "sources"
+  ],
+  "required_frontmatter": [],
+  "type_folders": {},
+  "note": "The pages of L1 as they were after week 4, while documents keep arriving: a store that nobody maintains. It must do harm."
+}

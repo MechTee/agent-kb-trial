@@ -1,0 +1,5 @@
+{
+  "name": "O1 Open Knowledge Format bundle, told what to record",
+  "variant_of": "O1",
+  "ingest_instruction": "Record what a reader will ask for later: decisions, who is responsible for what, dates, tasks and promises with their state, facts about projects, clients and people."
+}

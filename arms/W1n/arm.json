@@ -1,0 +1,5 @@
+{
+  "name": "W1 obsidian-wiki defaults, told what to record",
+  "variant_of": "W1",
+  "ingest_instruction": "Use the obsidian-wiki skills in `.agents/skills/`: run the wiki-ingest skill on the new files in _raw/, then the wiki-lint skill.\nRecord what a reader will ask for later: decisions, who is responsible for what, dates, tasks and promises with their state, facts about projects, clients and people."
+}

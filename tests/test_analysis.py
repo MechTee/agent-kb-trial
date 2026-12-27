@@ -1,123 +1,168 @@
-"""Offline tests for analysis/analyze.py on synthetic judged answers (no runs needed)."""
+"""Offline tests of analysis/ on made-up answers. The analysis needs numpy and scipy, which the benchmark itself does not:
 
-import importlib.util
+    uv run --with numpy==2.3.5 --with scipy==1.16.3 python -m unittest tests.test_analysis
+"""
+
+import json
 import random
+import shutil
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location("analyze", ROOT / "analysis" / "analyze.py")
-analyze = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(analyze)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "analysis"))
+try:
+    import numpy as np
+    from scipy import stats as reference
+
+    import analyze
+    import stats
+    from kbtrial import questions
+except ImportError:
+    analyze = None
+
+TYPES = ["single", "multi_hop", "temporal", "update", "aggregation", "set", "cause", "provenance", "abstention"]
 
 
-def _data(qs, wrong=(), errors=()):
-    """Every arm correct on every question, except (arm, qid) pairs in `wrong` and harness failures in `errors`."""
-    data = {}
-    for a in analyze.ARMS:
-        J, A = {}, {}
-        for q in qs:
-            err = (a, q) in errors
-            J[q] = {"correct": not err and (a, q) not in wrong, "error": err}
-            A[q] = {"answer": "" if err else str(qs[q]["gold"]), "seconds": 3.0,
-                    "usage": None if err else {"cost_usd": 0.01, "input_tokens": 1000, "output_tokens": 10, "turns": 3}}
-        data[a] = {"judged": J, "answers": A, "logs": []}
-    return data
+def rows(worlds, arms, accuracy, condition="tools", questions=90, seed=1):
+    """One answer per question, world, arm and agent; `accuracy(world, arm)` is the chance that it is right."""
+    rng = random.Random(seed)
+    return [{"world": w, "arm": a, "agent": g, "reader": g, "builder": g, "condition": condition, "qid": f"Q{i:04d}", "type": TYPES[i % 9],
+             "week": (4, 12, 26)[i // 9 % 3], "correct": rng.random() < accuracy(w, a), "error": None,
+             "cost": 0.002 if a in analyze.CURATED else 0.004, "tokens": 1000, "calls": 3, "run": "r", "verdict": {"false_abstain": False}, "second": None}
+            for w in worlds for a in arms for g in analyze.AGENTS for i in range(questions)]
 
 
-class HarnessFailureTest(unittest.TestCase):
-    def setUp(self):
-        self.B = analyze.B
-        analyze.B = 200
-        self.qs = {f"q{i}": {"type": "aggregation", "text": f"How many action items are open on the p{i} project?",
-                             "gold": 3} for i in range(10)}
+@unittest.skipIf(analyze is None, "numpy and scipy are not installed")
+class AnalysisTest(unittest.TestCase):
+    ARMS_B = ["R0", "R2", "C1", "M1", "T1", "W1", "W2", "O1", "I1", "L1"]
 
-    def tearDown(self):
-        analyze.B = self.B
+    def test_only_complete_worlds_and_finished_arms_count(self):
+        worlds = ["b2-M", "b3-M", "b4-M", "b5-M"]
+        data = rows(worlds, self.ARMS_B, lambda w, a: 0.8)
 
-    def test_failures_are_not_differences(self):
-        # Codex review of PR #12: seven failed W2 calls must not read as a 70-point gap
-        data = _data(self.qs, errors={("W2", f"q{i}") for i in range(7)})
-        res = analyze.paired(self.qs, data, random.Random(1))
-        r0w2 = next(p for p in res["pairs"] if (p["a"], p["b"]) == ("R0", "W2"))
-        self.assertEqual((r0w2["n"], r0w2["excluded_for_errors"]), (3, 7))
-        self.assertEqual((r0w2["a_only"], r0w2["b_only"], r0w2["diff"], r0w2["p"]), (0, 0, 0, 1.0))
-        self.assertEqual((res["cochran"]["n"], res["cochran"]["excluded_for_errors"]), (3, 7))
-        self.assertEqual(res["cochran"]["discordant_questions"], 0)
-        agg = {r["arm"]: r for r in analyze.aggregation(self.qs, data, random.Random(1))["per_arm"]}
-        self.assertEqual((agg["W2"]["k"], agg["W2"]["n"], agg["W2"]["excluded_for_errors"]), (3, 3, 7))
-        acc = {r["arm"]: r for r in analyze.accuracy_tables(self.qs, data, random.Random(1))["by_arm"]}
-        self.assertEqual((acc["W2"]["acc"], acc["W2"]["errors"]), (1.0, 7))
+        def without(*gaps):  # one answer of W2 by luna is missing in these worlds
+            return analyze.part_b([r for r in data if not (r["world"] in gaps and (r["arm"], r["agent"], r["qid"]) == ("W2", "luna", "Q0007"))])
 
-    def test_real_differences_remain(self):
-        data = _data(self.qs, wrong={("R0", f"q{i}") for i in range(7)})
-        r0w2 = next(p for p in analyze.paired(self.qs, data, random.Random(1))["pairs"] if (p["a"], p["b"]) == ("R0", "W2"))
-        self.assertEqual((r0w2["n"], r0w2["a_only"], r0w2["b_only"]), (10, 0, 7))
-        self.assertAlmostEqual(r0w2["p"], 0.015625)
+        self.assertEqual(without()["worlds"], worlds)
+        self.assertEqual((without("b5-M")["worlds"], without("b5-M")["unfinished"]), (worlds[:3], []))
+        late = without("b4-M", "b5-M")
+        self.assertEqual((late["worlds"], late["unfinished"]), (worlds, ["W2"]))
+        self.assertNotIn("W2", late["B2_each_vs_raw"])
+        with self.assertRaises(ValueError):  # two runs that both answer for one arm
+            analyze.part_b(data + data[:1])
+        # An arm that never reached week 26 leaves the main tests and is back in those on weeks 4 and 12.
+        gap = [r for r in data if (r["arm"], r["week"]) != ("W2", 26)]
+        self.assertEqual(analyze.part_b(gap)["unfinished"], ["W2"])
+        early = analyze.part_b([r for r in gap if r["week"] <= 12])
+        self.assertEqual((early["worlds"], early["unfinished"]), (worlds, []))
+        self.assertIn("W2", early["B2_each_vs_raw"])
+        self.assertEqual(sorted(early["arms"]["W2"]["by_week"]), [4, 12])
 
+    def test_only_the_planned_sample_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpora = Path(tmp)
+            (corpora / "b2-M").mkdir()
+            asked = [questions.Question(f"Q{i:02d}", TYPES[i % 9], (4, 12)[i % 2], "?", "x") for i in range(72)]
+            (corpora / "b2-M" / "questions.jsonl").write_text("".join(json.dumps(q.__dict__) + "\n" for q in asked))
+            block = {"agent": "luna", "reader": "luna-api", "corpora": ["b2-M"], "arms": ["R0"], "conditions": ["tools"], "checkpoints": [4, 12]}
+            plan = lambda n: {"blocks": [{**block, "questions_per_checkpoint": n}]}  # noqa: E731
+            data = [{"world": "b2-M", "arm": "R0", "reader": "luna-api", "condition": "tools", "qid": q.id} for q in asked]
+            small, large = ({r["qid"] for r in analyze.planned(data, plan(n), corpora)[0]} for n in (9, 27))
+            self.assertEqual((len(small), len(large)), (18, 54))
+            self.assertLess(small, large)
+            self.assertEqual({TYPES[int(q[1:]) % 9] for q in small}, set(TYPES))
+            for other in ({"reader": "luna-sub"}, {"arm": "T1n"}, {"condition": "oracle"}):  # same questions, but not in the plan
+                self.assertEqual(analyze.planned([{**r, **other} for r in data], plan(27), corpora), ([], {"b2-M R0 luna-api tools": 54}))
+            self.assertEqual(analyze.planned(data, {"blocks": [{**block, "follow_up": True}]}, corpora), ([], {}))
+            self.assertEqual([analyze.planned([r for r in data if r["qid"] != q], plan(27), corpora)[1] for q in (min(large), "Q99")], [{"b2-M R0 luna-api tools": 1}, {}])
+            # the same company in another size gets the same questions, but only if the plan says so
+            shutil.copytree(corpora / "b2-M", corpora / "s2-L")
+            other = [{**r, "world": "s2-L"} for r in data]
+            chosen = lambda extra: {r["qid"] for r in analyze.planned(other, {"blocks": [{**block, "corpora": ["s2-L"], "questions_per_checkpoint": 9, **extra}]}, corpora)[0]}  # noqa: E731
+            self.assertEqual(chosen({"same_questions_as": {"s2-L": "b2-M"}}), small)
+            self.assertNotEqual(chosen({}), small)
 
-class EmptySubsetTest(unittest.TestCase):
-    """Codex review of PR #12: no subset left after excluding failures must abort the analysis."""
+    def test_the_size_curve_compares_the_same_questions(self):
+        data = rows(("s2-S", "b2-M", "s2-L", "s3-S", "b3-M", "s3-L"), ["R0", "R2"], lambda w, a: float(a == "R2"), questions=60)
+        out = analyze.size_curve([r for r in data if r["world"].startswith("b") or int(r["qid"][1:]) < 40])
+        self.assertEqual((out["n"], out["arms"]["R0"]["M"]["n"]), (80, 80))
+        self.assertEqual(out["search_minus_raw"]["L"], {"estimate": 100.0, "low": 100.0, "high": 100.0})
+        self.assertEqual(analyze.size_curve([r for r in data if r["world"] != "s3-L"]), {})
 
-    def setUp(self):
-        self.B = analyze.B
-        analyze.B = 100
-        self.qs = {f"a{i}": {"type": "aggregation", "text": f"How many action items are open on the p{i} project?",
-                             "gold": 2} for i in range(10)}
-        self.qs.update({f"s{i}": {"type": "single", "text": f"Who owns p{i}?", "gold": "Ada"} for i in range(20)})
+    def test_a_verdict_belongs_to_the_condition_it_was_given_for(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "b2-M-R0-luna"
+            run.mkdir()
+            (run / "run.json").write_text(json.dumps({"corpus": "corpus/b2-M", "arm": "R0", "harness": "luna"}))
+            for name, condition, right in (("luna-api", "tools", True), ("luna-api-closed-book", "closed-book", False)):
+                answer = {"qid": "Q0001", "harness": "luna-api", "condition": condition, "type": "single", "checkpoint": 4, "answer": "x", "error": None}
+                (run / f"answers-{name}.jsonl").write_text(json.dumps(answer) + "\n")
+                (run / f"judged-{name}.jsonl").write_text(json.dumps({"qid": "Q0001", "correct": right}) + "\n")
+                (run / f"panel-{name}-haiku.jsonl").write_text(json.dumps({"qid": "Q0001", "correct": right, "reason": ""}) + "\n")
+            self.assertEqual({r["condition"]: r["second"]["correct"] for r in analyze.load(Path(tmp))}, {"tools": True, "closed-book": False})
 
-    def tearDown(self):
-        analyze.B = self.B
+    def test_a_failed_session_is_a_wrong_answer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "b2-M-R0-haiku"
+            run.mkdir()
+            (run / "run.json").write_text(json.dumps({"corpus": "corpus/b2-M", "arm": "R0", "harness": "haiku"}))
+            answer = {"qid": "Q1", "harness": "luna-api", "condition": "tools", "type": "single", "checkpoint": 4, "answer": "x", "usage": None}
+            (run / "answers-luna-api.jsonl").write_text(json.dumps({**answer, "error": "timeout"}) + "\n" + json.dumps({**answer, "qid": "Q2", "error": None}) + "\n")
+            (run / "judged-luna-api.jsonl").write_text("".join(json.dumps({"qid": q, "correct": c}) + "\n" for q, c in (("Q1", True), ("Q2", True), ("Q2", False))))
+            loaded = analyze.load(Path(tmp))
+        self.assertEqual([(r["agent"], r["correct"]) for r in loaded], [("luna", False), ("luna", True)])
 
-    def _all(self, data):
-        rnd = random.Random(1)
-        return (analyze.accuracy_tables(self.qs, data, rnd), analyze.paired(self.qs, data, rnd),
-                analyze.aggregation(self.qs, data, rnd), analyze.sensitivity(self.qs, data))
+    def test_a_question_that_no_arm_has_answered_is_missing(self):
+        worlds = ["b2-M", "b3-M", "b4-M", "b5-M"]
+        planned = {r["qid"] for r in rows(worlds[:1], ["R0"], lambda w, a: 1.0)}
+        stopped = [r | {"planned": planned} for r in rows(worlds, self.ARMS_B, lambda w, a: 0.8) if r["week"] <= 12]
+        self.assertEqual(analyze.part_b(stopped)["unfinished"], self.ARMS_B)
+        self.assertEqual(analyze.part_b([r | {"planned": None} for r in stopped])["unfinished"], [])
 
-    def test_aggregation_subset_empty(self):
-        data = _data(self.qs, errors={("W2", f"a{i}") for i in range(10)})
-        _, pr, _, sens = self._all(data)
-        c = pr["cochran"]
-        self.assertEqual((c["Q_aggregation"], c["p_aggregation_permutation"], c["n_aggregation"]), (None, None, 0))
-        self.assertEqual(c["n"], 20)
-        self.assertIsNotNone(c["Q"])
-        self.assertEqual(sens["non_aggregation_n"], 20)
+    def test_two_worlds_are_too_few_for_a_test(self):
+        self.assertEqual(analyze.part_b(rows(["b2-M", "b3-M"], self.ARMS_B, lambda w, a: 0.8))["unfinished"], self.ARMS_B)
 
-    def test_arm_with_no_valid_answer(self):
-        data = _data(self.qs, errors={("W2", q) for q in self.qs})
-        acc, pr, agg, sens = self._all(data)
-        w2 = next(r for r in acc["by_arm"] if r["arm"] == "W2")
-        self.assertEqual((w2["n"], w2["acc"], w2["boot_lo"], w2["wilson_lo"]), (0, None, None, None))
-        with_w2 = [p for p in pr["pairs"] if "W2" in (p["a"], p["b"])]
-        self.assertTrue(all(p["n"] == 0 and p["p"] is None and p["p_holm"] is None for p in with_w2))
-        others = [p for p in pr["pairs"] if "W2" not in (p["a"], p["b"])]
-        self.assertTrue(all(p["p_holm"] == 1.0 for p in others))  # Holm over the 6 comparisons that exist
-        self.assertEqual((pr["cochran"]["Q"], pr["cochran"]["p_permutation"], pr["cochran"]["n"]), (None, None, 0))
-        self.assertIsNone(sens["non_aggregation_accuracy"]["W2"])
-        self.assertEqual(next(r for r in agg["per_arm"] if r["arm"] == "W2")["n"], 0)
-        cost = {r["arm"]: r for r in analyze.costs(self.qs, data)["per_arm"]}  # must not divide by zero correct
-        self.assertEqual((cost["W2"]["correct"], cost["W2"]["cost_per_correct"], cost["W2"]["query_cost_per_q"]),
-                         (0, None, None))
-        self.assertIsNone(cost["W2"]["incremental_cost_per_extra_correct_vs_R0"])
-        self.assertAlmostEqual(cost["R0"]["cost_per_correct"], 0.01)
+    def test_the_answers_to_one_question_are_no_independent_cases(self):
+        cases = [{"question": ("b2-M", q), "with": 100.0 * (q == "Q1"), "without": 0.0} for q in ("Q1", "Q2") for _ in range(50)]
+        self.assertEqual(analyze.question_interval(cases, "with", "without", 200), {"estimate": 50.0, "low": 0.0, "high": 100.0})
 
+    def test_false_finds_are_taken_off_the_share_of_stated_facts(self):
+        store = {"all": {"n": 20}, "properties": {"n": 10, "stated": 0.9}, "items": {"n": 10, "stated": 0.5},
+                 "decoys": {"properties": {"n": 10, "found": 5}, "items": {"n": 10, "found": 0}}}
+        self.assertAlmostEqual(analyze.corrected(store), (10 * 0.8 + 10 * 0.5) / 20)
 
-class FragilityTest(unittest.TestCase):
-    """Codex review of PR #12: 6-1 is a paired reversal, not one changed answer. One changed answer on a W2-only
-    question gives 6-0 (p = .031, still significant), but one on a question both arms got right gives 7-1
-    (p = .070): the minimum is still one answer, by that route."""
+    def test_the_agents_are_compared_on_what_both_of_them_answered(self):
+        worlds = ["b2-M", "b3-M", "b4-M", "b5-M"]
+        # Haiku has more questions and no obsidian-wiki in week 12; its extra questions are all wrong.
+        data = [r | {"correct": r["agent"] == "luna" or int(r["qid"][1:]) < 90} for r in rows(worlds, self.ARMS_B, lambda w, a: 1.0, questions=120)
+                if (r["agent"] == "haiku" or int(r["qid"][1:]) < 90) and (r["agent"], r["arm"], r["week"]) != ("haiku", "W1", 12) and (r["agent"], r["world"], r["week"]) != ("haiku", "b2-M", 12)]
+        both = analyze.beside(data)
+        self.assertEqual({g: (both[g]["12"]["worlds"], both[g]["12"]["arms"]["R0"]) for g in both}["haiku"], {g: (both[g]["12"]["worlds"], both[g]["12"]["arms"]["R0"]) for g in both}["luna"])
+        self.assertEqual((both["luna"]["12"]["worlds"], "W1" in both["haiku"]["12"]["arms"], "W1" in both["luna"]["12"]["arms"]), (worlds[1:], False, True))
 
-    def test_answer_changes_vs_paired_reversals(self):
-        qs = {f"q{i}": {"type": "aggregation", "text": f"q{i}", "gold": 1} for i in range(10)}
-        wrong = {(a, f"q{i}") for a in ("R0", "W1", "I1") for i in range(7)} | {("O1", f"q{i}") for i in range(5)}
-        flips = {f["vs"]: f for f in analyze.sensitivity(qs, _data(qs, wrong=wrong))["flips"]}
-        r0 = flips["R0"]
-        self.assertEqual((r0["w2_only"], r0["other_only"]), (7, 0))
-        self.assertEqual(r0["answer_changes_to_lose_raw_significance"], 1)
-        self.assertEqual((r0["answer_change_result"]["w2_only"], r0["answer_change_result"]["other_only"]), (7, 1))
-        self.assertAlmostEqual(r0["answer_change_result"]["p"], 18 / 256)
-        self.assertEqual(r0["paired_reversals_to_lose_raw_significance"], 1)  # 7-0 -> 6-1, p = .125
-        self.assertEqual(flips["O1"]["answer_changes_to_lose_raw_significance"], 0)  # 5-0 is already p = .0625
+    def test_a_large_difference_is_found_and_its_size_is_right(self):
+        result = analyze.part_b(rows(["b2-M", "b3-M", "b4-M", "b5-M"], self.ARMS_B, lambda w, a: 0.9 if a in analyze.CURATED else 0.7, questions=450))
+        b1 = result["B1_curated_vs_raw"]
+        self.assertLess(b1["p"], 0.001)
+        self.assertTrue(b1["low"] < 20 < b1["high"], b1)
+        self.assertAlmostEqual(result["B4_cheaper_and_not_worse"]["cost_ratio"], 0.5)
+        self.assertLess(result["B4_cheaper_and_not_worse"]["p_holm"], 0.01)
+        self.assertGreater(result["B2_each_vs_raw"]["R2"]["p_holm"], 0.05)
+
+    def test_with_two_arms_the_block_analysis_is_the_paired_t_test(self):
+        y = np.array([[81.0, 88.5], [77.5, 84.0], [85.0, 86.5], [79.0, 87.0]])
+        expected = reference.ttest_rel(y[:, 1], y[:, 0])
+        got = stats.contrast(y, [-1, 1])
+        self.assertAlmostEqual(got["p"], expected.pvalue)
+        self.assertAlmostEqual(got["low"], expected.confidence_interval().low)
+        self.assertAlmostEqual(stats.all_pairs(y, ["a", "b"])["a", "b"]["p"], expected.pvalue, places=6)
+        more = np.column_stack([y, [10.0, 90.0, 20.0, 80.0]])  # a third arm with a lot of scatter changes the pooled error, not the arm's own
+        self.assertAlmostEqual(stats.paired(more, ["a", "b", "c"], "a")["b"]["p"], expected.pvalue)
+
+    def test_holm(self):
+        self.assertEqual([round(p, 10) for p in stats.holm([0.01, 0.04, 0.03])], [0.03, 0.06, 0.06])
 
 
 if __name__ == "__main__":

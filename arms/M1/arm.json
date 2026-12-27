@@ -1,0 +1,13 @@
+{
+  "name": "M1 One memory file",
+  "inbox": "sources",
+  "ingest": "agent",
+  "curated_exclude": [
+    "sources"
+  ],
+  "required_frontmatter": [],
+  "type_folders": {},
+  "raw": [
+    "sources"
+  ]
+}

@@ -59,7 +59,37 @@ The correct answer when the knowledge base cannot give a value: the matter was n
 ### Trial
 
 **Arm**:
-One knowledge-base layout under test, with its own instructions.
+One knowledge base under test: a layout together with the instructions and tools that belong to it.
+
+**Layout**:
+The form in which a store holds facts, such as pages, a journal or a table. Part A varies it while the facts stay the same.
+_Avoid_: structure, architecture
+
+**Package**:
+A published method as a whole: layout, instructions and tools. Part B compares packages and says nothing about which of the three made a difference.
+
+**Curated layer**:
+What an agent has written into a store, as opposed to the source documents that lie next to it.
+
+**Perfect pages**:
+The pages layout written from the ledger. In part B it is the reference for what a faultless curator would achieve.
+_Avoid_: upper bound, oracle (the oracle is a query condition)
+
+**World**:
+One generated company with its ledger and sources. It is the unit of replication: tests compare arms inside worlds, and questions within a world do not count as independent.
+
+**Agent**:
+A model with its harness. It builds stores and reads its own stores; arms are only compared within an agent.
+
+**Reader**:
+The fresh session that answers one question on a read-only snapshot.
+
+**Store contents**:
+The share of the facts valid at a checkpoint that the curated layer states: the current value, only an outdated one, or nothing. Found by text search, so it compares arms and is no absolute measure.
+_Avoid_: recall, coverage (except as the name of the module)
+
+**Gate**:
+A check with a pass criterion written in advance that the benchmark has to pass before the main runs.
 
 **Checkpoint**:
 A week at whose end the store is snapshotted and questions are asked.

@@ -1,11 +1,28 @@
 {
-  "name": "I1 ICM staged ingest (W2 store)",
-  "inbox": "_raw",
-  "ingest": "stages",
-  "stages": ["_icm/01-extract/CONTEXT.md", "_icm/02-file/CONTEXT.md", "_icm/03-link/CONTEXT.md", "_icm/04-lint/CONTEXT.md"],
-  "curated_exclude": ["_raw", "_meta", "_icm"],
-  "required_frontmatter": ["type", "summary", "created", "updated", "status", "sources"],
-  "type_folders": {"project": "projects", "meeting": "meetings", "journal": "journal", "entity": "entities",
-                   "concept": "concepts", "skill": "skills", "reference": "references", "synthesis": "synthesis"},
-  "type_key": "type"
+  "name": "I1 ICM workspace",
+  "inbox": "sources",
+  "ingest": "agent",
+  "curated_exclude": [
+    "sources",
+    "stages",
+    "_shared",
+    "_templates",
+    "_tools"
+  ],
+  "required_frontmatter": [
+    "type",
+    "description",
+    "status"
+  ],
+  "type_folders": {
+    "project": "projects",
+    "client": "clients",
+    "person": "people"
+  },
+  "type_key": "type",
+  "ingest_instruction": "Start a new run: follow the pipeline from stage 01 to stage 04.",
+  "vendored": "Built with RinDig/icm-architect @ 8bc2f5610d3843b3ffa31a142effe6b6337fef3c (MIT): form 2 (record library) filled by form 1 (pipeline); _tools/index.py and _tools/links.py are its scripts, unchanged",
+  "raw": [
+    "sources"
+  ]
 }

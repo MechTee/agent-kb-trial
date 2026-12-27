@@ -1,0 +1,18 @@
+---
+// A figure drawn by analysis/figures.py. The SVG is inlined, so it follows the reader's light or dark theme.
+interface Props { svg: string; title: string; caption?: string }
+const { svg, title, caption } = Astro.props;
+---
+<figure class="chart drawn">
+  <h3>{title}</h3>
+  <div class="plot" tabindex="0" set:html={svg} />
+  <p class="swipe">Swipe sideways to see the whole figure.</p>
+  {caption && <figcaption>{caption}</figcaption>}
+  {Astro.slots.has("default") && <details><summary>Numbers</summary><slot /></details>}
+</figure>
+
+<style is:global>
+  figure.chart.drawn .plot svg { display: block; width: 100%; min-width: 620px; height: auto; }
+  figure.chart.drawn .swipe { display: none; margin: .5rem 0 0; font-size: .8rem; color: var(--ink-2); }
+  @media (max-width: 700px) { figure.chart.drawn .swipe { display: block; } }
+</style>

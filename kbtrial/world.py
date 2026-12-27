@@ -18,6 +18,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Union
 
+from . import chatter, lexicon
+
 FIRST = ["Anna", "Ben", "Clara", "David", "Elif", "Felix", "Greta", "Hannes", "Ines", "Jonas",
          "Katrin", "Lukas", "Mara", "Nils", "Olga", "Paul", "Quentin", "Rosa", "Sven", "Tara",
          "Ulrich", "Vera", "Wim", "Xenia", "Yusuf", "Zoe", "Arne", "Bianca", "Cem", "Dana",
@@ -33,9 +35,37 @@ PROJECT_WORDS = ["billing migration", "data platform", "customer portal", "claim
                  "partner onboarding", "fraud scoring", "loyalty programme", "field service app"]
 TECH = ["Kotlin", "TypeScript", "Python", "Go", "Java", "Rust", "C#", "Scala"]
 CLOUD = ["AWS", "Azure", "GCP", "on-premises", "STACKIT", "IONOS"]
-_LOCATIONS = ["Munich", "Hamburg", "Berlin", "Stuttgart", "remote", "Frankfurt"]
+LOCATIONS = ["Munich", "Hamburg", "Berlin", "Stuttgart", "remote", "Frankfurt"]
 ROLES = ["engineering lead", "product owner", "data architect", "delivery manager",
          "QA lead", "security officer", "UX lead", "consultant"]
+# More names for companies beyond the default size; smaller worlds never draw from them.
+MORE_FIRST = ["Agnes", "Alma", "Amir", "Anton", "Astrid", "Axel", "Beate", "Benno", "Berta", "Bruno", "Carina", "Cora", "Daniel",
+              "Dario", "Edgar", "Edith", "Eike", "Elena", "Elke", "Emma", "Enno", "Erika", "Esra", "Ewald", "Fabian", "Fiona",
+              "Florian", "Franz", "Fritz", "Gesa", "Gisela", "Gregor", "Gudrun", "Gustav", "Hakan", "Hedda", "Heiko", "Helga",
+              "Henrik", "Hilde", "Holger", "Hugo", "Ilse", "Inga", "Irma", "Jakob", "Janis", "Jasmin", "Johanna", "Judith",
+              "Julius", "Karla", "Kaspar", "Kerstin", "Klaus", "Konrad", "Lars", "Leonie", "Levin", "Lilli", "Linus", "Lorenz",
+              "Luisa", "Magda", "Malte", "Manfred", "Marek", "Marlene", "Merle", "Milan", "Mira", "Nadine", "Norbert", "Oda",
+              "Otmar", "Patrizia", "Ralf", "Renate", "Sandra", "Silke", "Stefan", "Svenja", "Theo", "Thea", "Uwe", "Viktor"]
+MORE_CLIENTS = ["Aldersee Foods", "Borealis Airways", "Corvin Steel", "Dunmore Hotels", "Elbtal Water", "Fennmark Paper",
+                "Granada Textiles", "Havelland Dairy", "Ilmenau Optics", "Jutland Shipping", "Karwendel Sports",
+                "Lindau Chemicals", "Mistral Telecom", "Norrby Furniture", "Oderbruch Farms", "Pantheon Housing"]
+MORE_PROJECTS = ["warehouse robotics", "payroll renewal", "returns desk", "tax filing", "dealer network", "sensor gateway",
+                 "invoice scanning", "route planning", "energy dashboard", "patient registry", "trial archive", "spare parts shop",
+                 "credit checks", "travel booking", "visitor management", "training academy", "contract archive",
+                 "ticket routing", "supplier directory", "price comparison", "network monitoring", "asset register",
+                 "chat assistant", "store locator", "fleet tracking", "audit trail", "consent manager", "quality statistics",
+                 "intranet relaunch", "budget planning", "shift planner", "web shop"]
+MORE_CODENAMES = ["Condor", "Egret", "Gannet", "Jackal", "Kiwi", "Lemur", "Magpie", "Narwhal", "Ocelot", "Pelican", "Quail",
+                  "Raven", "Sparrow", "Toucan", "Urchin", "Viper", "Walrus", "Yak", "Zebra", "Beaver", "Cobra", "Dingo", "Ermine",
+                  "Ferret", "Gecko", "Hare", "Impala", "Jaguar", "Koala", "Llama", "Moose", "Newt"]
+MORE_CONTACTS = ["Nadja", "Oskar", "Pia", "Quirin", "Rieke", "Samir", "Tilda", "Umut", "Valerie", "Wanda", "Yannick", "Zita",
+                 "Albert", "Birgit", "Conny", "Detlef"]
+
+
+def _names(base: List[str], more: List[str], n: int) -> List[str]:
+    return base if n <= len(base) else base + more
+
+
 CODENAMES = ["Falcon", "Heron", "Lynx", "Otter", "Kestrel", "Marten", "Puffin", "Badger", "Osprey", "Wren",
              "Bison", "Ibex", "Plover", "Stoat", "Tern", "Vole"]
 RISKS = ["vendor delay", "missing test data", "unclear scope", "budget overrun",
@@ -47,18 +77,24 @@ _ACTION_TASKS = ["send the estimate", "update the test plan", "book the workshop
                  "fix the build", "draft the cutover plan", "clarify the data model"]
 _DEFAULT_RATES = {"split_facts": 0.35, "late_arrival": 0.20, "conflicts": 0.20, "corrections": 0.20,
                   "tentative_statements": 0.20, "implicit_linking": 0.20, "multi_project_meetings": 0.20,
-                  "threads": 0.20, "duplicates": 0.20, "shared_names": 0.20, "reworded_questions": 0.20}
+                  "threads": 0.20, "duplicates": 0.20, "shared_names": 0.20, "reworded_questions": 0.20,
+                  "codename_sources": 0.30, "varied_wording": 0.60, "non_prose": 0.50, "german": 0.25,
+                  "code_switching": 0.15}
+# Size rungs. The facts, questions and golds of a seed are the same on every rung; only the material around them
+# grows. Words are per source (existing meetings and messages) and per added source, counts are per week.
+SIZES = {"S": {"meeting": 20, "message": 0, "meetings": 0, "meeting_words": 0, "messages": 0, "message_words": 0},
+         "M": {"meeting": 930, "message": 110, "meetings": 5, "meeting_words": 800, "messages": 11, "message_words": 200},
+         "L": {"meeting": 3600, "message": 290, "meetings": 5, "meeting_words": 3100, "messages": 60, "message_words": 330}}
 _CONTACT_FIRST = ["Ayla", "Carlo", "Doris", "Elias", "Farah", "Ida", "Jan", "Mina"]
-_SUPPORT_WINDOWS = ["weekday mornings", "weekends only", "business hours", "around the clock"]
+SUPPORT_WINDOWS = ["weekday mornings", "weekends only", "business hours", "around the clock"]
 _AUTHORITY = {"doc": "decision_record", "decision": "decision_record", "meeting": "confirmed_minutes",
-              "contract": "signed_contract"}
-_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
-           "September", "October", "November", "December")
+              "contract": "signed_contract", "slides": "decision_record", "plan": "decision_record",
+              "tickets": "ticket_system"}
 
 
 def date_alias(date: dt.date) -> str:
     """Structural scenes use English dates regardless of the embedding process's LC_TIME."""
-    return f"{date.day} {_MONTHS[date.month - 1]} {date.year}"
+    return lexicon.date(date.isoformat(), "en")
 
 
 def _feature_rates(rates: dict) -> Dict[str, float]:
@@ -114,6 +150,7 @@ class Turn:
     referents: Dict[str, Union[str, int]] = field(default_factory=dict)  # turn indices are zero-based
     language: str = "en"
     options: List[str] = field(default_factory=list)
+    text: str = ""  # what is said, for turns that carry no fact
 
 
 @dataclass
@@ -129,6 +166,8 @@ class World:
     difficulty: str = "basic"
     scenes: Dict[str, List[Turn]] = field(default_factory=dict)  # keyed by source id
     rates: Dict[str, float] = field(default_factory=dict)
+    size_rung: Optional[str] = None
+    codename_sources: List[str] = field(default_factory=list)  # sources that call their project by its codename only
 
     def to_json(self) -> dict:
         d = asdict(self)
@@ -136,7 +175,7 @@ class World:
             if row["authority"] is None:
                 del row["authority"]
         if self.difficulty != "structural":
-            del d["scenes"], d["rates"]
+            del d["scenes"], d["rates"], d["size_rung"], d["codename_sources"]
         return d
 
     def save(self, out: Path) -> None:
@@ -184,8 +223,11 @@ def _share_names(people: List[str], seed: int, rate: float) -> None:
 
 class _Builder:
     def __init__(self, seed: int, weeks: int, n_people: int, n_clients: int, n_projects: int,
-                 difficulty: str, rates: Dict[str, float]):
+                 difficulty: str, rates: Dict[str, float], size: Optional[str] = None):
         self.r = random.Random(seed)
+        self.size = size
+        self.codename_sources: List[str] = []
+        self.added: set = set()  # sources that only a larger rung has
         # Keep hard-mode extras and structural scene choices off the world stream.
         self.difficulty = difficulty
         self.h = random.Random(seed * 7919 + 13) if difficulty == "hard" else None
@@ -195,7 +237,7 @@ class _Builder:
         self.last_closure_arrival: Dict[tuple, int] = {}  # (project, item text) -> week
         self.implicit_closures: Dict[str, Fact] = {}  # closure fact id -> original item fact
         self.seed, self.weeks = seed, weeks
-        names = [f"{a} {b}" for a in FIRST for b in LAST]
+        names = [f"{a} {b}" for a in _names(FIRST, MORE_FIRST, n_people) for b in LAST]
         self.r.shuffle(names)
         seen_first = set()
         people = []
@@ -208,22 +250,25 @@ class _Builder:
         if difficulty == "structural":
             staff = len(people)
             rng = random.Random(f"{seed}:contacts")
-            people.extend(f"{first} {rng.choice(LAST)}" for first in _CONTACT_FIRST[:n_clients])
+            people.extend(f"{first} {rng.choice(LAST)}" for first in _names(_CONTACT_FIRST, MORE_CONTACTS, n_clients)[:n_clients])
             _share_names(people, seed, rates["shared_names"])
             people, contacts = people[:staff], people[staff:]
         self.people = {p: {"role": self.r.choice(ROLES)} for p in people}
-        self.clients = {c: {} for c in self.r.sample(CLIENTS, n_clients)}
+        self.clients = {c: {} for c in self.r.sample(_names(CLIENTS, MORE_CLIENTS, n_clients), n_clients)}
         if difficulty == "structural":
             for client, contact in zip(self.clients, contacts):
                 self.clients[client]["contact"] = contact
         self.projects: Dict[str, Dict[str, str]] = {}
-        for pname in self.r.sample(PROJECT_WORDS, n_projects):
+        for pname in self.r.sample(_names(PROJECT_WORDS, MORE_PROJECTS, n_projects), n_projects):
             self.projects[pname] = {"client": self.r.choice(list(self.clients))}
         self.facts: List[Fact] = []
         self.sources: List[Source] = []
         self.current: Dict[tuple, Fact] = {}
         self.n_fact = 0
         self.n_src = 0
+        # Opaque ids: numbered in order, the added talk would sit above every document that states a fact.
+        self.source_ids = (random.Random(f"{seed}:source_ids").sample(range(1000, 10000), 9000)
+                           if difficulty == "structural" else None)
         self.statements: Dict[str, List[Turn]] = {}
 
     # -- primitives -------------------------------------------------------
@@ -241,7 +286,8 @@ class _Builder:
         d = week_date(week, weekday).isoformat()
         if arrival is None:
             arrival = self._arrival(week, self.arrival_rng)
-        s = Source(id=f"S{self.n_src:04d}", week=arrival, date=d, kind=kind, title=title,
+        number = self.source_ids[self.n_src - 1] if self.source_ids else self.n_src
+        s = Source(id=f"S{number:04d}", week=arrival, date=d, kind=kind, title=title,
                    project=project, people=people, facts=[])
         self.sources.append(s)
         return s
@@ -252,6 +298,7 @@ class _Builder:
                  attribute=attribute, value=value, source=src.id, aliases=aliases or [])
         if self.difficulty == "structural":
             f.authority = _AUTHORITY.get(src.kind, src.kind)
+            f.aliases.extend(a for a in lexicon.aliases(value) if a not in f.aliases)
         self.facts.append(f)
         self._record(f)
         src.facts.append(f.id)
@@ -264,8 +311,11 @@ class _Builder:
         self.current[key] = fact
 
     def _go_live(self, src: Source, project: str, go: dt.date) -> None:
-        alias = date_alias(go) if self.difficulty == "structural" else go.strftime("%d %B %Y").lstrip("0")
-        self.fact(src, f"project:{project}", "go_live", go.isoformat(), aliases=[alias])
+        if self.difficulty == "structural":
+            aliases = list(dict.fromkeys(lexicon.date(go.isoformat(), lang) for lang in ("en", "de")))
+        else:
+            aliases = [go.strftime("%d %B %Y").lstrip("0")]
+        self.fact(src, f"project:{project}", "go_live", go.isoformat(), aliases=aliases)
 
     def team(self, k: int) -> List[str]:
         return self.r.sample(list(self.people), k)
@@ -279,7 +329,7 @@ class _Builder:
             revision_rng = random.Random(self.seed * 65539 + 29)
             corrected = self._selected(revision_rng, "corrections")
             # Keep the codename independent of charter id, kickoff slot and CR meaning.
-            codes = ["Swift" if c == "Kestrel" else c for c in CODENAMES]  # avoid Kestrel Insurance
+            codes = ["Swift" if c == "Kestrel" else c for c in _names(CODENAMES, MORE_CODENAMES, len(self.projects))]  # avoid Kestrel Insurance
             roles = ["client representative", "change reviewer"] * ((len(projects) + 1) // 2)
             random.Random(f"{self.seed}:codenames").shuffle(codes)
             random.Random(f"{self.seed}:cr_roles").shuffle(roles)
@@ -330,8 +380,9 @@ class _Builder:
         if structural:
             self.arrival_rng = random.Random(self.seed * 65537 + 23)
         action_counter = 0
+        scale = max(1, len(projects) // 12)  # a company with four times the projects has four times the events
         for week in range(1, self.weeks + 1):
-            for p in r.sample(projects, k=min(len(projects), r.randint(4, 7))):
+            for p in r.sample(projects, k=min(len(projects), r.randint(4, 7) * scale)):
                 attendees = self.team(r.randint(3, 6))
                 owner = self.current[(f"project:{p}", "owner")].value
                 if owner not in attendees:
@@ -370,7 +421,7 @@ class _Builder:
                 if self.difficulty == "hard":
                     self._rumour(src, p, attendees)
             # a few emails per week with person-level facts
-            for _ in range(r.randint(2, 4)):
+            for _ in range(r.randint(2, 4) * scale):
                 who = r.choice(list(self.people))
                 kind = r.choice(["email", "chat"])
                 recipient = [r.choice([p for p in self.people if p != who])] if structural else self.team(1)
@@ -383,23 +434,30 @@ class _Builder:
                 if attr == "role":
                     self.fact(src, f"person:{who}", "role", r.choice(ROLES))
                 else:
-                    self.fact(src, f"person:{who}", "location", r.choice(_LOCATIONS))
+                    self.fact(src, f"person:{who}", "location", r.choice(LOCATIONS))
             if self.difficulty == "hard":
                 self._hard_week(week, projects)
             # occasional project close
-            if week > self.weeks * 0.6 and r.random() < 0.15:
-                p = r.choice(projects)
-                if self.current[(f"project:{p}", "status")].value == "active":
-                    src = self.source(week, "decision", f"Decision record: close {p}", p, self.team(2), weekday=4)
-                    self.fact(src, f"project:{p}", "status", "done", aliases=["closed"])
+            for _ in range(scale):
+                if week > self.weeks * 0.6 and r.random() < 0.15:
+                    p = r.choice(projects)
+                    if self.current[(f"project:{p}", "status")].value == "active":
+                        src = self.source(week, "decision", f"Decision record: close {p}", p, self.team(2), weekday=4)
+                        self.fact(src, f"project:{p}", "status", "done", aliases=["closed"])
 
         if structural:
             self._threads()
             self._joint_minutes()
+            self._commitments()
+            self._slides()
+            self._milestone_plans()
+            self._ticket_exports()
+            self._slip_causes()
             self._authority_sources()
             self._link_contracts()
             self._duplicates()
             never = self._review_days()
+            self._volume()
             # Only consultancy staff can be sampled for internal roles and tasks.
             for client, details in self.clients.items():
                 self.people[details["contact"]] = {"client": client}
@@ -410,10 +468,14 @@ class _Builder:
         else:
             never = [{"subject": f"client:{c}", "attribute": "budget"} for c in self.clients]
             never += [{"subject": f"project:{p}", "attribute": "sponsor"} for p in projects[:4]]
+        scenes = {}
+        if structural:
+            self._use_codenames()
+            scenes = self._add_talk(self._translate(self._scenes()))
         return World(seed=self.seed, weeks=self.weeks, people=self.people, clients=self.clients,
                      projects=self.projects, facts=self.facts, sources=self.sources, never_stated=never,
-                     difficulty=self.difficulty, rates=self.rates,
-                     scenes=self._scenes() if structural else {})
+                     difficulty=self.difficulty, rates=self.rates, scenes=scenes, size_rung=self.size,
+                     codename_sources=self.codename_sources)
 
     def _close_actions(self, src: Source) -> None:
         open_items = [subj for (subj, attr), f in self.current.items()
@@ -486,7 +548,7 @@ class _Builder:
         for p, project in self.projects.items():
             people = project["members"].split(", ")[:2]
             contract = self.source(week, "contract", f"Signed contract: {p}", p, people, weekday=0)
-            support, alternative = rng.sample(_SUPPORT_WINDOWS, 2)
+            support, alternative = rng.sample(SUPPORT_WINDOWS, 2)
             self._statement(contract, "support_window", support)
             language = self.current[(f"project:{p}", "tech_stack")].value
             other = rng.choice([v for v in TECH if v != language])
@@ -557,7 +619,7 @@ class _Builder:
                 request.title = "Directory update (09:00)"
                 request.people.reverse()
                 request.facts.clear()
-                choices = ROLES if f.attribute == "role" else _LOCATIONS
+                choices = ROLES if f.attribute == "role" else LOCATIONS
                 options = [f.value, rng.choice([v for v in choices if v != f.value])]
                 rng.shuffle(options)
                 self.statements[request.id] = [
@@ -608,14 +670,308 @@ class _Builder:
             never.extend({"subject": review, "attribute": "review_day"} for review in reviews)
         return never
 
+    # -- structural mode: state over time -------------------------------------
+    def _value_on(self, subject: str, attribute: str, date: str, week: Optional[int] = None) -> Optional[Fact]:
+        """The value on an event date; with `week`, only from sources that have arrived by then."""
+        known = [f for f in self.facts if f.subject == subject and f.attribute == attribute and f.date <= date
+                 and (week is None or f.week <= week)]
+        return max(known, key=lambda f: (f.date, f.id)) if known else None
+
+    def _free_day(self, rng: random.Random, subject: str, attribute: str, week: int) -> Optional[int]:
+        """A weekday on which no other source changes this value, so that event dates always order the changes."""
+        taken = {f.date for f in self.facts if f.subject == subject and f.attribute == attribute}
+        days = [d for d in range(1, 5) if week_date(week, d).isoformat() not in taken]
+        return rng.choice(days) if days else None
+
+    def _commitments(self) -> None:
+        """Written promises to clients. Some are kept or withdrawn weeks later, some of those without the id."""
+        rng = random.Random(f"{self.seed}:commitments")
+        staff = list(self.people)
+        planned = []
+        for client in self.clients:
+            week = rng.randint(1, min(3, self.weeks))
+            while week <= self.weeks:
+                planned.append((week, rng.randint(1, 4), client, rng.choice(list(lexicon.DELIVERABLES)), rng.choice(staff),
+                                rng.random(), rng.randint(2, 7), rng.randint(1, 4), rng.choice(staff), rng.random()))
+                week += rng.randint(3, 6)
+        repeated = Counter((client, what) for _, _, client, what, *_ in planned)
+        planned.sort(key=lambda x: x[:3])  # ids follow time, not the client
+        for n, (week, day, client, what, sender, fate, gap, day2, sender2, naming) in enumerate(planned, 1):
+            subject = f"commitment:C{n:03d}"
+            contact = self.clients[client]["contact"]
+            arrivals = random.Random(f"{self.seed}:{subject}")
+            src = self.source(week, "email", f"Follow-up: {client}", None, [sender, contact], day,
+                              arrival=self._arrival(week, arrivals))
+            for attribute, value in (("promise", what), ("client", client), ("state", "open")):
+                self.fact(src, subject, attribute, value)
+            self.statements[src.id] = [Turn(sender, "promise", list(src.facts), {"subject": subject})]
+            if fate >= 0.65 or week + gap > self.weeks:
+                continue
+            end = self.source(week + gap, "email", f"Re: Follow-up: {client}", None, [sender2, contact], day2,
+                              arrival=self._arrival(week + gap, arrivals))
+            withdrawn = fate < 0.13
+            fact = self.fact(end, subject, "state", "withdrawn" if withdrawn else "delivered")
+            unnamed = not withdrawn and naming < 0.5 and repeated[client, what] == 1 and src.week <= end.week
+            self.statements[end.id] = [Turn(sender2, "withdraws" if withdrawn else "delivers", [fact.id],
+                                            {"subject": subject, "source": src.id, **({"unnamed": 1} if unnamed else {})})]
+
+    def _slides(self) -> None:
+        """Steering committee slides: a decision record in bullets, changing a risk, an owner or the hosting."""
+        rng = random.Random(f"{self.seed}:slides")
+        slots = [(p, start) for p in self.projects for start in range(4, self.weeks + 1, 7)]
+        selected = self._selected(rng, "non_prose", slots)
+        for project, start in slots:
+            draw = random.Random(f"{self.seed}:slides:{project}:{start}")
+            if (project, start) not in selected:
+                continue
+            week = min(self.weeks, start + draw.randint(0, 6))
+            attribute = draw.choice(["top_risk", "top_risk", "owner", "cloud"])
+            subject = f"project:{project}"
+            day = self._free_day(draw, subject, attribute, week)
+            if day is None:
+                continue
+            before = self._value_on(subject, attribute, week_date(week, day).isoformat())
+            choices = {"top_risk": RISKS, "owner": list(self.people), "cloud": CLOUD}[attribute]
+            value = draw.choice([v for v in choices if before is None or v != before.value])
+            owner = value if attribute == "owner" else self._value_on(subject, "owner", week_date(week, day).isoformat()).value
+            people = list(dict.fromkeys([owner, *draw.sample(list(self.people), 2)]))
+            src = self.source(week, "slides", f"Steering committee slides: {project} (decision record)", project, people, day,
+                              arrival=self._arrival(week, draw))
+            fact = self.fact(src, subject, attribute, value)
+            # A change shows the old value next to the new one only if its source has arrived too.
+            known = self._value_on(subject, attribute, week_date(week, day - 1).isoformat(), src.week)
+            old = known.value if known and before and known.id == before.id else ""
+            self.statements[src.id] = [Turn(people[0], "bullet", [fact.id], options=[old] if old else [])]
+
+    def _milestone_plans(self) -> None:
+        """A table of dates for several projects. One go-live is new; the rest repeats what has already arrived."""
+        rng = random.Random(f"{self.seed}:plans")
+        slots = list(range(5, self.weeks + 1, 5))
+        selected = self._selected(rng, "non_prose", slots)
+        for start in slots:
+            draw = random.Random(f"{self.seed}:plans:{start}")
+            if start not in selected:
+                continue
+            week = min(self.weeks, start + draw.randint(0, 4))
+            projects = draw.sample(list(self.projects), min(4, len(self.projects)))
+            subject = f"project:{projects[0]}"
+            day = self._free_day(draw, subject, "go_live", week)
+            if day is None:
+                continue
+            date = week_date(week, day).isoformat()
+            before = self._value_on(subject, "go_live", date)
+            go = dt.date.fromisoformat(before.value) + dt.timedelta(weeks=draw.randint(2, 6))
+            people = draw.sample(list(self.people), 2)
+            src = self.source(week, "plan", "Milestone plan (decision record)", None, people, day,
+                              arrival=self._arrival(week, draw))
+            self._go_live(src, projects[0], go)
+            rows = [Turn(people[0], "plan_row", [src.facts[-1]], {"subject": subject}, options=[go.isoformat()])]
+            for project in projects[1:]:
+                current = self._value_on(f"project:{project}", "go_live", date)
+                if current.week <= src.week and self._value_on(f"project:{project}", "go_live", date, src.week).id == current.id:
+                    rows.append(Turn(people[0], "plan_row", [], {"subject": f"project:{project}"}, options=[current.value]))
+            draw.shuffle(rows)
+            self.statements[src.id] = rows
+
+    def _ticket_exports(self) -> None:
+        """Exports of a project's action items. Some closures appear in no other source."""
+        rng = random.Random(f"{self.seed}:tickets")
+        items = {}
+        for f in self.facts:
+            if f.subject.startswith("action:"):
+                items.setdefault(f.subject, {}).setdefault(f.attribute, []).append(f)
+        slots = [(p, start) for p in self.projects for start in range(6, self.weeks + 1, 9)]
+        selected = self._selected(rng, "non_prose", slots)
+        for project, start in slots:
+            draw = random.Random(f"{self.seed}:tickets:{project}:{start}")
+            if (project, start) not in selected:
+                continue
+            week = min(self.weeks, start + draw.randint(0, 5))
+            day = draw.randint(1, 4)
+            date = week_date(week, day).isoformat()
+            arrival = self._arrival(week, draw)
+            rows, closing = [], []
+            for subject, facts in items.items():
+                if facts["project"][0].value != project or facts["state"][0].date >= date:
+                    continue
+                states = [f for f in facts["state"] if f.date <= date]
+                if any(f.week > arrival for f in states):
+                    continue  # the export must not reveal a state before the source that established it
+                state = max(states, key=lambda f: (f.date, f.id)).value
+                if state == "open" and len(facts["state"]) == 1 and draw.random() < 0.4:
+                    closing.append(subject)
+                    state = "done"
+                rows.append((subject, facts["item"][0].value, state))
+            if not rows:
+                continue
+            owner = self._value_on(f"project:{project}", "owner", date).value
+            src = self.source(week, "tickets", f"Ticket export: {project}", project, [owner], day, arrival=arrival)
+            turns = []
+            for subject, text, state in rows[-14:]:
+                ids = []
+                if subject in closing:
+                    fact = self.fact(src, subject, "state", "done")
+                    items[subject]["state"].append(fact)
+                    ids = [fact.id]
+                turns.append(Turn(owner, "ticket_row", ids, {"subject": subject}, options=[text, state]))
+            self.statements[src.id] = turns
+
+    def _slip_causes(self) -> None:
+        """Every move of a go-live to a later date states why, in the same source."""
+        rng = random.Random(f"{self.seed}:causes")
+        sources = {s.id: s for s in self.sources}
+        by_project: Dict[str, List[Fact]] = {}
+        for f in self.facts:
+            if f.attribute == "go_live":
+                by_project.setdefault(f.subject, []).append(f)
+        for subject, moves in by_project.items():
+            moves.sort(key=lambda f: (f.date, f.id))
+            for before, after in zip(moves, moves[1:]):
+                if after.value > before.value:
+                    self.fact(sources[after.source], subject, "go_live_cause", rng.choice(lexicon.CAUSES))
+
+    def _volume(self) -> None:
+        """Add sources without facts. They come last, so the ids of all other sources are the same on every rung."""
+        if self.size is None:
+            return
+        size = SIZES[self.size]
+        rng = random.Random(f"{self.seed}:volume:{self.size}")
+        projects = list(self.projects)
+        staff = list(self.people)
+        syncs = {(s.project, (dt.date.fromisoformat(s.date) - START).days // 7 + 1) for s in self.sources if s.kind == "meeting"}
+        for week in range(1, self.weeks + 1):
+            free = [p for p in projects if (p, week) not in syncs]
+            for project in rng.sample(free, min(len(free), size["meetings"])):
+                src = self.source(week, "meeting", f"Confirmed minutes: {project} weekly sync", project,
+                                  rng.sample(staff, min(len(staff), rng.randint(3, 6))), rng.randint(1, 4),
+                                  arrival=self._arrival(week, rng))
+                self.added.add(src.id)
+            for _ in range(size["messages"]):
+                project = rng.choice(projects)
+                kind = rng.choice(["email", "email", "chat", "chat", "discussion"])
+                title = {"email": rng.choice([f"Notes on {project}", f"Open points: {project}", f"Question about {project}"]),
+                         "chat": f"Thread: {project}", "discussion": f"Unconfirmed meeting notes: {project}"}[kind]
+                src = self.source(week, kind, title, project, rng.sample(staff, min(len(staff), rng.randint(2, 4))),
+                                  rng.randint(1, 4), arrival=self._arrival(week, rng))
+                self.added.add(src.id)
+
+    # -- structural mode: wording ---------------------------------------------
+    def _use_codenames(self) -> None:
+        """Some sources call their project by the codename that only the charter explains."""
+        codes = {f.subject.split(":", 1)[1]: f.value for f in self.facts if f.attribute == "codename"}
+        eligible = [s for s in self.sources if s.project and s.kind in ("meeting", "slides", "tickets", "chat", "email", "discussion")
+                    and s.id not in {t.referents.get("source") for turns in self.statements.values() for t in turns}
+                    and not any(t.kind == "conflict" for t in self.statements.get(s.id, ()))]
+        base = [s.id for s in eligible if s.id not in self.added]
+        chosen = self._selected(random.Random(f"{self.seed}:codename_sources"), "codename_sources", base)
+        extra = random.Random(f"{self.seed}:codename_sources:{self.size}")
+        chosen |= {s.id for s in eligible if s.id in self.added and extra.random() < self.rates["codename_sources"]}
+        for src in eligible:
+            if src.id in chosen:
+                src.title = src.title.replace(src.project, codes[src.project])
+                self.codename_sources.append(src.id)
+
+    def _translate(self, scenes: Dict[str, List[Turn]]) -> Dict[str, List[Turn]]:
+        """Charters and "How we work" are English; other sources can be German or switch between the two."""
+        eligible = [s for s in self.sources if s.kind != "doc"]
+        chosen = {}
+        for feature in ("german", "code_switching"):
+            base = [s.id for s in eligible if s.id not in self.added]
+            extra = random.Random(f"{self.seed}:{feature}:{self.size}")
+            chosen[feature] = self._selected(random.Random(f"{self.seed}:{feature}"), feature, base)
+            chosen[feature] |= {s.id for s in eligible if s.id in self.added and extra.random() < self.rates[feature]}
+        self.switching = chosen["code_switching"]
+        for src in eligible:
+            turns = scenes[src.id]
+            main, other = ("de", "en") if src.id in chosen["german"] else ("en", "de")
+            for turn in turns:
+                turn.language = main
+            if src.id in self.switching and src.kind not in ("tickets", "plan"):
+                rng = random.Random(f"{self.seed}:switch:{src.id}")
+                for turn in turns[1:]:  # the first turn keeps the language of the source
+                    if rng.random() < 0.4:
+                        turn.language = other
+        return scenes
+
+    def _add_talk(self, scenes: Dict[str, List[Turn]]) -> Dict[str, List[Turn]]:
+        """Put talk without facts around the turns of a scene, never into an exchange that establishes one fact."""
+        if self.size is None:
+            return scenes
+        size = SIZES[self.size]
+        codes = {f.subject.split(":", 1)[1]: f.value for f in self.facts if f.attribute == "codename"}
+        shared = Counter(p.split()[0] for p in self.people)
+        unique = [p for p in self.people if shared[p.split()[0]] == 1] or list(self.people)
+        for src in self.sources:
+            meeting = src.kind in ("meeting", "discussion")
+            if src.id in self.added:
+                words = size["meeting_words" if src.kind == "meeting" else "message_words"]
+            elif meeting:
+                words = size["meeting"]
+            elif src.kind in ("email", "chat", "forwarded_email"):
+                words = size["message"]
+            else:
+                words = 0
+            if not words:
+                continue
+            rng = random.Random(f"{self.seed}:talk:{self.size}:{src.id}")
+            words = int(words * rng.uniform(0.6, 1.4))
+            project = src.project or rng.choice(list(self.projects))
+            label = codes[project] if src.id in self.codename_sources else project
+            others = [rng.choice([p, codes[p]]) for p in self.projects if p != project] or [label]
+            turns = scenes[src.id]
+            if src.id in self.added:
+                turns = []
+            main = turns[0].language if turns else ("de" if scenes[src.id][0].language == "de" else "en")
+            speakers = src.people if meeting or src.kind == "chat" else src.people[:1]
+            blocks, count = [], 0
+            while count < words:
+                lang = main
+                if src.id in self.switching and rng.random() < 0.4:
+                    lang = "en" if main == "de" else "de"
+                said = chatter.block(rng, lang, label, others, unique, speakers, words - count)
+                blocks.append([Turn(speaker, "talk", language=lang, text=text) for speaker, text in said])
+                count += sum(len(text.split()) for _, text in said)
+            scenes[src.id] = self._interleave(rng, turns, blocks, talk_first=meeting)
+        return scenes
+
+    @staticmethod
+    def _interleave(rng: random.Random, turns: List[Turn], blocks: List[List[Turn]], talk_first: bool) -> List[Turn]:
+        """Merge blocks of talk between groups of linked turns and renumber the links."""
+        linked = {"cause", "not_cause", "proposal", "decision", "corrects", "reverses"}
+        groups: List[List[int]] = []
+        for i, turn in enumerate(turns):
+            follows = turn.kind in linked or (i and turns[i - 1].kind in ("cause", "not_cause"))
+            if groups and follows:
+                groups[-1].append(i)
+            else:
+                groups.append([i])
+        gaps = [rng.randint(0 if talk_first or not groups else 1, len(groups)) for _ in blocks]
+        merged: List[Turn] = []
+        moved = {}
+        for g in range(len(groups) + 1):
+            for gap, talk in zip(gaps, blocks):
+                if gap == g:
+                    merged.extend(talk)
+            if g < len(groups):
+                for i in groups[g]:
+                    moved[i] = len(merged)
+                    merged.append(turns[i])
+        for turn in turns:
+            if "turn" in turn.referents:
+                turn.referents = {**turn.referents, "turn": moved[turn.referents["turn"]]}
+        return merged
+
     def _scenes(self) -> Dict[str, List[Turn]]:
         rate = self.rates["split_facts"]
-        candidates = [f for f in self.facts if f.attribute == "go_live"]
+        in_table = {fid for turns in self.statements.values() for t in turns for fid in t.fact_ids if t.kind == "plan_row"}
+        candidates = [f for f in self.facts if f.attribute == "go_live" and f.id not in in_table]
         split = {f.id for f in candidates if self.scene_rng.random() < rate}
         if not split:
             # Even a one-project corpus must have a split fact.
             split.add(candidates[0].id)
         facts = {f.id: f for f in self.facts}
+        causes = {(f.source, f.subject): f for f in self.facts if f.attribute == "go_live_cause"}
+        cause_rng = random.Random(f"{self.seed}:cause_turns")
         scenes = {}
         first_names = Counter(p.split()[0] for p in self.people)
         for src in self.sources:
@@ -624,19 +980,34 @@ class _Builder:
             turns = self.statements.get(src.id, [])
             established = {fid for turn in turns for fid in turn.fact_ids}
             opened_here = {facts[fid].value for fid in src.facts if facts[fid].attribute == "item"}
+            for turn in turns:
+                if turn.kind == "plan_row" and turn.fact_ids:
+                    cause = causes[src.id, turn.referents["subject"]]
+                    turn.fact_ids.append(cause.id)
+                    established.add(cause.id)
             for fid in src.facts:
-                if fid in established:
+                if fid in established or facts[fid].attribute == "go_live_cause":
                     continue
                 f = facts[fid]
+                why = []
+                if f.attribute == "go_live" and (src.id, f.subject) in causes:
+                    cause = causes[src.id, f.subject]
+                    teller = cause_rng.choice(src.people[1:])
+                    why.append(Turn(teller, "cause", [cause.id], {"subject": f.subject, "variant": cause_rng.randint(0, 1)}))
+                    other = cause_rng.choice([c for c in lexicon.CAUSES if c != cause.value])
+                    if cause_rng.random() < 0.5:
+                        why.insert(cause_rng.randint(0, 1), Turn(cause_rng.choice([p for p in src.people if p != teller]),
+                                                                 "not_cause", referents={"subject": f.subject}, options=[other]))
                 if fid in split:
                     date = dt.date.fromisoformat(f.value)
                     other_date = date + dt.timedelta(weeks=self.scene_rng.choice((-1, 1)))
                     options = sorted([f.value, other_date.isoformat()])
                     index = len(turns)
+                    turns.append(Turn(speaker, "topic", [fid], {"subject": f.subject}))
+                    turns.extend(why)
                     turns.extend([
-                        Turn(speaker, "topic", [fid], {"subject": f.subject}),
                         Turn(src.people[1], "proposal", [fid], {"turn": index}, options=options),
-                        Turn(speaker, "decision", [fid], {"turn": index + 1}),
+                        Turn(speaker, "decision", [fid], {"turn": index + 1 + len(why)}),
                     ])
                 elif f.subject.startswith("action:") and f.attribute == "state" and f.value == "done":
                     referents = {"subject": f.subject, "source": facts[f.supersedes].source}
@@ -651,6 +1022,7 @@ class _Builder:
                 else:
                     if f.attribute == "account_lead":
                         mentioned.add(f.value)
+                    turns.extend(why)
                     turns.append(Turn(speaker, "fact", [fid]))
             # Even a later turn can name an absent namesake, e.g. an action's owner.
             for turn in turns:
@@ -715,8 +1087,10 @@ class _Builder:
 
 
 def generate(seed: int = 1, weeks: int = 26, n_people: int = 40, n_clients: int = 6, n_projects: int = 12,
-             difficulty: str = "basic", rates: Optional[Dict[str, float]] = None) -> World:
+             difficulty: str = "basic", rates: Optional[Dict[str, float]] = None, size: Optional[str] = None) -> World:
     effective = {}
+    if size is not None and (difficulty != "structural" or size not in SIZES):
+        raise ValueError(f"size must be one of {', '.join(SIZES)} and requires structural mode")
     if difficulty == "structural":
         if weeks < 1 or n_projects < 1:
             raise ValueError("structural mode needs at least one week and one project")
@@ -726,7 +1100,7 @@ def generate(seed: int = 1, weeks: int = 26, n_people: int = 40, n_clients: int 
             effective.update(_feature_rates(rates))
     elif rates is not None:
         raise ValueError("feature rates require structural mode")
-    return _Builder(seed, weeks, n_people, n_clients, n_projects, difficulty, effective).build()
+    return _Builder(seed, weeks, n_people, n_clients, n_projects, difficulty, effective, size).build()
 
 
 def value_at(world: World, subject: str, attribute: str, week: int) -> Optional[Fact]:

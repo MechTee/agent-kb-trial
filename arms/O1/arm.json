@@ -1,10 +1,23 @@
 {
-  "name": "O1 OKF bundle (subject hierarchy)",
-  "inbox": "sources/incoming",
+  "name": "O1 Open Knowledge Format bundle",
+  "inbox": "sources",
   "ingest": "agent",
-  "curated_exclude": ["sources"],
-  "required_frontmatter": ["type", "description", "sources", "status"],
+  "curated_exclude": [
+    "sources"
+  ],
+  "required_frontmatter": [
+    "type"
+  ],
   "type_folders": {},
   "type_key": "type",
-  "spec_note": "Written from the OKF v0.3 announcement; verify field names against the spec repo before phase 1"
+  "schema_check": [
+    "python3",
+    ".agents/skills/okf-generate/scripts/validate.py",
+    ".",
+    "--json"
+  ],
+  "vendored": "Skills okf-generate and okf-consume from open-knowledge-format/open-knowledge-format @ dfef2d1572aba0f9a1b7d305f6cf02836b62cce1 (Apache-2.0), unchanged",
+  "raw": [
+    "sources"
+  ]
 }
