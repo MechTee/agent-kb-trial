@@ -34,10 +34,12 @@ def _free_mb() -> int:
 
 
 def spent(root: Path, agent: str) -> float:
-    """List-price USD of everything an agent did under `root`, failed attempts included."""
-    files = [f for f in root.glob(f"*-{agent}/logs/*.json")] + [f for f in root.glob(f"*/answers-{agent}*.jsonl")]
-    return sum((json.loads(line).get("usage") or {}).get("cost_usd") or 0
-               for f in files for line in (f.read_text().splitlines() if f.suffix == ".jsonl" else [f.read_text()]))
+    """List-price USD of everything an agent did under `root`, failed attempts and those lost to rate limits included."""
+    records = [f.read_text() for f in root.glob(f"*-{agent}/logs/*.json")]
+    for condition in runner.CONDITIONS:
+        for kind in ("answers", "failed"):
+            records += [line for f in root.glob(f"*/{kind}-{runner.stem(agent, condition)}.jsonl") for line in f.read_text().splitlines()]
+    return sum(((r.get("usage") or {}).get("cost_usd") or 0) + (r.get("lost_usd") or 0) for r in map(json.loads, records))
 
 
 def sample(questions, corpus: str, checkpoint: int, size: Optional[int] = None) -> List[tuple]:
@@ -67,6 +69,7 @@ class Matrix:
         self.builds: List[Dict[str, Any]] = []
         self.queues: List[Dict[str, Any]] = []
         self.askers: Dict[tuple, runner.Asker] = {}
+        self.tags: Dict[tuple, tuple] = {}
         self.stop = False
         seen = set()
         for prio, block in enumerate(plan["blocks"]):
@@ -167,11 +170,11 @@ class Matrix:
                 if not done:
                     runner.build(self.corpora / corpus, arm, agent, d, weeks=job["weeks"], timeout=self.plan.get("ingest_timeout", 2400),
                                  resume=(d / "store").exists(), retries=2, retry_wait=300)
-                job["state"] = "built"
+                self._ended(job, "built")
                 self.report(agent, {"cost_usd": self._build_cost(d) - before}, False)
             except (SystemExit, Exception) as e:  # noqa: BLE001
                 job["tries"] += 1
-                job["state"] = "waiting" if job["tries"] < 5 else "failed"
+                self._ended(job, "waiting" if job["tries"] < 5 else "failed")
                 self.log(f"BUILD {'-'.join(job['run'])} stopped ({job['tries']}): {type(e).__name__} {str(e)[-300:]}")
                 self.report(agent, {"cost_usd": self._build_cost(d) - before}, True)
                 time.sleep(20)
@@ -179,17 +182,34 @@ class Matrix:
                 with self.lock:
                     self.agents[agent]["busy_builds"] -= 1
 
+    def _ended(self, job: Dict[str, Any], state: str) -> None:
+        with self.lock:  # askers leave when no build is open, and must not go by an old list of tags then
+            self.tags.pop(job["run"], None)
+            job["state"] = state
+
     @staticmethod
     def _build_cost(d: Path) -> float:
         return sum((json.loads(f.read_text()).get("usage") or {}).get("cost_usd") or 0 for f in d.glob("logs/*.json"))
 
     # ---- questions
+    def _reached(self, run) -> set:
+        """The checkpoint tags of a store. Git has to say, because a packed tag has no file of its own.
+
+        Every idle worker looks at every queue every three seconds, so one reading serves them all for that time.
+        """
+        at, tags = self.tags.get(run, (float("-inf"), set()))
+        git_dir = self.dir(run) / "store" / ".git"
+        if time.monotonic() - at > 3 and git_dir.is_dir():
+            said = subprocess.run(["git", "--git-dir", str(git_dir), "tag"], capture_output=True, text=True)
+            tags = set(said.stdout.split())  # none while the repository is being set up
+            self.tags[run] = time.monotonic(), tags
+        return tags
+
     def _load(self, q: Dict[str, Any]) -> bool:
         """Fill a queue once its store has reached the checkpoint."""
         if q["todo"] is not None:
             return bool(q["todo"])
-        tag = self.dir(q["run"]) / "store" / ".git" / "refs" / "tags" / f"cp-{q['cp']:02d}"
-        if not tag.exists():
+        if f"cp-{q['cp']:02d}" not in self._reached(q["run"]):
             return False
         key = (q["run"], q["agent"], q["condition"])
         if key not in self.askers:

@@ -195,6 +195,9 @@ def named_set(q: qmod.Question, answer: str) -> set:
     member out. A sentence that says what is *not* in the set ("A049 is closed", "owner and status are unchanged")
     names no member either.
     """
+    if q.set_options is None:  # "a046" is A046, and may begin a sentence
+        answer = re.sub(r"\b[ac]\d{3,}\b", lambda m: m[0].upper(), answer)
+
     def remark(m):
         said = m[1] or ""
         finished = re.search(rf"\b(?:not open|{_FINISHED})\b", said, re.I) and not re.search(r"\b(?<!not )open\b", said, re.I)

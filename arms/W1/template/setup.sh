@@ -31,12 +31,14 @@ sys.exit(0 if h == sys.argv[2] else "obsidian-wiki wheel hash mismatch: " + h)' 
 python3 -I -m zipfile -e "$WHEEL" "$TOOLS/lib"
 
 # CLI wrapper: the skills call `obsidian-wiki ...`; the runner puts ../tools/bin on PATH for W1 agents. The tool gets
-# a sandbox of its own: no network, no home, no environment, nothing but its code and the vault.
+# a sandbox of its own: no network, no home, no environment, nothing but its code and the vault. The vault is the folder
+# with .env, which every snapshot keeps; _raw is missing where the documents are taken away.
 cat > "$TOOLS/bin/obsidian-wiki" <<'EOF'
 #!/bin/sh
 TOOLS="$(cd "$(dirname "$0")/.." && pwd)"
 VAULT="$PWD"
-while [ "$VAULT" != / ] && [ ! -e "$VAULT/_raw" ]; do VAULT="$(dirname "$VAULT")"; done
+while [ "$VAULT" != / ] && [ ! -e "$VAULT/.env" ]; do VAULT="$(dirname "$VAULT")"; done
+[ "$VAULT" != / ] || { echo "obsidian-wiki: no vault (a folder with .env) here or above" >&2; exit 2; }
 exec bwrap --die-with-parent --unshare-user --unshare-net --unshare-ipc --unshare-uts --ro-bind /usr /usr \
   --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 --dev /dev --tmpfs /tmp \
   --dir /home/agent/.config --ro-bind-try "$TOOLS/config" /home/agent/.config/obsidian-wiki --ro-bind "$TOOLS/lib" /lib-owiki --bind "$VAULT" "$VAULT" --chdir "$PWD" --clearenv \
@@ -47,8 +49,8 @@ EOF
 chmod +x "$TOOLS/bin/obsidian-wiki"
 
 mkdir -p _raw
-"$TOOLS/bin/obsidian-wiki" setup --vault . --project . --project-only --copy --no-hooks </dev/null
 printf 'OBSIDIAN_VAULT_PATH=.\n' > .env
+"$TOOLS/bin/obsidian-wiki" setup --vault . --project . --project-only --copy --no-hooks </dev/null
 # What a normal setup leaves in the home directory; without it every command warns that setup has never been run.
 mkdir -p "$TOOLS/config"
 printf 'OBSIDIAN_VAULT_PATH=.\nOBSIDIAN_WIKI_VERSION=%s\n' "$VERSION" > "$TOOLS/config/config"

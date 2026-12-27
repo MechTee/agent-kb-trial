@@ -13,7 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from kbtrial import agents, contextual, coverage, grade, judge, layouts, matrix, panel, questions, runner, sandbox  # noqa: E402
+from kbtrial import agents, contextual, coverage, grade, judge, knockout, layouts, matrix, panel, questions, runner, sandbox  # noqa: E402
 
 RATES = ROOT / "benchmark" / "rates.json"
 
@@ -211,6 +211,14 @@ class JudgeTest(unittest.TestCase):
         for answer in ("A046, A047", "A046, A047, A060, A049", "A046, A047, A060 (done)", "none", ""):
             self.assertFalse(self.ids(answer), answer)
 
+    def test_ids_in_small_letters_are_the_same_ids(self):
+        for answer in ("a046; a047; a060", "The open items are a046, a047 and a060.", "a046, a047 and A060 are open. a049 is closed.", "a046 (estimate), a047, a060 (a049 is done)"):
+            self.assertTrue(self.ids(answer), answer)
+        for answer in ("The open items are a046 and a047.", "Open are a046, a047, a060 and a049.", "Still a046, a047, a060 (done)."):
+            self.assertFalse(self.ids(answer), answer)
+        q = questions.Question("Q1", "set", 12, "Which?", "A001; A002", gold_set=["A001", "A002"])
+        self.assertEqual([judge.set_f1(q, {"answer": a}) for a in ("a001; a002", "Only a001.")], [1, 2 / 3])
+
     def test_named_sets(self):
         options = {"data platform": ["data platform", "Heron"], "claims portal": ["claims portal", "Bison"], "ERP": ["ERP", "Wren"]}
         q = questions.Question("Q1", "set", 12, "Which projects does X own now?", "claims portal; data platform",
@@ -365,6 +373,50 @@ class ArmToolTest(unittest.TestCase):
             self.assertEqual("S0001" in self.run_tool(store, "_tools/search.py", "steering budget"), found)
             self.assertIn("S0001", self.run_tool(store, "_tools/search.py", "ten percent"))
 
+    @unittest.skipUnless(sandbox.available(), "needs bubblewrap")
+    def test_the_command_of_the_wiki_works_without_the_documents(self):
+        """Its wrapper has to find the vault in a snapshot that has lost `_raw`, and must not take the root of the disk for one."""
+        tools, vault, elsewhere = (Path(self.tmp.name).resolve() / name for name in ("tools", "vault", "elsewhere"))
+        for d in (tools / "bin", tools / "lib" / "obsidian_wiki", vault / "projects", elsewhere):
+            d.mkdir(parents=True)
+        command = tools / "bin" / "obsidian-wiki"
+        command.write_text((ROOT / "arms" / "W1" / "template" / "setup.sh").read_text().split("<<'EOF'\n")[1].split("\nEOF\n")[0] + "\n")
+        command.chmod(0o755)
+        (tools / "lib" / "obsidian_wiki" / "__main__.py").write_text("import os, sys\nprint(os.getcwd(), sorted(os.listdir('..')), *sys.argv[1:])\n")
+        (vault / ".env").write_text("OBSIDIAN_VAULT_PATH=.\n")
+        run = lambda cwd: subprocess.run([command, "lint"], cwd=cwd, capture_output=True, text=True)  # noqa: E731
+        inside, outside = run(vault / "projects"), run(elsewhere)
+        if "No permissions" in inside.stderr or "Operation not permitted" in inside.stderr:
+            self.skipTest("unprivileged user namespaces are not available")
+        self.assertEqual((inside.returncode, inside.stdout.strip()), (0, f"{vault}/projects ['.env', 'projects'] lint"), inside.stderr)
+        self.assertNotEqual(outside.returncode, 0)
+        self.assertEqual(outside.stdout, "")
+        self.assertIn("no vault", outside.stderr)
+
+    def test_a_changed_store_differs_from_the_first_one_only_in_the_facts(self):
+        tmp = Path(self.tmp.name)
+        corpus, run, out = gen(tmp / "c", "S", "--questions", 60), tmp / "runs" / "c-L2-fake", tmp / "changed" / "c-L2-fake"
+        runner.build(corpus, "L2", "fake", run, weeks=4)
+        (run / "tools" / "bin").mkdir(parents=True)  # what the setup of an arm has installed beside the store
+        (run / "tools" / "bin" / "wiki").write_text("#!/bin/sh\n")
+        asked = [q for q in questions.load(corpus / "questions.jsonl") if q.checkpoint == 4]
+        (run / "answers-fake.jsonl").write_text("".join(json.dumps({"qid": q.id, "checkpoint": 4}) + "\n" for q in asked))
+        grade.measure(run)
+        meta = json.loads((run / "run.json").read_text())
+        (run / "run.json").write_text(json.dumps({**meta, "checkpoints": [4]}))
+        knockout.prepare(run, out, corpus, "fake")
+        gone = json.loads((out / "knockout.json").read_text())["cp-04"]
+        self.assertTrue(gone["lines"] and gone["questions"])
+        self.assertEqual(runner._tools_bin(out), runner._tools_bin(run))
+        documents = lambda store: sorted((p.name, p.read_text()) for p in (store / "sources").rglob("*.md"))  # noqa: E731
+        self.assertEqual(documents(out / "store"), documents(run / "store"))
+        grade.measure(out)
+        before, after = (json.loads((d / "stores.json").read_text())["cp-04"]["statements"] for d in (run, out))
+        known = layouts.Known(corpus, 4)
+        for q in asked:
+            if q.id in gone["questions"]:
+                self.assertEqual((before[coverage.asked(q, known)], after[coverage.asked(q, known)] == "stated"), ("stated", False), q.text)
+
     def test_temporal_facts_keep_history(self):
         store = self.store("T1")
         tool = "_tools/facts.py"
@@ -395,6 +447,37 @@ class MatrixTest(unittest.TestCase):
                      for arm in ("R0", "R2")]
             self.assertEqual(asked[0], asked[1])
             self.assertGreaterEqual(len(asked[0]), 14)
+
+    def test_a_restart_remembers_all_that_was_paid(self):
+        """Rate limits and failed answers cost money too, also after the second restart, when the failed rows have left the answer file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            corpus = gen(tmp / "corpora" / "c", "S", "--questions", 60)
+            runner.build(corpus, "R0", "fake", tmp / "runs" / "c-R0-fake", weeks=4)
+            good, bad = questions.load(corpus / "questions.jsonl")[:2]
+            row = lambda q, usd, lost, error: json.dumps({"qid": q.id, "question": q.text, "checkpoint": q.checkpoint, "rc": 0, "error": error, "usage": {"cost_usd": usd}, "lost_usd": lost}) + "\n"  # noqa: E731
+            answers = tmp / "runs" / "c-R0-fake" / "answers-fake.jsonl"
+            answers.write_text(row(good, 1.0, 9.0, False) + row(bad, 2.0, 0.5, True))
+            (answers.parent / "answers-fake-api.jsonl").write_text(row(good, 70.0, 0.0, False))  # another agent with a similar name
+            for restart in range(3):
+                self.assertAlmostEqual(matrix.spent(tmp / "runs", "fake"), 12.5, msg=f"restart {restart}")
+                asker = runner.Asker(answers.parent, corpus / "questions.jsonl", "fake")
+                asker.close()
+                self.assertEqual(asker.done, {good.id})
+
+    def test_a_packed_checkpoint_is_a_checkpoint(self):
+        """`git pack-refs` leaves no file for a tag. The questions must be asked all the same."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            corpus, run = gen(tmp / "corpora" / "c", "S", "--questions", 60), tmp / "runs" / "c-R0-fake"
+            runner.build(corpus, "R0", "fake", run, weeks=4)
+            subprocess.run(["git", "pack-refs", "--all"], cwd=run / "store", check=True)
+            self.assertFalse((run / "store" / ".git" / "refs" / "tags" / "cp-04").exists())
+            plan = {"agents": {"fake": {"builds": 1, "asks": 1}}, "min_free_mb": 0,
+                    "blocks": [{"agent": "fake", "corpora": ["c"], "arms": ["R0"], "checkpoints": [4], "weeks": 4, "questions_per_checkpoint": 9}]}
+            with mock.patch("time.sleep"):
+                matrix.Matrix(plan, tmp / "corpora", tmp / "runs").run()
+            self.assertGreaterEqual(len((run / "answers-fake.jsonl").read_text().splitlines()), 7)
 
     def ingest(self, harness, *texts):
         """Build two weeks with an agent that says `texts`, turn by turn; the calls and the logged turns of week 1."""

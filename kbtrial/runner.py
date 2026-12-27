@@ -471,7 +471,7 @@ class Asker:
     """The questions of one run under one condition.
 
     Failed harness runs are kept in the answer file (flagged `error`) but do not count as done, so a rerun asks
-    them again; the rerun replaces them.
+    them again. It moves their rows to `failed-….jsonl`, because they cost money all the same.
 
     `condition`: "tools" (the agent searches the snapshot), "curated-only" (as tools, with the arm's raw folders,
     `curated_exclude`, removed from the snapshot), or one prompt without tools: "full-context" (every file of the
@@ -513,10 +513,14 @@ class Asker:
             if other:
                 raise SystemExit(f"{self.out_path} holds answers from query model {', '.join(other)}, not {self.model}; "
                                  f"answers from different models must not be mixed: move that file away or use another run directory")
-            kept = [r for r in rows if not r.get("error") and r.get("rc", 0) == 0]
+            failed = lambda r: r.get("error") or r.get("rc", 0) != 0  # noqa: E731
+            kept = [r for r in rows if not failed(r)]
             qmod.check_recorded({q.id: q for q in self.questions}, kept, run_dir, qfile)
-            if len(kept) != len(rows):  # drop failed rows; they are asked again
-                self.out_path.write_text("".join(json.dumps(r, ensure_ascii=True) + "\n" for r in kept), encoding="utf-8")
+            if len(kept) != len(rows):
+                lines = lambda some: "".join(json.dumps(r, ensure_ascii=True) + "\n" for r in some)  # noqa: E731
+                with open(run_dir / f"failed-{stem(harness, condition)}.jsonl", "a", encoding="utf-8") as f:
+                    f.write(lines(filter(failed, rows)))
+                self.out_path.write_text(lines(kept), encoding="utf-8")
         self.done = {r["qid"] for r in kept}
 
     def ready(self) -> List[qmod.Question]:

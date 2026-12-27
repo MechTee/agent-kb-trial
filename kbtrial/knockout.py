@@ -29,6 +29,8 @@ def prepare(run: Path, out: Path, corpus: Path, reader: str, history: bool = Fal
     answered = {json.loads(line)["qid"] for line in (run / f"answers-{stem(reader)}.jsonl").read_text(encoding="utf-8").splitlines()}
     store, done = out / "store", {}
     store.mkdir(parents=True)
+    if (run / "tools").is_dir():  # the commands that the arm has installed beside its store
+        (out / "tools").symlink_to((run / "tools").resolve())
     _git(store, "init", "-q", "-b", "main")
     for week in meta["checkpoints"]:
         tag, known = f"cp-{week:02d}", layouts.Known(corpus, week)
